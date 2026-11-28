@@ -3,6 +3,7 @@ import { publicEvidenceCall } from "./public-evidence.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { ceilingForDefinition, digestDefinition } from "../src/kernel/definitions.ts";
+import { ENV_REQUIRE_DESCRIBE } from "../src/kernel/env-names.ts";
 import { definitionContextContract } from "../src/kernel/context-handoff.ts";
 import { maySpawnDefinition } from "../src/kernel/delegate.ts";
 import { replaySafeCeiling } from "../src/kernel/replay-safe.ts";
@@ -12,12 +13,12 @@ import type { ReloadLifecycle } from "./reload-environment.ts";
 import { assertDelegationAuthority } from "./delegation-authority.ts";
 
 export const definitionIdDescription =
-  "Optional; omit it — Pi Daddy auto-binds the selected agent's current definitionId internally.";
+  "Optional. Omit to use this session's last description of the named agent, or its current selection by default.";
 
 class DefinitionInputError extends Error {}
 
-/** Where a delegation's definitionId came from: its own arguments, or this session's last describe of the agent. */
-export type DefinitionIdSource = "supplied" | "remembered";
+/** Provenance of the ID checked for this call. Only a successful describe creates a remembered ID. */
+export type DefinitionIdSource = "supplied" | "remembered" | "selected";
 /**
  * The definitionId a delegation was checked against, and its source. Returned in tool result details only: the
  * ledger schema stays compatible with independently released readers; richer evidence needs an optional contract.
@@ -28,17 +29,16 @@ export interface DefinitionBinding {
 }
 
 /**
- * Owner decision 2026-11-17: the harness carries the IDs. Each omitted definitionId is filled from this Pi
- * session's last successful describe of the same agent (kept on the reload lifecycle, see `ReloadLifecycle`).
- * A supplied ID wins and never enters that memory. Call once per tool call, before any check, so every
- * entry of one call is bound from one reading. The identity check that follows is the same either way.
+ * Bind each named agent independently before admission. Explicit and previously described IDs are
+ * preconditions: a stale one must fail instead of silently following a changed selection. The default
+ * fallback reads this call's selected definition and leaves the session's describe memory untouched.
  */
 export function bindDescribedDefinitions<T extends { agent?: string; definitionId?: string }>(
   session: GrantsSession,
   specs: readonly T[],
 ): { specs: T[]; bindings: Array<DefinitionBinding | undefined> } {
   const described = session.reloadLifecycle?.describedDefinitions;
-  const requireExplicitDescribe = process.env.PI_DADDY_REQUIRE_DESCRIBE === "1";
+  const requireExplicitDescribe = process.env[ENV_REQUIRE_DESCRIBE] === "1";
   const bindings = specs.map((spec): DefinitionBinding | undefined => {
     if (spec.definitionId !== undefined) return { definitionId: spec.definitionId, source: "supplied" };
     const remembered = spec.agent === undefined ? undefined : described?.get(spec.agent);
@@ -46,14 +46,14 @@ export function bindDescribedDefinitions<T extends { agent?: string; definitionI
     // Auto-pin the current discovered definitionId so models do not hit a 2-step describe refusal.
     if (!requireExplicitDescribe && spec.agent !== undefined) {
       const current = session.definitions.get(spec.agent)?.definitionId;
-      if (current) return { definitionId: current, source: "remembered" };
+      if (current) return { definitionId: current, source: "selected" };
     }
     return undefined;
   });
   return {
     specs: specs.map((spec, index) => {
       const binding = bindings[index];
-      return binding?.source === "remembered" ? { ...spec, definitionId: binding.definitionId } : spec;
+      return binding && spec.definitionId === undefined ? { ...spec, definitionId: binding.definitionId } : spec;
     }),
     bindings,
   };
@@ -69,9 +69,13 @@ export function assertDefinitionIdentity(
   spec: { agent?: string; definitionId?: string },
   source: DefinitionIdSource = "supplied",
 ): void {
+  if (spec.agent !== undefined && !spec.agent.trim() && spec.definitionId === undefined)
+    throw new DefinitionInputError(
+      "Delegation agent is blank. Name a selected agent or omit agent for an anonymous child.",
+    );
   const definition = spec.agent ? session.definitions.get(spec.agent) : undefined;
   if (spec.definitionId !== undefined) {
-    if (!spec.agent)
+    if (!spec.agent?.trim())
       throw new DefinitionInputError(
         "Missing delegation agent: definitionId does not select an agent. Name the agent. No definition was selected.",
       );
@@ -80,14 +84,22 @@ export function assertDefinitionIdentity(
         `Delegation agent ${JSON.stringify(spec.agent)} is not in the current selected definitions. ` +
           "Use the exact agent name returned by delegate_describe; refreshing an ID cannot correct a wrong agent name.",
       );
-    if (definition?.definitionId !== spec.definitionId)
+    if (definition?.definitionId !== spec.definitionId) {
+      const prefix = `Definition snapshot changed or is unavailable for agent ${JSON.stringify(spec.agent)}: `;
+      if (source === "selected")
+        throw new DefinitionInputError(
+          prefix + "the selection changed during this call. Inspect it with delegate_describe.",
+        );
+      if (source === "remembered")
+        throw new DefinitionInputError(
+          prefix + "it changed since this session described it. Describe it again with delegate_describe.",
+        );
       throw new DefinitionInputError(
-        `Definition snapshot changed or is unavailable for agent ${JSON.stringify(spec.agent)}: ` +
-          (source === "remembered"
-            ? "it changed since this session described it. Describe it again with delegate_describe."
-            : "the supplied definitionId does not match its current selection. " +
-              "Describe it again with delegate_describe and omit the ID."),
+        prefix +
+          "the supplied definitionId does not match its current selection. " +
+          "Describe it again with delegate_describe and omit the ID.",
       );
+    }
   }
   if (definition?.binding && !spec.definitionId)
     throw new DefinitionInputError(

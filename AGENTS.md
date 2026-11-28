@@ -423,6 +423,13 @@ The binding is a precondition, never a grant or an approval. No model was run; w
 IDs is not established. principal-pi-skills' own texts still tell coordinators to copy `definitionId`;
 simplifying them is a separate change in that repository.
 
+2026-11-28 amendment. By default, when a call names a selected definition and has no supplied or remembered
+ID, Daddy pins the current snapshot for that exact name. Tool result details distinguish `selected` from
+`remembered` (the session's last successful describe) and `supplied` (the caller's explicit ID). Only a successful
+describe updates session memory. A stale supplied or remembered ID still refuses before approval or launch.
+`PI_DADDY_REQUIRE_DESCRIBE=1` disables automatic pinning and restores the explicit describe or ID requirement
+for bound Principal phases. In either mode, the caller names the agent and admission enforces the current grant.
+
 ### 2026-11-17 — The model receives an execution evidence summary; complete receipts stay outside its context
 
 Owner decision: per child, `delegate`, `delegate_all` and `delegate_chain` return a version 2 summary to the

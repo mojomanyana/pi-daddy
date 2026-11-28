@@ -107,6 +107,8 @@ test("missing, unknown and stale definition inputs have distinct corrective erro
         { definitionId: definition.definitionId },
         /^Missing delegation agent: definitionId does not select an agent\. Name the agent\. No definition was selected\.$/,
       ],
+      [{ agent: "", definitionId: definition.definitionId }, /Missing delegation agent/],
+      [{ agent: " \t ", definitionId: definition.definitionId }, /Missing delegation agent/],
       [
         { agent: "buid", definitionId: definition.definitionId },
         /agent "buid" is not in the current selected definitions/,
@@ -144,6 +146,27 @@ test("missing, unknown and stale definition inputs have distinct corrective erro
 });
 
 for (const surface of ["delegate", "delegate_all", "delegate_chain"]) {
+  test(`${surface} refuses a blank agent before admitting any child`, async () => {
+    const f = await fixture();
+    try {
+      const first = { operation_id: "blank:first", agent: "build", task: "Read a file" };
+      for (const agent of ["", " \t "]) {
+        const blank = { operation_id: "blank:second", agent, task: first.task, tools: ["read"] };
+        const args =
+          surface === "delegate" ? blank : { [surface === "delegate_all" ? "children" : "steps"]: [first, blank] };
+        await assert.rejects(
+          f.tools.get(surface).execute("invalid", args, undefined, undefined, { cwd: "/tmp" }),
+          /blank.*This call stopped before operation admission; it started no child/s,
+        );
+      }
+      assert.deepEqual(f.counts, { claims: 0, reservations: 0, executions: 0 });
+      assert.equal(await f.owner.operations!.read(first.operation_id), null);
+      assert.equal(await f.owner.operations!.read("blank:second"), null);
+    } finally {
+      await f.owner.close();
+    }
+  });
+
   test(`${surface} input correction leaves operation IDs unused until corrected and retains repeat protection`, async () => {
     const f = await fixture();
     const first = {

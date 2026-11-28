@@ -1,5 +1,5 @@
 /**
- * Describe binds the definitionId in a real Pi 1.0.4 session (owner decision of 2026-11-17), model-free.
+ * Compare automatic selection and explicit-describe mode across real Pi session lifecycle events, model-free.
  *
  * The unit wiring tests drive `grants.ts` with the lifecycle events Pi is read to send. This drives them with Pi:
  * `session.reload()` builds a new extension runtime for the same session manager, and `navigateTree` fires
@@ -10,7 +10,7 @@
  * Principal body changed and was reloaded, or keeping it after real tree navigation.
  */
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -48,15 +48,21 @@ async function writePrincipal(root: string, buildEdit = "") {
   );
 }
 
-test("a real reload keeps the described definitionId, a changed body refuses it, and tree navigation drops it", async () => {
+async function checkSessionBinding(t: TestContext, requireDescribe: boolean) {
   const agentDir = await mkdtemp(join(tmpdir(), "described-binding-agent-"));
   const env = {
     PI_DADDY_GRANT: "tool:delegate,agent:build,tool:read",
-    PI_DADDY_REQUIRE_DESCRIBE: "1",
+    PI_DADDY_REQUIRE_DESCRIBE: requireDescribe ? "1" : undefined,
     PI_CODING_AGENT_DIR: agentDir,
   };
   const old = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, env);
+  t.after(async () => {
+    for (const [key, value] of Object.entries(old))
+      value === undefined ? delete process.env[key] : (process.env[key] = value);
+    await rm(agentDir, { recursive: true, force: true });
+  });
+  for (const [key, value] of Object.entries(env))
+    value === undefined ? delete process.env[key] : (process.env[key] = value);
   let tool = "delegate_describe";
   let args: Record<string, unknown> = { agent: "build" };
   const f = await createFixture({
@@ -85,7 +91,8 @@ test("a real reload keeps the described definitionId, a changed body refuses it,
     return "bound";
   };
   try {
-    assert.equal(await bound(), "none", "never described");
+    const fresh = requireDescribe ? "none" : "bound";
+    assert.equal(await bound(), fresh, "fresh session, never described");
     const described = await run("delegate_describe", { agent: "build" });
     assert.equal(described.isError, false, described.text);
     const first = described.details.definitionId;
@@ -102,16 +109,21 @@ test("a real reload keeps the described definitionId, a changed body refuses it,
     assert.notEqual(again.details.definitionId, first);
     assert.equal(await bound(), "bound", "describing again binds the current one");
 
+    await writePrincipal(f.root, " edited again");
+    await f.session.reload();
+    assert.equal(await bound(), "stale", "the current branch still remembers the previous description");
     const firstUser = f.manager
       .getEntries()
       .find((entry: any) => entry.type === "message" && entry.message.role === "user");
     await f.session.navigateTree(firstUser!.id);
-    assert.equal(await bound(), "none", "tree navigation drops it");
+    assert.equal(await bound(), fresh, "tree navigation forgets the stale description");
     assert.deepEqual(f.errors, []);
   } finally {
     await f.close();
-    await rm(agentDir, { recursive: true, force: true });
-    for (const [key, value] of Object.entries(old))
-      value === undefined ? delete process.env[key] : (process.env[key] = value);
   }
-});
+}
+
+test("real Pi automatically binds a fresh selection and refuses a stale described ID until the branch changes", (t) =>
+  checkSessionBinding(t, false));
+test("real Pi in explicit-describe mode requires a new description after tree navigation", (t) =>
+  checkSessionBinding(t, true));

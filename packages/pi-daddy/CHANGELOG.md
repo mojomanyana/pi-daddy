@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Named delegations now report `definitionBinding.source` as `selected` when Daddy pins the current definition for the call. `remembered` identifies an earlier successful `delegate_describe` and `supplied` identifies an explicit ID. `PI_DADDY_REQUIRE_DESCRIBE=1` disables automatic pinning and requires a describe or explicit ID for bound Principal phases. Stale IDs still refuse before approval or launch. An explicitly blank agent name now stops the call before any child starts. Omit the name to request a tools-only child.
+
 - Linux x64 tournament verification now reaps timed-out and cancelled test processes, including detached descendants. A timed-out test whose shell exits zero fails verification.
 
 - Tournament test pipelines now propagate a failing stage on POSIX. Commands containing a pipe character use the native shell’s pipefail option or fall back to Bash. A minimal POSIX system with neither rejects those commands, including literal pipes. On native Windows, use the test command directly or a script that returns its exit status.

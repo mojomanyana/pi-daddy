@@ -70,6 +70,19 @@ test("an empty task is refused", () => {
   assert.equal(planDelegation({ task: "   ", tools: ["read"] }, ctx()).ok, false);
 });
 
+test("only an omitted agent selects the anonymous tools path", () => {
+  const request = { task: "read a file", tools: ["read"] };
+  for (const agent of ["", " \t "]) {
+    const plan = planDelegation({ ...request, agent }, ctx());
+    assert.equal(plan.refusal?.code, "UNKNOWN_DEFINITION");
+    assert.equal(plan.ok, false);
+    assert.deepEqual(plan.args, []);
+  }
+  const anonymous = planDelegation(request, ctx());
+  assert.equal(anonymous.ok, true);
+  assert.deepEqual(anonymous.effective, ["tool:read"]);
+});
+
 test("gated capability blocks until approved", () => {
   const gatedCtx = ctx({ gated: ["tool:write"] });
   assert.match(planDelegation({ task: "x", tools: ["write"] }, gatedCtx).reason ?? "", /requires explicit approval/);

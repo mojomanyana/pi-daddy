@@ -184,11 +184,10 @@ Use `:task budget 12` to share twelve admitted attempts across participating ope
 Native delegation accepts an optional stable `operation_id`. The session owner admits one
 matching request; a concurrent or later duplicate returns its existing execution reference.
 It does not launch another child, replay a completed mutation, or grant approval. A changed
-request under the same ID refuses. The request covers the selected definition's `definitionId`, not
-whether the call supplied it, `delegate_describe` filled it in or it was omitted: a describe or tree
-navigation between identical calls leaves it the same request, and a changed definition makes it a
-different one. An intentional retry needs a new attempt after the
-previous operation is proven settled or never started; uncertainty stays blocked.
+request under the same ID refuses. The request identity uses the selected definition's `definitionId`
+regardless of how Daddy obtained it. A describe or tree navigation between identical calls preserves
+the request identity. A changed definition makes it a different request. An intentional retry needs a new
+attempt after the previous operation is proven settled or never started; uncertainty stays blocked.
 Principal 4.12.0 introduced automatic operation IDs and exact candidate/report references for this contract.
 
 The dashboard shows the selected task's last observed tool event and time since that event.
@@ -251,8 +250,8 @@ Selected definition sources are copied from the bytes admitted during discovery,
 Principal binding manifest, package identity and delegated agent where applicable. The exact dispatched body
 is a separate file. Raw source-copy SHA-256 preserves every byte, including a BOM; `sourceHash` retains the
 runtime's existing decoded-text hash semantics. Changing a source path later does not rewrite the snapshot.
-Manifest `requestedDefinitionId` is the caller's claim; `definitionId` is the observed planner selection.
-An ID Daddy filled from an earlier describe is no claim, so `requestedDefinitionId` stays null there.
+Manifest `requestedDefinitionId` records the ID the caller supplied. It is null when Daddy pins the current
+selection or uses a remembered ID. Manifest `definitionId` records the planner's observed selection.
 Requested execution IDs are allocated occurrences, not proof that those children started. Runtime outcomes
 contain only the existing allowlisted final and process-receipt projection, in original child/step order;
 skipped steps have no invented outcome. The captured `response` holds the version 2 summary the model received,
@@ -485,7 +484,7 @@ A complete answer is never retried, including after a later idle timeout. Bound 
 owner-verified retry eligibility; a coordinator without that evidence keeps its manual retry path. `PI_DADDY_REPLAY_RETRY=0` turns off the retry and the
 `replayable` mark; the replay-safe mark stays.
 
-Pi and TypeBox are wildcard host-provided peers so Pi's extension loader supplies one shared runtime copy. Development dependencies pin Pi **1.0.4**; the additional **1.1.0** and **1.4.0** checks have the execution scopes described above. Prefer a Pi-managed install under a measured host and executor combination. An ordinary standalone npm install may resolve untested peer versions. In a Pi-managed no-peer install, standalone help, version and reporting remain available; use `/grants init` inside Pi for an explicit persistent project ceiling. Principal's native phases use `plan`, `build`, `review`, `debug`, and `investigate` after a `delegate_describe` of each, which binds its `definitionId`; independent parallel work uses one `delegate_all` batch.
+Pi and TypeBox are wildcard host-provided peers so Pi's extension loader supplies one shared runtime copy. Development dependencies pin Pi **1.0.4**; the additional **1.1.0** and **1.4.0** checks have the execution scopes described above. Prefer a Pi-managed install under a measured host and executor combination. An ordinary standalone npm install may resolve untested peer versions. In a Pi-managed no-peer install, standalone help, version and reporting remain available; use `/grants init` inside Pi for an explicit persistent project ceiling. Delegate to a selected Principal phase by its exact name, such as `build` or `review`. Submit independent work in one `delegate_all` batch.
 
 Final capture preserves whitespace and concatenates text blocks without inserting separators. Tool-call terminals, empty visible finals and non-`stop` reasons are unavailable. Persisted message comparisons ignore object key order while preserving array order and every field value. The shared `final-conformance.json` table checks these semantics in both runtime and harness. Capture remains bounded: 4 MiB visible final, 32 MiB protocol line, 64 MiB persisted session, and a 3-second bounded session read. Exceeding a limit reports an unavailable final and blocks dependent handoffs; it does not imply the worker failed to settle.
 
@@ -794,20 +793,26 @@ and passive auth status. Unknown authentication stays unknown; there are no cred
 health probes, provider-wide searches, or post-launch substitution. With no explicit/current model supplied,
 Pi's ordinary configured default remains in effect; this does not attest a resolved pair.
 
-On Pi 1.0.4, the first request or native delegation reads the public selected skill inventory once. Native
-`plan`, `build`, `review`, `debug`, and `investigate` binding requires the selected Principal package's
-`principal-agents.json` paths and hashes. It freezes the generated delegated body and the intersection of
-inline and delegated ceilings. An unrelated skill with the same name is never labeled Principal. Failed
+On Pi 1.0.4, the first request or native delegation reads the public selected skill inventory once. To bind
+a native Principal phase, Daddy verifies its paths and hashes against the selected package's
+`principal-agents.json`. It freezes the generated delegated body and the intersection of inline and delegated
+ceilings. An unrelated skill with the same name is never labeled Principal. Failed
 binding has no inline fallback. Reload creates a new snapshot; observing provider tools never rereads bodies.
 
-Call `delegate_describe({agent:"build"})` before delegating to it. Daddy remembers the returned `definitionId`
-for that agent in this Pi session and uses it when a `delegate`, a `delegate_all` child or a `delegate_chain`
-step names the agent without one; a supplied `definitionId` wins and is never remembered. Principal bindings
-require a describe (or the ID). `/reload` keeps what was described; `/new`, resume, fork and tree navigation
-drop it. Description starts no child and grants no authority. A stale ID, supplied or remembered, refuses
-before approval or launch until the agent is described again. Tool result details record the ID used and its
-source (`definitionBinding`); the ledger does not. This hash is an observation and precondition, not an
-approval record or a learned-policy authorization.
+When you name an agent in `delegate`, a `delegate_all` child or a `delegate_chain` step, you can omit
+`definitionId`. By default, Daddy pins the current selected definition for that exact name. To inspect its
+identity and context ceiling first, call `delegate_describe({agent:"build"})`. This read-only tool remembers the ID for
+`build` in the current session. Tool result details record the binding in `definitionBinding.source`.
+
+- `supplied` means the caller passed an explicit ID. It takes precedence for this call.
+- `remembered` means Daddy used the last successful describe of this agent in this session.
+- `selected` means Daddy pinned the current selection for this call. Only a successful describe updates the remembered ID.
+
+Set `PI_DADDY_REQUIRE_DESCRIBE=1` to disable automatic pinning. In this mode, a bound Principal phase requires
+an earlier describe or an explicit ID. Ordinary selected definitions can still run by name alone. `/reload`
+retains described IDs. A new session, resume, fork or tree navigation clears them. A stale supplied or remembered
+ID refuses before approval or launch. Describe the agent again and omit the stale ID. Every dispatch still checks
+the current grant, the definition's capability ceiling and any required approvals.
 
 The description also returns `selectedResources`: version `1`, `selectedSkill` and `definition` objects
 containing `path` and `sha256`, and `resourceDirectory` for relative references. A verified Principal binding

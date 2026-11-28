@@ -343,7 +343,6 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       const usageReport = childUsageReport(session, _toolCallId);
       assertDelegationAuthority(session);
       await session.ensureDefinitions?.();
-      // The call's own definitionId, else this session's last describe of the agent; checked the same way.
       const bound = bindDescribedDefinitions(session, [params]);
       const [spec] = bound.specs;
       const [definitionBinding] = bound.bindings;
