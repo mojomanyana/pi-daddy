@@ -38,6 +38,15 @@ export function finalReviewFiles(cwd: string, base?: string) {
 export function completelyReadFiles(cwd: string, reads: readonly CapturedFileRead[]) {
   const grouped = new Map<string, CapturedFileRead[]>();
   for (const read of reads) {
+    // Pi strips a leading @, expands a home prefix, and normalizes Unicode spaces before reading.
+    // Only literal paths can prove membership; equal file bytes do not distinguish two path aliases.
+    if (
+      read.path.startsWith("@") ||
+      read.path.startsWith("~") ||
+      /[\u00a0\u2000-\u200a\u202f\u205f\u3000]/u.test(read.path) ||
+      (process.platform === "win32" && /^\/(?:mnt\/|cygdrive\/)?[a-z](?:\/|$)/i.test(read.path))
+    )
+      continue;
     const target = resolve(cwd, read.path);
     const rel = relative(cwd, target);
     if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) continue;
@@ -52,19 +61,15 @@ export function completelyReadFiles(cwd: string, reads: readonly CapturedFileRea
       if (realpathSync(path) !== path) continue;
       const file = readBoundedTextSync(path, { maxBytes: 8 * 1024 * 1024, confinedRoot: cwd });
       if (file.truncated || file.text.includes("\0")) continue;
-      const count = 1 + (file.text.match(/\n/g)?.length ?? 0);
-      let lines: string[] | undefined;
+      const lines = file.text.split("\n");
       let through = 0;
       for (const range of ranges.sort((a, b) => a.first - b.first)) {
         if (range.first > through + 1) break;
-        if (range.textSha256) {
-          lines ??= file.text.split("\n");
-          const expected = lines.slice(range.first - 1, range.last).join("\n");
-          if (createHash("sha256").update(expected).digest("hex") !== range.textSha256) continue;
-        }
+        const expected = lines.slice(range.first - 1, range.last).join("\n");
+        if (createHash("sha256").update(expected).digest("hex") !== range.textSha256) continue;
         through = Math.max(through, range.last);
       }
-      if (through >= count) complete.add(rel.split(sep).join("/"));
+      if (through >= lines.length) complete.add(rel.split(sep).join("/"));
     } catch {
       // Unsupported, unreadable or removed files cannot be accepted as covered.
     }

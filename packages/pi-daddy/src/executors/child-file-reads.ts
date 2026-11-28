@@ -4,12 +4,12 @@ export interface CapturedFileRead {
   path: string;
   first: number;
   last: number;
-  /** With explicit null bounds, only matching native result bytes substantiate the range. */
-  textSha256?: string;
+  /** Digest only the file text actually delivered, excluding the native continuation notice. */
+  textSha256: string;
 }
 const object = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 export function successfulFileReads(messages: readonly unknown[]): readonly CapturedFileRead[] {
-  const calls = new Map<string, { path: string; first: number; limit?: number; nullable: boolean }>();
+  const calls = new Map<string, { path: string; first: number; limit?: number }>();
   const ranges: CapturedFileRead[] = [];
   for (const row of messages) {
     if (!object(row)) continue;
@@ -26,7 +26,7 @@ export function successfulFileReads(messages: readonly unknown[]): readonly Capt
           (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))
         )
           continue;
-        calls.set(call.id, { path: args.path, first, limit, nullable: args.limit === null || args.offset === null });
+        calls.set(call.id, { path: args.path, first, limit });
       }
     }
     if (row.role !== "toolResult" || row.toolName !== "read" || row.isError !== false) continue;
@@ -37,20 +37,15 @@ export function successfulFileReads(messages: readonly unknown[]): readonly Capt
     if (clip?.firstLineExceedsLimit) continue;
     const count = clip?.truncated ? clip.outputLines : call.limit;
     if (count !== undefined && (!Number.isSafeInteger(count) || count < 1)) continue;
-    const range: CapturedFileRead = {
+    const text = row.content[0].text;
+    if (typeof text !== "string") continue;
+    const delivered = count === undefined ? text : text.split("\n").slice(0, count).join("\n");
+    ranges.push({
       path: call.path,
       first: call.first,
       last: count === undefined ? Infinity : call.first + count - 1,
-    };
-    if (call.nullable) {
-      // Pi can omit nulls before execution while retaining them in the assistant's persisted arguments.
-      // Bind credit to the observed file text. A shorter result or a notice alone cannot cover a full file.
-      const text = row.content[0].text;
-      if (typeof text !== "string") continue;
-      const delivered = count === undefined ? text : text.split("\n").slice(0, count).join("\n");
-      range.textSha256 = createHash("sha256").update(delivered).digest("hex");
-    }
-    ranges.push(range);
+      textSha256: createHash("sha256").update(delivered).digest("hex"),
+    });
   }
   return Object.freeze(ranges);
 }
