@@ -293,3 +293,34 @@ test("terminal evaluation and stale review persist together and plain print fail
   forgetReviewedRequest(session);
   assert.equal(typeOf(await settle(ev, { ...ctx, mode: "rpc" })), "pi-daddy-skill-harness-unresolved");
 });
+
+test("persisted null read bounds require the actual native file text and preserve clipped ranges", async () => {
+  const cwd = await checkout();
+  const body = "one\nβeta\nthree\n";
+  await writeFile(join(cwd, "app"), body);
+  // Wire shape from completed Pi reads: the assistant retains limit:null, while the successful native result has no details.
+  const result = (args: Record<string, unknown>, text: string, details?: unknown) => {
+    const messages = exchange("app", "r", args);
+    Object.assign(messages[1], { content: [{ type: "text", text }], ...(details ? { details } : {}) });
+    return successfulFileReads(messages);
+  };
+  const covers = (...ranges: ReturnType<typeof result>[]) => completelyReadFiles(cwd, ranges.flat()).has("app");
+  assert.equal(covers(result({ offset: 1, limit: null }, body)), true);
+  assert.equal(covers(result({ offset: null, limit: null }, body)), true);
+  assert.equal(covers(result({ offset: 1, limit: null }, "[4 more lines in file. Use offset=1 to continue.]")), false);
+  assert.equal(covers(result({ offset: 1, limit: null }, body.trimEnd())), false);
+  assert.equal(covers(result({ offset: 1, limit: null }, "one\nBETA\nthree\n")), false);
+  const prefix = result({ offset: null, limit: 2 }, "one\nβeta\n\n[2 more lines in file. Use offset=3 to continue.]");
+  const tail = result({ offset: 3, limit: null }, "three\n");
+  assert.equal(covers(prefix), false);
+  assert.equal(covers(tail), false);
+  assert.equal(covers(prefix, tail), true);
+  const clipped = result(
+    { offset: 1, limit: null },
+    "one\nβeta\n\n[Showing lines 1-2 of 4. Use offset=3 to continue.]",
+    { truncation: { truncated: true, outputLines: 2 } },
+  );
+  assert.equal(covers(clipped), false);
+  assert.equal(covers(clipped, tail), true);
+  assert.equal(covers(result({ offset: 1, limit: 0 }, body)), false);
+});

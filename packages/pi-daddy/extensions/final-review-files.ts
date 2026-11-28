@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -52,9 +53,15 @@ export function completelyReadFiles(cwd: string, reads: readonly CapturedFileRea
       const file = readBoundedTextSync(path, { maxBytes: 8 * 1024 * 1024, confinedRoot: cwd });
       if (file.truncated || file.text.includes("\0")) continue;
       const count = 1 + (file.text.match(/\n/g)?.length ?? 0);
+      let lines: string[] | undefined;
       let through = 0;
       for (const range of ranges.sort((a, b) => a.first - b.first)) {
         if (range.first > through + 1) break;
+        if (range.textSha256) {
+          lines ??= file.text.split("\n");
+          const expected = lines.slice(range.first - 1, range.last).join("\n");
+          if (createHash("sha256").update(expected).digest("hex") !== range.textSha256) continue;
+        }
         through = Math.max(through, range.last);
       }
       if (through >= count) complete.add(rel.split(sep).join("/"));
