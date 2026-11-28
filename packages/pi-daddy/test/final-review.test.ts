@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import { registerWorkMode } from "../extensions/work-mode.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
@@ -222,4 +224,72 @@ test("deleted material is presented from the original Git tree, and uninspectabl
   assert.deepEqual(JSON.parse(finalReviewFiles(cwd, base)!.material).deletedPreimages, [
     { path: "app", before: "before" },
   ]);
+});
+
+test("terminal evaluation and stale review persist together and plain print fails; temporary holds preserve review budget", async (t) => {
+  const cwd = await checkout(),
+    session = owner();
+  const hooks = new Map<string, (...args: any[]) => any>(),
+    events = new EventEmitter();
+  registerWorkMode(
+    { on: (name: string, fn: (...args: any[]) => any) => hooks.set(name, fn), events, registerCommand() {} } as never,
+    session,
+  );
+  const settle = hooks.get("agent_before_settle")!;
+  const ctx = { cwd, mode: "print", hasUI: false };
+  const earlier = { type: "custom", customType: "earlier", data: "kept" };
+  const ev = { ...boundary, entries: [earlier] };
+  const old = process.exitCode;
+  t.after(() => {
+    process.exitCode = old;
+  });
+  let diagnostic = "";
+  t.mock.method(process.stderr, "write", (chunk: string) => {
+    diagnostic += chunk;
+    return true;
+  });
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(await settle(ev, ctx)), "pi-daddy-final-review");
+  const assignment = finalReviewAssignment(session, "review", cwd)!;
+  startIndependentReview(session, "review", cwd, ["tool:read"], "genuine", assignment)!.finish(
+    await nativeOutcome(["app"]),
+  );
+  events.emit("skill-harness:eval-result:v1", { skill: "pack", scenarios: [{ id: "check", verdict: "FAIL" }] });
+  await writeFile(join(cwd, "app"), "after sign-off");
+  for (let i = 0; i < 3; i++) {
+    const hold = await settle(ev, ctx);
+    assert.equal(hold.continue, true);
+    assert.equal(typeOf(hold), "pi-daddy-skill-harness-gate");
+  }
+  assert.equal(diagnostic, "");
+  assert.equal(process.exitCode, old);
+  const terminal = await settle(ev, ctx);
+  assert.equal(terminal.continue, false);
+  assert.deepEqual(
+    terminal.entries.map((entry: any) => entry.customType),
+    ["earlier", "pi-daddy-skill-harness-unresolved", "pi-daddy-final-review-blocked"],
+  );
+  assert.equal(terminal.entries.at(-1).display, true);
+  assert.equal(process.exitCode, 1);
+  assert.match(diagnostic, /pack:check/);
+  assert.match(diagnostic, /changed after the last independent review/);
+  assert.equal(terminal.entries.at(-1).details.continuations, 1);
+  // Even an earlier unchanged affirmative cannot issue a pass alongside the terminal evaluation.
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", cwd);
+  settleReviewedRequest(session, boundary);
+  startIndependentReview(
+    session,
+    "review",
+    cwd,
+    ["tool:read"],
+    "current",
+    finalReviewAssignment(session, "review", cwd),
+  )!.finish(await nativeOutcome(["app"]));
+  const unchanged = await settle(ev, { ...ctx, mode: "rpc" });
+  assert.equal(typeOf(unchanged), "pi-daddy-final-review-blocked");
+  assert.doesNotMatch(unchanged.entries.at(-1).content, /changed after|was not obtained/);
+  forgetReviewedRequest(session);
+  assert.equal(typeOf(await settle(ev, { ...ctx, mode: "rpc" })), "pi-daddy-skill-harness-unresolved");
 });

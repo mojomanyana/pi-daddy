@@ -508,18 +508,22 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         remaining: harnessDecision.remaining,
         detail: `Skill Harness · unresolved failure after ${harnessDecision.maxRetries} retries (${list}) — operator decision required`,
       });
-      return {
-        entries: [
-          ...(Array.isArray(event?.entries) ? event.entries : []),
-          {
-            type: "custom_message",
-            customType: harnessDecision.customType,
-            content: harnessDecision.content,
-            display: true,
-          },
-        ],
-        continue: false,
-      };
+      const entries = [
+        ...(Array.isArray(event?.entries) ? event.entries : []),
+        {
+          type: "custom_message",
+          customType: harnessDecision.customType,
+          content: harnessDecision.content,
+          display: true,
+        },
+      ];
+      return (
+        settleReviewedRequest(
+          session,
+          { ...event, entries, continue: false },
+          `Skill Harness evaluations remain unresolved (${list})`,
+        ) ?? { entries, continue: false }
+      );
     }
     if (coldReviewRanForTurn || !lastPrompt) return;
     const active = capturedWorkMode(session);
@@ -557,9 +561,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   };
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    const assessment = await assessBeforeSettle(event, ctx);
-    if (assessment) return assessment;
-    const decision = settleReviewedRequest(session, event);
+    const decision = (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
     const entry = decision?.entries?.at(-1);
     // Pi plain print emits only the last assistant message. Its CLI preserves a nonzero application exit status.
     if (

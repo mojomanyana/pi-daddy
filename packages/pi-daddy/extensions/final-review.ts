@@ -169,24 +169,31 @@ export function startIndependentReview(
 export function settleReviewedRequest(
   session: GrantsSession,
   event: AgentBeforeSettleEvent,
+  terminalBlocker?: string,
 ): AgentBeforeSettleEventResult | undefined {
   const request = requests.get(session);
   if (!request?.applicable || event.continue) return;
   const entries = event.entries ?? [];
   const candidate = reviewCandidateIdentity(request.cwd);
   const receipt = request.receipt;
-  if (event.outcome === "completed" && candidate && receipt?.candidate === candidate) {
+  const current = event.outcome === "completed" && candidate && receipt?.candidate === candidate;
+  if (current && !terminalBlocker) {
     return { entries: [...entries, { type: "custom", customType: "pi-daddy-final-review-passed", data: receipt }] };
   }
-  const reason = !candidate
+  const reviewReason = !candidate
     ? "the checkout could not be identified completely"
-    : receipt
+    : receipt && receipt.candidate !== candidate
       ? "the delivered code or tests changed after the last independent review"
       : request.reason;
-  if (receipt && receipt.candidate !== candidate) invalidate(request, reason);
-  const blocked = !candidate || event.outcome !== "completed" || request.continuations >= MAX_CONTINUATIONS;
+  if (receipt && receipt.candidate !== candidate) invalidate(request, reviewReason);
+  const reason = terminalBlocker ? (current ? terminalBlocker : terminalBlocker + ". " + reviewReason) : reviewReason;
+  const blocked =
+    Boolean(terminalBlocker) ||
+    !candidate ||
+    event.outcome !== "completed" ||
+    request.continuations >= MAX_CONTINUATIONS;
   const content = blocked
-    ? `BLOCKED — Final independent review was not obtained: ${reason}. The delivered candidate is unverified.`
+    ? `BLOCKED — ${current ? "Delivery cannot be accepted" : "Final independent review was not obtained"}: ${reason}. The delivered candidate is unverified.`
     : `Final independent review is required: ${reason}. Use one governed delegate with agent "review" in the current checkout. ` +
       'Omit the workspace override and use available read-only tools, including "read". Give the reviewer the applicable original requirements and ' +
       "ask them to inspect the complete delivered implementation and tests, including new files. A clean result must be exactly VERDICT: PASS. " +
