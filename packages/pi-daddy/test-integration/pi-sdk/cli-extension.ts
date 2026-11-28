@@ -10,8 +10,33 @@ export default function (pi: ExtensionAPI) {
   let settlement = 0;
   pi.registerProvider(
     PROVIDER,
-    providerConfig(() => {
+    providerConfig(({ context }) => {
       const index = request++;
+      if (scenario === "sibling-mutations" && index === 0)
+        return {
+          stopReason: "toolUse",
+          content: [
+            {
+              type: "toolCall",
+              id: "bash-first",
+              name: "bash",
+              arguments: { command: "sleep 0.1 && echo first >> markers" },
+            },
+            { type: "toolCall", id: "read", name: "read", arguments: { path: "agent/settings.json" } },
+            { type: "toolCall", id: "bash-second", name: "bash", arguments: { command: "echo second >> markers" } },
+          ],
+        };
+      if (scenario === "sibling-mutations" && index === 1) {
+        const denied = context.messages.findLast(
+          (message) => message.role === "toolResult" && message.toolCallId === "bash-second",
+        );
+        if (
+          denied?.role === "toolResult" &&
+          denied.isError &&
+          denied.content.some((block) => block.type === "text" && block.text.includes("reissue only this call"))
+        )
+          return toolStep("bash", { command: "echo second >> markers" }, "bash-reissued");
+      }
       if (scenario === "error" || (scenario === "stop-then-error" && index > 0)) {
         return {
           content: [{ type: "text", text: "partial failed text" }],
@@ -47,7 +72,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
   pi.on("session_start", () => {
-    pi.setActiveTools(["fixture_outer"]);
+    pi.setActiveTools(scenario === "sibling-mutations" ? ["bash", "read"] : ["fixture_outer"]);
   });
   pi.on("agent_before_settle", () => {
     if (scenario === "stop-then-error" && settlement++ === 0)
