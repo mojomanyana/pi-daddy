@@ -1,3 +1,4 @@
+import { noteReviewRequest } from "./final-review.ts";
 /**
  * Phase-2 SOTA tools:
  * - `delegate_tournament`: runs 2-3 parallel flash candidates in isolated git worktrees,
@@ -206,7 +207,14 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       "and clean up all worktrees.",
     parameters: Type.Object({
       task: Type.String({ minLength: 1, maxLength: 6000 }),
-      verifyCommand: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+      verifyCommand: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 500,
+          description:
+            "Run the test command directly and return its exit status. Output is already shortened. POSIX pipelines use pipefail; native Windows verifiers require a direct command or a test script.",
+        }),
+      ),
       candidates: Type.Optional(Type.Integer({ minimum: 2, maximum: 3 })),
       approaches: Type.Optional(
         Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { minItems: 2, maxItems: 3 }),
@@ -299,6 +307,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       const registry = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
       const defaultModel = (ctx as unknown as { model?: unknown }).model;
       if (!registry) throw new Error("Pi modelRegistry is unavailable");
+      if (params.role === "review" && params.files?.length) noteReviewRequest(session, "review", ctx.cwd);
       const res = await runInProcessReadOnly({
         role: params.role,
         question: params.question,

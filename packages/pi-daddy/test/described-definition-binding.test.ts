@@ -1,5 +1,6 @@
 /**
- * The harness carries the definitionId (owner decision of 2026-11-17), as the extension actually wires it.
+ * Governed delegation binds the current selected definition by default. An explicit describe remembers that
+ * agent's snapshot across reload; strict mode requires the handshake for Principal definitions.
  *
  * The real `grants.ts` loads against a fake `pi` whose selected skills are a Principal package laid out like
  * `test/selected-definitions.test.ts` builds it (verified manifest, hashes and delegated agent bodies) plus two
@@ -27,7 +28,11 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import grantsExtension from "../extensions/grants.ts";
-import { bindDescribedDefinitions, registerDefinitionDescribe } from "../extensions/definition-describe.ts";
+import {
+  assertDefinitionInputsBeforeAdmission,
+  bindDescribedDefinitions,
+  registerDefinitionDescribe,
+} from "../extensions/definition-describe.ts";
 import { ENV_PUBLIC_EVIDENCE_DIR } from "../src/kernel/env-names.ts";
 import { GRANT_ENV_KEYS } from "../src/kernel/propagation.ts";
 import { selectedDefinitions } from "../src/kernel/selected-definitions.ts";
@@ -42,6 +47,14 @@ afterEach(() => {
   for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
   saved.clear();
 });
+
+type DescribeMode = "default" | "strict";
+function setDescribeMode(mode: DescribeMode) {
+  const key = "PI_DADDY_REQUIRE_DESCRIBE";
+  if (!saved.has(key)) saved.set(key, process.env[key]);
+  if (mode === "strict") process.env[key] = "1";
+  else delete process.env[key];
+}
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const PHASES = ["plan", "build", "review", "debug", "investigate"];
@@ -86,11 +99,12 @@ async function writeDefinitions(root: string, edits: Record<string, string> = {}
   );
 }
 
-async function harness(env: Record<string, string> = {}) {
+async function harness(mode: DescribeMode = "default", env: Record<string, string> = {}) {
   const dir = await tempDir("described-binding-");
   for (const key of KEYS) if (!saved.has(key)) saved.set(key, process.env[key]);
   for (const key of GRANT_ENV_KEYS) delete process.env[key];
   delete process.env.PI_DADDY_GATED;
+  setDescribeMode(mode);
   const root = join(dir, "pkg");
   await writeDefinitions(root);
   const bin = join(dir, "bin");
@@ -98,9 +112,12 @@ async function harness(env: Record<string, string> = {}) {
   const launches = join(dir, "launches");
   await writeFile(
     join(bin, "pi"),
-    piFixtureScript(
-      `require("node:fs").appendFileSync(${JSON.stringify(launches)}, "x\\n");\nconsole.log("CHILD DONE");\n`,
-    ),
+    piFixtureScript(`
+const prompts = process.argv.flatMap((arg, i) => arg === "--append-system-prompt" ? [process.argv[i + 1]] : []);
+const launch = { task: process.argv.at(-1), prompts };
+require("node:fs").appendFileSync(${JSON.stringify(launches)}, JSON.stringify(launch) + "\\n");
+console.log("CHILD DONE");
+`),
   );
   await chmod(join(bin, "pi"), 0o755);
   const ledger = join(dir, "ledger.jsonl");
@@ -171,7 +188,11 @@ async function harness(env: Record<string, string> = {}) {
       .filter(Boolean)
       .map((line) => JSON.parse(line).body)
       .filter((body) => body.event === "capability_decision");
-  const launched = async () => (await readFile(launches, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+  const childLaunches = async (): Promise<{ task: string; prompts: string[] }[]> =>
+    (await readFile(launches, "utf8").catch(() => ""))
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
   return {
     dir,
     root,
@@ -179,7 +200,8 @@ async function harness(env: Record<string, string> = {}) {
     call,
     describe,
     decisions,
-    launched,
+    childLaunches,
+    launched: async () => (await childLaunches()).length,
     /** Pi's `/reload`: the old runtime shuts down, a new one starts for the same session manager. */
     reload: async () => {
       await runtime.hooks.get("session_shutdown")!({ reason: "reload" }, ctx);
@@ -200,6 +222,7 @@ async function harness(env: Record<string, string> = {}) {
 }
 
 const remembered = (definitionId: string) => ({ definitionId, source: "remembered" });
+const selected = (definitionId: string) => ({ definitionId, source: "selected" });
 const supplied = (definitionId: string) => ({ definitionId, source: "supplied" });
 const changedSince = (agent: string) =>
   `Definition snapshot changed or is unavailable for agent "${agent}": it changed since this session described it. ` +
@@ -235,8 +258,61 @@ async function probe(f: Awaited<ReturnType<typeof harness>>, spec: Record<string
   assert.fail("a probe must not launch");
 }
 
-test("a described agent's definitionId fills delegate, a delegate_all child and a delegate_chain step", async () => {
+test("without a describe, single, batch and chain children receive the selected agent's authored prompt", async () => {
   const f = await harness();
+  try {
+    const { definitions } = await selectedDefinitions(f.commands);
+    const binding = (agent: string) => selected(definitions.get(agent)!.definitionId!);
+    assert.notEqual(binding("build").definitionId, binding("review").definitionId);
+    const specs = (tool: string) => ["build", "review"].map((agent) => ({ agent, task: `${tool}-${agent}` }));
+    for (const spec of specs("single")) {
+      const result = await f.call("delegate", spec);
+      assert.equal(result.isError, false, result.content[0].text);
+      assert.deepEqual(result.details.definitionBinding, binding(spec.agent));
+    }
+    for (const [tool, property] of [
+      ["delegate_all", "children"],
+      ["delegate_chain", "steps"],
+    ]) {
+      const entries = specs(tool);
+      const result = await f.call(tool, { [property]: entries });
+      assert.equal(result.isError, false, result.content[0].text);
+      assert.deepEqual(
+        result.details.outcomes.map((outcome: any) => outcome.definitionBinding),
+        entries.map((spec) => binding(spec.agent)),
+      );
+    }
+    const launches = await f.childLaunches();
+    assert.equal(launches.length, 6);
+    for (const spec of [...specs("single"), ...specs("delegate_all"), ...specs("delegate_chain")]) {
+      // The second chain step appends its predecessor's output to the task, and batch order may vary.
+      const child = launches.find((launch) => launch.task.trimStart().split("\n")[0] === spec.task);
+      assert.ok(child, spec.task);
+      assert.deepEqual(
+        child.prompts.filter((prompt) => /EXACT DELEGATED|INLINE/.test(prompt)),
+        [`EXACT DELEGATED ${spec.agent}\n`],
+        spec.task,
+      );
+    }
+    assertNoLedgerBinding(await f.decisions());
+  } finally {
+    await f.close();
+  }
+});
+
+test("an automatically selected definition confers no grant and an unknown agent launches no child", async () => {
+  const f = await harness("default", { PI_DADDY_GRANT: "tool:read,tool:delegate,agent:build" });
+  try {
+    await assert.rejects(f.call("delegate", { agent: "review", task: "no grant" }), /does not hold agent:review/);
+    await assert.rejects(f.call("delegate", { agent: "absent", task: "unknown" }), /unknown agent "absent"/);
+    assert.equal(await f.launched(), 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a described agent's definitionId fills delegate, a delegate_all child and a delegate_chain step", async () => {
+  const f = await harness("strict");
   try {
     await assert.rejects(f.call("delegate", { agent: "build", task: "before describe" }), {
       message: notDescribed("build") + " This does not establish whether an earlier call used the same operation ID.",
@@ -286,7 +362,7 @@ test("a described agent's definitionId fills delegate, a delegate_all child and 
 });
 
 test("two agents keep their own described definitionIds", async () => {
-  const f = await harness();
+  const f = await harness("strict");
   try {
     const build = await f.describe("build");
     assert.equal(await probe(f, { agent: "review" }), "not described");
@@ -328,6 +404,14 @@ test("/reload keeps the binding; a definition changed since its describe refuses
     assert.notEqual(second, first);
     assert.equal(await probe(f, { agent: "build" }), "bound");
     assert.equal(await f.launched(), 0);
+    await f.tree();
+    await f.edit("build", " changed again");
+    await f.reload();
+    const current = (await selectedDefinitions(f.commands)).definitions.get("build")!.definitionId!;
+    assert.notEqual(current, second);
+    const fresh = await f.call("delegate", { agent: "build", task: "use the current binding" });
+    assert.deepEqual(fresh.details.definitionBinding, selected(current));
+    assert.ok((await f.childLaunches())[0].prompts.includes("EXACT DELEGATED build changed again\n"));
   } finally {
     await f.close();
   }
@@ -384,7 +468,7 @@ test("a supplied definitionId wins over the remembered one and never replaces it
 });
 
 test("/new, resume, fork, tree navigation and a root replacement drop the binding; /reload keeps it", async () => {
-  const f = await harness();
+  const f = await harness("strict");
   try {
     const events: Array<[string, () => Promise<unknown>]> = [
       ["new on a new runtime", () => f.replace("new", true)],
@@ -418,7 +502,8 @@ test("/new, resume, fork, tree navigation and a root replacement drop the bindin
 });
 
 /** The fixture session of `test/definition-input-recovery.test.ts`, with a reload lifecycle to hold the memory. */
-function describeFixture() {
+function describeFixture(mode: DescribeMode) {
+  setDescribeMode(mode);
   const definition = Object.freeze({
     name: "build",
     description: "Build",
@@ -446,8 +531,25 @@ function describeFixture() {
   return { session, describe, binding };
 }
 
+test("rechecking a changed automatic selection reports its actual source before admission", () => {
+  const f = describeFixture("default");
+  const { specs, bindings } = bindDescribedDefinitions(f.session as never, [{ agent: "build" }]);
+  assert.deepEqual(bindings, [selected("a".repeat(64))]);
+  f.session.definitions.set("build", { ...f.session.definitions.get("build"), definitionId: "c".repeat(64) });
+  assert.throws(
+    () => assertDefinitionInputsBeforeAdmission(f.session as never, specs, bindings),
+    (error: Error) => {
+      assert.match(error.message, /selected|selection/i);
+      assert.match(error.message, /changed/i);
+      assert.doesNotMatch(error.message, /since this session described|supplied definitionId/);
+      assert.ok(error.message.includes(ADMISSION));
+      return true;
+    },
+  );
+});
+
 test("a refused or failed describe binds nothing and leaves an earlier binding as it was", async () => {
-  const f = describeFixture();
+  const f = describeFixture("strict");
   f.session.ownGrant = ["tool:read", "tool:delegate", "agent:notes"];
   await assert.rejects(f.describe("build"), /outside this session's grant/);
   f.session.ownGrant.push("agent:build");
@@ -467,7 +569,7 @@ test("a refused or failed describe binds nothing and leaves an earlier binding a
 });
 
 test("a describe that straddles a session replacement binds only the session it started in", async () => {
-  const f = describeFixture();
+  const f = describeFixture("strict");
   const started = f.session.reloadLifecycle;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -481,7 +583,7 @@ test("a describe that straddles a session replacement binds only the session it 
 });
 
 test("binding reads only the call: a supplied ID, even empty, is never replaced and an unnamed agent binds nothing", async () => {
-  const f = describeFixture();
+  const f = describeFixture("strict");
   await f.describe("build");
   const { specs, bindings } = bindDescribedDefinitions(f.session as never, [
     { agent: "build", task: "t" },
@@ -510,7 +612,7 @@ test("binding reads only the call: a supplied ID, even empty, is never replaced 
 });
 
 test("each chain step carries its own binding: two steps with different agents", async () => {
-  const f = await harness();
+  const f = await harness("strict");
   try {
     const id = await f.describe("build");
     const chain = await f.call("delegate_chain", {
@@ -644,38 +746,41 @@ test("a remembered ID is the same operation request as the supplied one: a repea
   }
 });
 
-test("an identical operation_id retry is the same request before and after a describe and after tree navigation", async () => {
-  const f = await harness();
-  try {
-    const call = { agent: "notes", task: "once", operation_id: "probe:notes-1" };
-    const first = await f.call("delegate", call);
-    assert.equal(first.isError, false, first.content[0].text);
-    assert.equal(first.details.definitionBinding, undefined);
-    const id = await f.describe("notes");
-    const afterDescribe = await f.call("delegate", call);
-    assert.equal(afterDescribe.details.operation.reused, true, afterDescribe.content[0].text);
-    assert.equal(afterDescribe.details.operation.executionId, first.details.operation.executionId);
-    assert.deepEqual(afterDescribe.details.definitionBinding, remembered(id));
+for (const mode of ["strict", "default"] as const) {
+  test(`an identical operation_id reuses the original across describe and tree navigation in ${mode} mode`, async () => {
+    const f = await harness(mode);
+    try {
+      const call = { agent: "notes", task: "once", operation_id: "probe:notes-1" };
+      const first = await f.call("delegate", call);
+      assert.equal(first.isError, false, first.content[0].text);
+      const id = await f.describe("notes");
+      const beforeDescribe = mode === "strict" ? undefined : selected(id);
+      assert.deepEqual(first.details.definitionBinding, beforeDescribe);
+      const afterDescribe = await f.call("delegate", call);
+      assert.equal(afterDescribe.details.operation.reused, true, afterDescribe.content[0].text);
+      assert.equal(afterDescribe.details.operation.executionId, first.details.operation.executionId);
+      assert.deepEqual(afterDescribe.details.definitionBinding, remembered(id));
 
-    const bound = { ...call, operation_id: "probe:notes-2" };
-    const second = await f.call("delegate", bound);
-    assert.equal(second.isError, false, second.content[0].text);
-    assert.deepEqual(second.details.definitionBinding, remembered(id));
-    await f.tree();
-    for (const [retry, original] of [
-      [call, first],
-      [bound, second],
-    ]) {
-      const afterTree = await f.call("delegate", retry);
-      assert.equal(afterTree.details.operation.reused, true, afterTree.content[0].text);
-      assert.equal(afterTree.details.operation.executionId, original.details.operation.executionId);
-      assert.equal(afterTree.details.definitionBinding, undefined);
+      const bound = { ...call, operation_id: "probe:notes-2" };
+      const second = await f.call("delegate", bound);
+      assert.equal(second.isError, false, second.content[0].text);
+      assert.deepEqual(second.details.definitionBinding, remembered(id));
+      await f.tree();
+      for (const [retry, original] of [
+        [call, first],
+        [bound, second],
+      ]) {
+        const afterTree = await f.call("delegate", retry);
+        assert.equal(afterTree.details.operation.reused, true, afterTree.content[0].text);
+        assert.equal(afterTree.details.operation.executionId, original.details.operation.executionId);
+        assert.deepEqual(afterTree.details.definitionBinding, beforeDescribe);
+      }
+      assert.equal(await f.launched(), 2);
+    } finally {
+      await f.close();
     }
-    assert.equal(await f.launched(), 2);
-  } finally {
-    await f.close();
-  }
-});
+  });
+}
 
 test("a changed definition cannot reuse an operation retained for the old one", async () => {
   const f = await harness();
@@ -699,15 +804,20 @@ test("a changed definition cannot reuse an operation retained for the old one", 
   }
 });
 
-test("public capture keeps the caller's own request: a remembered ID is observed, never recorded as requested", async () => {
-  const f = await harness({ [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("described-binding-capture-") });
+test("public capture preserves the caller's requested ID for selected, remembered and supplied bindings", async () => {
+  const f = await harness("default", { [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("described-binding-capture-") });
   const manifest = async (result: any) => {
     const status = JSON.parse(result.content.at(-1).text.slice("Public evidence capture: ".length));
     assert.equal(status.status, "captured");
     return JSON.parse(await readFile(status.ref.path, "utf8"));
   };
   try {
+    const automatic = await manifest(await f.call("delegate", { agent: "build", task: "selected" }));
     const id = await f.describe("build");
+    assert.deepEqual(
+      automatic.requested.map((row: any) => [row.requestedDefinitionId, row.definitionId]),
+      [[null, id]],
+    );
     const filled = await manifest(await f.call("delegate", { agent: "build", task: "remembered" }));
     assert.deepEqual(
       filled.requested.map((row: any) => [row.requestedDefinitionId, row.definitionId]),

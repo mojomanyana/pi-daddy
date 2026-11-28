@@ -1,3 +1,4 @@
+import { noteReviewRequest } from "./final-review.ts";
 import { dashboardSummaryDescription } from "../src/products/activity-summary.ts";
 import { operationIdShape, claimDelegationOperation, existingOperationOutcome } from "./delegation-operations.ts";
 import { publicEvidenceCall } from "./public-evidence.ts";
@@ -148,6 +149,7 @@ export function registerChainTool(pi: ExtensionAPI, session: GrantsSession): voi
       // Bound once for the whole chain, before planning: every step uses this call's reading of the memory.
       const bound = bindDescribedDefinitions(session, requested);
       const steps = bound.specs;
+      for (const step of steps) if (!step.workspace) noteReviewRequest(session, step.agent, ctx.cwd);
       assertDefinitionInputsBeforeAdmission(session, steps, bound.bindings);
 
       // **Every cheap refusal happens before any human is asked.** If the executor is refused, the gate must

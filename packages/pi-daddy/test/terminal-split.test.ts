@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "../extensions/session.ts";
 import { registerWebDashboard } from "../extensions/web-dashboard.ts";
+import { readPanelLocator, saveEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
 import {
   detectSupportedSplitters,
   formatPanelCommand,
@@ -162,10 +163,14 @@ test("Issue #4: Kitty session with no kitty executable on PATH does not crash Pi
   process.env.KITTY_WINDOW_ID = "42";
   process.env.PI_CODING_AGENT_DIR = agentDir;
 
+  saveEcosystemConfig({ dashboard: { autoStart: true, autoSplit: true } });
+  let startup!: (event: unknown, context: ExtensionCommandContext) => Promise<void>;
   let dashboard!: Parameters<ExtensionAPI["registerCommand"]>[1];
   const notifications: string[] = [];
   const pi = {
-    on() {},
+    on(name: string, handler: typeof startup) {
+      if (name === "session_start") startup = handler;
+    },
     events: { on() {}, emit() {} },
     registerCommand(_name: string, cmd: typeof dashboard) {
       dashboard = cmd;
@@ -174,6 +179,8 @@ test("Issue #4: Kitty session with no kitty executable on PATH does not crash Pi
   const ctx = {
     cwd: agentDir,
     hasUI: true,
+    mode: "tui",
+    sessionManager: { getSessionId: () => "panel-session" },
     ui: {
       notify(msg: string) {
         notifications.push(msg);
@@ -182,13 +189,32 @@ test("Issue #4: Kitty session with no kitty executable on PATH does not crash Pi
     },
   } as unknown as ExtensionCommandContext;
 
+  const reader = { read: async () => ({ enabled: false }) };
+  let enabled = false;
+  const owner = { reader, nativeSessionId: "panel-session", authority: { snapshot: () => ({ enabled }) } };
   registerWebDashboard(pi, {
     cwd: agentDir,
     depth: 0,
     episodeId: "ep-split",
-    reloadLifecycle: {},
+    autoMode: reader,
+    reloadLifecycle: { autoMode: owner },
   } as unknown as GrantsSession);
   try {
+    // The RPC host may have a UI adapter, but a terminal split belongs to a terminal session.
+    await startup({}, { ...ctx, mode: "rpc" } as ExtensionCommandContext);
+    assert.equal(notifications.length, 0);
+    await startup({}, ctx);
+    await startup({}, ctx);
+    assert.equal(notifications.length, 1, "attempt the configured split only once for this panel");
+    assert.match(notifications[0], /Use \/dashboard split to retry/);
+    const endpoint = new globalThis.URL(readPanelLocator(agentDir)!.url);
+    endpoint.pathname = "/api/state";
+    const readAuto = async () => ((await (await fetch(endpoint)).json()) as { autoEnabled: boolean }).autoEnabled;
+    assert.equal(await readAuto(), false);
+    enabled = true;
+    assert.equal(await readAuto(), true, "read current Auto after interactive binding");
+    owner.nativeSessionId = "another-session";
+    assert.equal(await readAuto(), false, "ignore another session's owner");
     await dashboard.handler("split", ctx);
     assert.ok(notifications.length >= 1, "expected fallback notification");
     const last = notifications[notifications.length - 1];

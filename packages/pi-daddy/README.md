@@ -18,12 +18,19 @@ This file is the product description, present tense. If code and this file disag
 - **Parallel Worktree Tournaments (`delegate_tournament`), Smart Auto-Escalation & 2-Stage Classifier Auto-Harvesting:** parallel isolated git-worktree candidates with cold-judge selection, 1-shot strong-model rescue on `principal:thrash-detected:v1` or manual `[x]`, and fail-closed 2-stage fast-LLM session harvesting into `~/.pi/agent/pi-daddy/harvested-evals/<repo>/` (`[h]` hotkey).
 - **`principal-pi-skills@6.x` binding:** validates both v6 3-phase (`build`, `review`, `debug`) and legacy v5 manifests in `principal-agents.json`.
 
-## Work mode: optional approach guidance
+## Work mode
 
-**Standard (current behavior)** is the default. It adds no work-mode prompt to the
-parent or children. **Ambitious** adds concise guidance to choose useful methods,
-challenge assumptions and verify the agreed outcome. It changes no permissions,
-models, tools, or execution limits, and starts no separate provider call.
+**Standard** is the default. **Ambitious** adds guidance on choosing methods, challenging assumptions and verifying the agreed outcome. Grants and approval gates apply in both modes.
+
+On a root request, **Balanced Ambitious** can temporarily expose `delegate_tournament` when the session may delegate, and `quick_review`. With specific emphases, **Broader approaches** can expose the tournament and **Better outcome** or **Deeper proof** can expose quick review. Daddy restores the operator’s previous tool selection when the request settles. `delegate_all` and `delegate_chain` follow the operator’s selection throughout the request. If switched off, they stay off.
+
+An automatic cold review can make a separate provider call before the request settles. Balanced Ambitious and **Deeper proof** request that review. In Standard, automatic review depends on the configured review model and the size of the change.
+
+An independent file review in the root checkout also activates final sign-off for that user request and its automatic continuations. The triggers are a governed `review`, `review-perf` or `review-security` assignment, a `quick_review` of workspace files in the review role, or a cold review of a nonempty diff in that checkout. A separate user request starts with its own review state.
+
+At settlement, Daddy asks for one fresh, read-only `delegate` with `agent: "review"` in the current checkout. The parent supplies the applicable requirements or their authoritative workspace references. The reviewer receives the changed paths relative to the Git tree at request start, including new tests and changes committed during the request, plus bounded pre-images of deleted text files. A pass requires successful native file reads covering every changed present file and an affirmative final from the completed child. Read long files in successive chunks. Use `./@name` or `./~name` for literal filenames beginning with these characters. Each credited read range must match the delivered file text. A change during the review invalidates that attempt. Later changes to delivered contents or modes require another sign-off.
+
+The native session records `pi-daddy-final-review-passed` with the candidate digest and child identity. Missing coverage, unavailable authorization, an unsupported checkout or an exhausted three-continuation budget can leave a visible `pi-daddy-final-review-blocked` result. In plain print mode a blocked request also writes the reason to standard error and sets a nonzero process exit status. RPC and JSON consumers can use the typed boundary entries. The checkout observation is bounded at 32,768 files and 256 MiB. Full-text coverage is bounded at 8 MiB per reviewed file and 32,000 bytes for the changed-path list and deleted pre-images. An exact reviewed delivery can settle without rerunning earlier specialists.
 
 Open **Settings → Work mode → Choose work mode…**. The editor is a draft until
 **Apply work mode**; **Cancel** leaves settings unchanged. Choose:
@@ -71,11 +78,10 @@ that requires a separately designed comparison.
 Native delegation accepts an optional stable `operation_id`. The session owner admits one
 matching request; a concurrent or later duplicate returns its existing execution reference.
 It does not launch another child, replay a completed mutation, or grant approval. A changed
-request under the same ID refuses. The request covers the selected definition's `definitionId`, not
-whether the call supplied it, `delegate_describe` filled it in or it was omitted: a describe or tree
-navigation between identical calls leaves it the same request, and a changed definition makes it a
-different one. An intentional retry needs a new attempt after the
-previous operation is proven settled or never started; uncertainty stays blocked.
+request under the same ID refuses. The request identity uses the selected definition's `definitionId`
+regardless of how Daddy obtained it. A describe or tree navigation between identical calls preserves
+the request identity. A changed definition makes it a different request. An intentional retry needs a new
+attempt after the previous operation is proven settled or never started; uncertainty stays blocked.
 Principal 4.12.0 introduced automatic operation IDs and exact candidate/report references for this contract.
 
 Stable-ID attempts also retain private producer evidence under
@@ -229,8 +235,8 @@ Selected definition sources are copied from the bytes admitted during discovery,
 Principal binding manifest, package identity and delegated agent where applicable. The exact dispatched body
 is a separate file. Raw source-copy SHA-256 preserves every byte, including a BOM; `sourceHash` retains the
 runtime's existing decoded-text hash semantics. Changing a source path later does not rewrite the snapshot.
-Manifest `requestedDefinitionId` is the caller's claim; `definitionId` is the observed planner selection.
-An ID Daddy filled from an earlier describe is no claim, so `requestedDefinitionId` stays null there.
+Manifest `requestedDefinitionId` records the ID the caller supplied. It is null when Daddy pins the current
+selection or uses a remembered ID. Manifest `definitionId` records the planner's observed selection.
 Requested execution IDs are allocated occurrences, not proof that those children started. Runtime outcomes
 contain only the existing allowlisted final and process-receipt projection, in original child/step order;
 skipped steps have no invented outcome. The captured `response` holds the version 2 summary the model received,
@@ -281,7 +287,9 @@ delegate_chain({ steps: [ { agent: "plan", task: "…" }, { agent: "build", task
 ```
 
 Each child is a separate OS process with its own tool allowlist, its own instructions and no knowledge of its
-siblings. `delegate_all` runs children concurrently under the active descendant capacity limit.
+siblings. `delegate_all` runs children concurrently under the active descendant capacity limit. Within a batch,
+children that require a writer reservation on the same working copy take turns. Read-only children and writers in
+separate worktrees can run concurrently.
 `delegate_chain` runs steps in sequence; each step receives its predecessor's complete verified final inside a
 fenced, labelled, nonce-delimited block. A required final exceeding the 32 KiB handoff bound stops dependent steps;
 the complete result remains available to the caller. The chain is planned and gated before any step runs. A child may itself hold `delegate` and spawn further, with the
@@ -485,7 +493,7 @@ A complete answer is never retried, including after a later idle timeout. Bound 
 owner-verified retry eligibility; a coordinator without that evidence keeps its manual retry path. `PI_DADDY_REPLAY_RETRY=0` turns off the retry and the
 `replayable` mark; the replay-safe mark stays.
 
-Pi and TypeBox are wildcard host-provided peers so Pi's extension loader supplies one shared runtime copy. Development dependencies pin Pi **1.0.4**; the additional **1.1.0** and **1.4.0** checks have the execution scopes described above. Prefer a Pi-managed install under a measured host and executor combination. An ordinary standalone npm install may resolve untested peer versions. In a Pi-managed no-peer install, standalone help, version and reporting remain available; use `/grants init` inside Pi for an explicit persistent project ceiling. Principal's native phases use `plan`, `build`, `review`, `debug`, and `investigate` after a `delegate_describe` of each, which binds its `definitionId`; independent parallel work uses one `delegate_all` batch.
+Pi and TypeBox are wildcard host-provided peers so Pi's extension loader supplies one shared runtime copy. Development dependencies pin Pi **1.0.4**; the additional **1.1.0** and **1.4.0** checks have the execution scopes described above. Prefer a Pi-managed install under a measured host and executor combination. An ordinary standalone npm install may resolve untested peer versions. In a Pi-managed no-peer install, standalone help, version and reporting remain available; use `/grants init` inside Pi for an explicit persistent project ceiling. Delegate to a selected Principal phase by its exact name, such as `build` or `review`. Submit independent work in one `delegate_all` batch.
 
 Final capture preserves whitespace and concatenates text blocks without inserting separators. Tool-call terminals, empty visible finals and non-`stop` reasons are unavailable. Persisted message comparisons ignore object key order while preserving array order and every field value. The shared `final-conformance.json` table checks these semantics in both runtime and harness. Capture remains bounded: 4 MiB visible final, 32 MiB protocol line, 64 MiB persisted session, and a 3-second bounded session read. Exceeding a limit reports an unavailable final and blocks dependent handoffs; it does not imply the worker failed to settle.
 
@@ -542,9 +550,7 @@ you opt in separately: a hint names an available tool only when JEV rates its fi
 Hints share the same call allowance. They do not execute the tool or grant permission.
 Older Harness versions keep their existing JEV switch.
 
-Active-descendant capacity and maximum depth are displayed with their startup environment variables;
-start a new session to change them. The per-call bound is fixed. Settings does not replace live capacity
-reservations or promise a limit change it cannot apply. Models and package versions keep their existing
+Settings shows governed descendant capacity and maximum depth. An explicit startup override takes effect in a new session. With no fanout override, Daddy applies the selected mode’s capacity to each request. The per-call bound and live reservations also apply. Models and package versions keep their existing
 **m** and **v** views, keeping the main task view focused on work.
 
 Press **v** for ecosystem versions. Pi, Daddy, Principal and Harness each show the loaded package generation,
@@ -571,12 +577,9 @@ configuration where both exist.
 | Workspaces and retention | `PI_DADDY_WORKSPACE_REGISTRY`, `PI_DADDY_WORKSPACE_LEASE_DIR`, `PI_DADDY_EXECUTION_ARCHIVE`, `PI_DADDY_RETAIN_NATIVE_SESSIONS`, `PI_DADDY_NATIVE_SESSION_ROOT`                                                          |
 | Activity                 | `PI_DADDY_ACTIVITY_TIMELINE`, `PI_DADDY_ACTIVITY_CONTENT`                                                                                                                                                               |
 
-`PI_DADDY_FANOUT` bounds active cooperating descendant sessions. Its default remains 8; literal 0 means exhausted,
-and malformed values refuse. A reservation includes the child and its disjoint descendant allowance, so concurrent
-calls can refuse while an earlier subtree holds capacity even when that subtree is not using every slot. Repeated
-settled work returns capacity; unknown cleanup does not. The same live owner retains reservations through reload.
-Changing its capacity configuration requires a new owner after the old subtree has settled. Depth and per-call
-limits still apply independently; this is not a lifetime call quota.
+`PI_DADDY_FANOUT` limits concurrently active governed delegates. The default is 8 in Standard and 24 in Ambitious. An explicit value pins the budget across modes. Zero exhausts it, and malformed values refuse delegation. A reservation covers the child and its descendant allowance, so a subtree may hold slots it is not currently using. Settled work returns capacity. Unconfirmed cleanup retains the reservation. Depth and per-call limits apply independently.
+
+`delegate_tournament` uses a separate runner. Each tournament launches two or three candidate processes in isolated Git worktrees (two by default). Those candidates run outside the governed-delegate budget.
 
 The retired `PI_DADDY_EPISODE_COST_CEILING`, `PI_DADDY_ADVISOR`, `PI_DADDY_ADVISOR_KEY`,
 `PI_DADDY_ADVISOR_MODEL` and `PI_DADDY_ADVISOR_TASK_EGRESS` inputs are inert compatibility inputs.
@@ -787,20 +790,26 @@ and passive auth status. Unknown authentication stays unknown; there are no cred
 health probes, provider-wide searches, or post-launch substitution. With no explicit/current model supplied,
 Pi's ordinary configured default remains in effect; this does not attest a resolved pair.
 
-On Pi 1.0.4, the first request or native delegation reads the public selected skill inventory once. Native
-`plan`, `build`, `review`, `debug`, and `investigate` binding requires the selected Principal package's
-`principal-agents.json` paths and hashes. It freezes the generated delegated body and the intersection of
-inline and delegated ceilings. An unrelated skill with the same name is never labeled Principal. Failed
+On Pi 1.0.4, the first request or native delegation reads the public selected skill inventory once. To bind
+a native Principal phase, Daddy verifies its paths and hashes against the selected package's
+`principal-agents.json`. It freezes the generated delegated body and the intersection of inline and delegated
+ceilings. An unrelated skill with the same name is never labeled Principal. Failed
 binding has no inline fallback. Reload creates a new snapshot; observing provider tools never rereads bodies.
 
-Call `delegate_describe({agent:"build"})` before delegating to it. Daddy remembers the returned `definitionId`
-for that agent in this Pi session and uses it when a `delegate`, a `delegate_all` child or a `delegate_chain`
-step names the agent without one; a supplied `definitionId` wins and is never remembered. Principal bindings
-require a describe (or the ID). `/reload` keeps what was described; `/new`, resume, fork and tree navigation
-drop it. Description starts no child and grants no authority. A stale ID, supplied or remembered, refuses
-before approval or launch until the agent is described again. Tool result details record the ID used and its
-source (`definitionBinding`); the ledger does not. This hash is an observation and precondition, not an
-approval record or a learned-policy authorization.
+When you name an agent in `delegate`, a `delegate_all` child or a `delegate_chain` step, you can omit
+`definitionId`. By default, Daddy pins the current selected definition for that exact name. To inspect its
+identity and context ceiling first, call `delegate_describe({agent:"build"})`. This read-only tool remembers the ID for
+`build` in the current session. Tool result details record the binding in `definitionBinding.source`.
+
+- `supplied` means the caller passed an explicit ID. It takes precedence for this call.
+- `remembered` means Daddy used the last successful describe of this agent in this session.
+- `selected` means Daddy pinned the current selection for this call. Only a successful describe updates the remembered ID.
+
+Set `PI_DADDY_REQUIRE_DESCRIBE=1` to disable automatic pinning. In this mode, a bound Principal phase requires
+an earlier describe or an explicit ID. Ordinary selected definitions can still run by name alone. `/reload`
+retains described IDs. A new session, resume, fork or tree navigation clears them. A stale supplied or remembered
+ID refuses before approval or launch. Describe the agent again and omit the stale ID. Every dispatch still checks
+the current grant, the definition's capability ceiling and any required approvals.
 
 The description also returns `selectedResources`: version `1`, `selectedSkill` and `definition` objects
 containing `path` and `sha256`, and `resourceDirectory` for relative references. A verified Principal binding

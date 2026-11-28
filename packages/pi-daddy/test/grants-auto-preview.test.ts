@@ -59,7 +59,7 @@ async function fixture() {
     },
     async close() {},
   };
-  const preview = (name = "build") => planWithApprovals(session, { task: "(preview)", agent: name }, {}, null);
+  const preview = (name = "build") => planWithApprovals(session, { task: "(preview)", agent: name }, {}, "listing");
   async function render(autoModeEnabled: boolean | undefined, replacement?: GatedPlan) {
     let output = "";
     let observed: GatedPlan | undefined;
@@ -157,4 +157,43 @@ test("/grants keeps hard planner refusals and approval-flow errors blocked while
   assert.ok(row.includes(reason), row);
   assert.deepEqual(failed, before, "rendering must not rewrite an execution result");
   f.assertReadOnly();
+});
+
+test("cold listings recognize only current validated parent tools, without changing grants or dispatch", async () => {
+  const { session, preview, assertReadOnly } = await fixture();
+  const build = session.definitions.get("build")!;
+  const descriptor = { name: "bookie_read", description: "Read memory", parameters: { type: "object" } };
+  session.definitions.set("build", { ...build, allowedTools: "Read, Bash, bookie_read" });
+  let offered = [descriptor];
+  session.parentToolContext = () => ({
+    rootModel: "preview",
+    parentToolExtensionPath: "/fixture/proxy.ts",
+    parentTools: offered,
+  });
+  session.ownGrant = ["agent:build", "tool:read", "tool:bash", "tool:bookie_read"];
+  const before = session.catalog;
+  assert.match((await preview()).plan.reason ?? "", /requires explicit approval/);
+  assert.equal(before.has("tool:bookie_read"), false);
+  assert.equal(session.catalog, before);
+  assert.equal(session.observed, false);
+
+  // Unobserved runtime plans cannot borrow the listing's projection.
+  const dispatch = await planWithApprovals(session, { task: "dispatch", agent: "build" }, {}, null);
+  assert.match(dispatch.plan.reason ?? "", /unknown capabilit.*bookie_read/);
+  session.observed = true;
+  assert.match((await preview()).plan.reason ?? "", /unknown capabilit.*bookie_read/);
+  session.observed = false;
+
+  session.ownGrant = ["agent:build", "tool:read", "tool:bash"];
+  const denied = (await preview()).plan;
+  assert.ok(denied.result?.denied.includes("tool:bookie_read"));
+  offered = [{ ...descriptor, name: "missing_tool" }];
+  session.definitions.set("build", { ...build, allowedTools: "Read, missing_tool" });
+  assert.match((await preview()).plan.reason ?? "", /unknown capabilit.*missing_tool/);
+  session.definitions.set("build", { ...build, allowedTools: "bookie_read" });
+  offered = [descriptor, descriptor];
+  assert.match((await preview()).plan.reason ?? "", /unknown capabilit.*bookie_read/);
+  offered = [];
+  assert.match((await preview()).plan.reason ?? "", /unknown capabilit.*bookie_read/);
+  assertReadOnly();
 });

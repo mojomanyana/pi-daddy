@@ -1,0 +1,349 @@
+import { EventEmitter } from "node:events";
+import { registerWorkMode } from "../extensions/work-mode.ts";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { capturedFileReads, ChildFinalCapture } from "../src/executors/child-final.ts";
+import { successfulFileReads } from "../src/executors/child-file-reads.ts";
+import { completelyReadFiles, finalReviewFiles } from "../extensions/final-review-files.ts";
+import {
+  beginReviewedRequest,
+  finalReviewAssignment,
+  forgetReviewedRequest,
+  noteReviewRequest,
+  recordColdReviewBlocker,
+  settleReviewedRequest,
+  startIndependentReview,
+} from "../extensions/final-review.ts";
+import type { GrantsSession } from "../extensions/session.ts";
+import type { DelegationOutcome } from "../extensions/execute-child.ts";
+import { reviewCandidateBase } from "../extensions/review-candidate.ts";
+import type { AgentBeforeSettleEvent } from "@earendil-works/pi-coding-agent";
+import { tempDir, cleanupTempDirs } from "./tmp.ts";
+after(cleanupTempDirs);
+
+const boundary = { outcome: "completed", entries: [], continue: false } as unknown as AgentBeforeSettleEvent;
+const owner = () => ({ depth: 0 }) as GrantsSession;
+const typeOf = (result: ReturnType<typeof settleReviewedRequest>) =>
+  (result?.entries?.at(-1) as { customType?: string })?.customType;
+async function checkout() {
+  const dir = await tempDir("final-review-");
+  execFileSync("git", ["init", "--quiet"], { cwd: dir });
+  await writeFile(join(dir, "app"), "before");
+  execFileSync("git", ["add", "app"], { cwd: dir });
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"], {
+    cwd: dir,
+  });
+  return dir;
+}
+function exchange(file: string, id: string, args: Record<string, unknown> = {}, error = false, text = "read output") {
+  return [
+    {
+      role: "assistant",
+      content: [{ type: "toolCall", id, name: "read", arguments: { path: file, ...args } }],
+      stopReason: "toolUse",
+      timestamp: 1,
+    },
+    {
+      role: "toolResult",
+      toolName: "read",
+      toolCallId: id,
+      isError: error,
+      content: [{ type: "text", text }],
+      timestamp: 2,
+    },
+  ];
+}
+async function nativeOutcome(cwd: string, paths: string[], verdict = "VERDICT: PASS"): Promise<DelegationOutcome> {
+  const root = await tempDir("final-review-child-");
+  const header = { type: "session", version: 3, id: randomUUID(), timestamp: new Date().toISOString(), cwd: root };
+  const user = { role: "user", content: [{ type: "text", text: "Dedicated review" }], timestamp: 0 };
+  const assistant = { role: "assistant", content: [{ type: "text", text: verdict }], stopReason: "stop", timestamp: 3 };
+  const observed = await Promise.all(
+    paths.map(async (path, i) => exchange(path, "r" + i, {}, false, await readFile(join(cwd, path), "utf8"))),
+  );
+  const messages = [user, ...observed.flat(), assistant];
+  const file = join(root, "session.jsonl");
+  const entries = [
+    header,
+    ...messages.map((message, i) => ({
+      type: "message",
+      id: String(i),
+      parentId: i ? String(i - 1) : null,
+      message,
+      timestamp: header.timestamp,
+    })),
+  ];
+  const serial = (values: unknown[]) => values.map((v) => JSON.stringify(v)).join("\n") + "\n";
+  await writeFile(file, serial(entries));
+  const capture = new ChildFinalCapture();
+  capture.observe(
+    Buffer.from(
+      serial([
+        header,
+        { type: "agent_start" },
+        ...messages.map((message) => ({ type: "message_end", message })),
+        { type: "agent_settled" },
+      ]),
+    ),
+  );
+  const final = await capture.finish(file);
+  assert.equal(final.state, "complete");
+  const identity = {
+    revision: 1 as const,
+    executionId: "exec:test",
+    nonce: "test",
+    root,
+    rootDevice: "1",
+    rootInode: "2",
+    bootId: "test",
+    pidNamespace: "test",
+    helperPid: 100,
+    helperStartTicks: "3",
+    helperSha256: "a".repeat(64),
+    workerPid: 101,
+    ownershipPath: join(root, "ownership"),
+    receiptPath: join(root, "receipt"),
+  };
+  return {
+    ok: true,
+    exitCode: 0,
+    work: "succeeded",
+    text: verdict,
+    final,
+    granted: ["tool:read"],
+    depth: 1,
+    cleanup: {
+      state: "settled",
+      identity,
+      receipt: {
+        state: "settled",
+        identity,
+        workerCode: 0,
+        workerSignal: 0,
+        reason: "worker-exit",
+        reapedAll: true,
+      },
+    },
+    observation: { state: "complete", reasons: [] },
+  };
+}
+test("only a fully observed dedicated reviewer binds a pass, and later edits or cold blockers revoke it", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "new");
+  await writeFile(join(cwd, "test"), "assert");
+  assert.equal(settleReviewedRequest(session, boundary), undefined);
+  noteReviewRequest(session, "review-perf", cwd);
+  assert.equal(finalReviewAssignment(session, "review", cwd), undefined);
+  assert.equal(startIndependentReview(session, "review", cwd, ["tool:read"], "ordinary"), undefined);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const assignment = () => finalReviewAssignment(session, "review", cwd);
+  const start = () => startIndependentReview(session, "review", cwd, ["tool:read"], "signed", assignment())!;
+  start().finish(await nativeOutcome(cwd, ["app"]));
+  assert.ok(assignment(), "a successful implementation-only review cannot clear an unseen new test");
+  const bad = start();
+  const native = await nativeOutcome(cwd, ["app", "test"]);
+  bad.finish({ ...native, final: { ...native.final! } });
+  assert.ok(assignment(), "a copied final has no native read authority");
+  start().finish(native);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+  assert.equal(assignment(), undefined);
+  await writeFile(join(cwd, "test"), "new test");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const inFlight = start();
+  await writeFile(join(cwd, "test"), "temporary");
+  await writeFile(join(cwd, "test"), "new test");
+  inFlight.finish(await nativeOutcome(cwd, ["app", "test"]));
+  assert.ok(assignment());
+  const afterCold = start();
+  recordColdReviewBlocker(session);
+  afterCold.finish(await nativeOutcome(cwd, ["app", "test"]));
+  assert.ok(assignment(), "a late return cannot clear a blocker recorded since dispatch");
+  start().finish(await nativeOutcome(cwd, ["app", "test"]));
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+test("failed, reused and out-of-scope reviews cannot clear a bounded, operator-visible hold", async () => {
+  const cwd = await checkout(),
+    foreign = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", foreign);
+  assert.equal(settleReviewedRequest(session, boundary), undefined);
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const asn = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(startIndependentReview(session, "review", foreign, ["tool:read"], "x", asn), undefined);
+  const final = await nativeOutcome(cwd, ["app"]);
+  const attempts: Partial<DelegationOutcome>[] = [
+    { ok: false },
+    { control: "failed" },
+    { truncated: true },
+    { observation: { state: "incomplete", reasons: ["lost"] } },
+    { operation: { reused: true } as DelegationOutcome["operation"] },
+  ];
+  for (const delta of attempts) {
+    startIndependentReview(session, "review", cwd, ["tool:read"], "x", asn)!.finish({ ...final, ...delta });
+    assert.ok(finalReviewAssignment(session, "review", cwd));
+  }
+  startIndependentReview(session, "review", cwd, ["tool:read", "tool:bash"], "x", asn)!.finish(final);
+  startIndependentReview(session, "review", cwd, ["tool:read"], "x", asn)!.finish(
+    await nativeOutcome(cwd, ["app"], "VERDICT: UNVERIFIED"),
+  );
+  for (let i = 0; i < 2; i++) assert.equal(settleReviewedRequest(session, boundary)?.continue, true);
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(blocked?.continue, false);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.equal((blocked?.entries?.at(-1) as { display: boolean }).display, true);
+  forgetReviewedRequest(session);
+  beginReviewedRequest(session, cwd);
+  assert.equal(settleReviewedRequest(session, boundary), undefined);
+});
+test("coverage combines observed native read chunks and rejects failed or clipped gaps", async () => {
+  const cwd = await checkout();
+  await writeFile(join(cwd, "app"), "a\nb\nc\nd");
+  const partial = successfulFileReads([
+    ...exchange("app", "first", { limit: 2 }, false, "a\nb"),
+    ...exchange("app", "last", { offset: 4 }, false, "d"),
+  ]);
+  assert.equal(completelyReadFiles(cwd, partial).size, 0);
+  const clipped = exchange("app", "clip");
+  Object.assign(clipped[1], { details: { truncation: { truncated: true, outputLines: 2 } } });
+  assert.equal(completelyReadFiles(cwd, successfulFileReads(clipped)).size, 0);
+  const rest = successfulFileReads(exchange("app", "rest", { offset: 3 }, false, "c\nd"));
+  assert.equal(completelyReadFiles(cwd, [...partial, ...rest]).has("app"), true);
+  assert.equal(successfulFileReads(exchange("app", "failure", {}, true)).length, 0);
+  assert.equal(capturedFileReads({ state: "unavailable", reason: "truncated" }).length, 0);
+});
+test("deleted material is presented from the original Git tree, and uninspectable changes fail closed", async () => {
+  const cwd = await checkout();
+  const base = reviewCandidateBase(cwd);
+  assert.ok(base);
+  execFileSync("git", ["rm", "app"], { cwd });
+  assert.deepEqual(JSON.parse(finalReviewFiles(cwd, base)!.material).deletedPreimages, [
+    { path: "app", before: "before" },
+  ]);
+});
+
+test("terminal evaluation and stale review persist together and plain print fails; temporary holds preserve review budget", async (t) => {
+  const cwd = await checkout(),
+    session = owner();
+  const hooks = new Map<string, (...args: any[]) => any>(),
+    events = new EventEmitter();
+  registerWorkMode(
+    { on: (name: string, fn: (...args: any[]) => any) => hooks.set(name, fn), events, registerCommand() {} } as never,
+    session,
+  );
+  const settle = hooks.get("agent_before_settle")!;
+  const ctx = { cwd, mode: "print", hasUI: false };
+  const earlier = { type: "custom", customType: "earlier", data: "kept" };
+  const ev = { ...boundary, entries: [earlier] };
+  const old = process.exitCode;
+  t.after(() => {
+    process.exitCode = old;
+  });
+  let diagnostic = "";
+  t.mock.method(process.stderr, "write", (chunk: string) => {
+    diagnostic += chunk;
+    return true;
+  });
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(await settle(ev, ctx)), "pi-daddy-final-review");
+  const assignment = finalReviewAssignment(session, "review", cwd)!;
+  startIndependentReview(session, "review", cwd, ["tool:read"], "genuine", assignment)!.finish(
+    await nativeOutcome(cwd, ["app"]),
+  );
+  events.emit("skill-harness:eval-result:v1", { skill: "pack", scenarios: [{ id: "check", verdict: "FAIL" }] });
+  await writeFile(join(cwd, "app"), "after sign-off");
+  for (let i = 0; i < 3; i++) {
+    const hold = await settle(ev, ctx);
+    assert.equal(hold.continue, true);
+    assert.equal(typeOf(hold), "pi-daddy-skill-harness-gate");
+  }
+  assert.equal(diagnostic, "");
+  assert.equal(process.exitCode, old);
+  const terminal = await settle(ev, ctx);
+  assert.equal(terminal.continue, false);
+  assert.deepEqual(
+    terminal.entries.map((entry: any) => entry.customType),
+    ["earlier", "pi-daddy-skill-harness-unresolved", "pi-daddy-final-review-blocked"],
+  );
+  assert.equal(terminal.entries.at(-1).display, true);
+  assert.equal(process.exitCode, 1);
+  assert.match(diagnostic, /pack:check/);
+  assert.match(diagnostic, /changed after the last independent review/);
+  assert.equal(terminal.entries.at(-1).details.continuations, 1);
+  // Even an earlier unchanged affirmative cannot issue a pass alongside the terminal evaluation.
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", cwd);
+  settleReviewedRequest(session, boundary);
+  startIndependentReview(
+    session,
+    "review",
+    cwd,
+    ["tool:read"],
+    "current",
+    finalReviewAssignment(session, "review", cwd),
+  )!.finish(await nativeOutcome(cwd, ["app"]));
+  const unchanged = await settle(ev, { ...ctx, mode: "rpc" });
+  assert.equal(typeOf(unchanged), "pi-daddy-final-review-blocked");
+  assert.doesNotMatch(unchanged.entries.at(-1).content, /changed after|was not obtained/);
+  forgetReviewedRequest(session);
+  assert.equal(typeOf(await settle(ev, { ...ctx, mode: "rpc" })), "pi-daddy-skill-harness-unresolved");
+});
+
+test("persisted null read bounds require the actual native file text and preserve clipped ranges", async () => {
+  const cwd = await checkout();
+  const body = "one\nβeta\nthree\n";
+  await writeFile(join(cwd, "app"), body);
+  // Wire shape from completed Pi reads: the assistant retains limit:null, while the successful native result has no details.
+  const result = (args: Record<string, unknown>, text: string, details?: unknown) => {
+    const messages = exchange("app", "r", args);
+    Object.assign(messages[1], { content: [{ type: "text", text }], ...(details ? { details } : {}) });
+    return successfulFileReads(messages);
+  };
+  const covers = (...ranges: ReturnType<typeof result>[]) => completelyReadFiles(cwd, ranges.flat()).has("app");
+  assert.equal(covers(result({ offset: 1, limit: null }, body)), true);
+  assert.equal(covers(result({ offset: null, limit: null }, body)), true);
+  assert.equal(covers(result({ offset: 1, limit: null }, "[4 more lines in file. Use offset=1 to continue.]")), false);
+  assert.equal(covers(result({ offset: 1, limit: null }, body.trimEnd())), false);
+  assert.equal(covers(result({ offset: 1, limit: null }, "one\nBETA\nthree\n")), false);
+  const prefix = result({ offset: null, limit: 2 }, "one\nβeta\n\n[2 more lines in file. Use offset=3 to continue.]");
+  const tail = result({ offset: 3, limit: null }, "three\n");
+  assert.equal(covers(prefix), false);
+  assert.equal(covers(tail), false);
+  assert.equal(covers(prefix, tail), true);
+  const clipped = result(
+    { offset: 1, limit: null },
+    "one\nβeta\n\n[Showing lines 1-2 of 4. Use offset=3 to continue.]",
+    { truncation: { truncated: true, outputLines: 2 } },
+  );
+  assert.equal(covers(clipped), false);
+  assert.equal(covers(clipped, tail), true);
+  assert.equal(covers(result({ offset: 1, limit: 0 }, body)), false);
+});
+
+test("native shorthand never certifies a different literal path, even when both files hold identical bytes", async () => {
+  const cwd = await checkout();
+  const capture = (name: string, text: string, args: Record<string, unknown> = {}) =>
+    completelyReadFiles(cwd, successfulFileReads(exchange(name, "native", args, false, text)));
+  await writeFile(join(cwd, "name"), "other");
+  await writeFile(join(cwd, "@name"), "intended");
+  assert.deepEqual([...capture("@name", "other")], []);
+  assert.deepEqual([...capture("./@name", "other", { offset: 1, limit: 100 })], []);
+  assert.deepEqual([...capture("./@name", "intended")], ["@name"]);
+  assert.deepEqual([...capture(join(cwd, "@name"), "intended", { offset: 1, limit: 100 })], ["@name"]);
+  await writeFile(join(cwd, "@name"), "other");
+  assert.deepEqual([...capture("@name", "other", { offset: 1, limit: 100 })], []);
+  await writeFile(join(cwd, "~"), "literal");
+  assert.deepEqual([...capture("~", "literal")], []);
+  assert.deepEqual([...capture("./~", "literal")], ["~"]);
+  await writeFile(join(cwd, "two\u00a0words"), "same");
+  await writeFile(join(cwd, "two words"), "same");
+  assert.deepEqual([...capture("two\u00a0words", "same")], []);
+});

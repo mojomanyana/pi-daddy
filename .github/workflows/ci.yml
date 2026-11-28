@@ -65,8 +65,6 @@ jobs:
       - name: unit tests
         timeout-minutes: 5
         working-directory: packages/pi-daddy
-        env:
-          PI_DADDY_REQUIRE_DESCRIBE: "1"
         run: npm test
 
       - name: Harvest benchmark offline controls
@@ -78,7 +76,6 @@ jobs:
         working-directory: packages/pi-daddy
         env:
           PI_DADDY_LEAN_TOOLS: "0"
-          PI_DADDY_REQUIRE_DESCRIBE: "1"
         run: npm run test:integration:ci
 
       # A suite once silently overwrote tracked ledger-contract fixtures. A suite that edits the

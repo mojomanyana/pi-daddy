@@ -1,3 +1,4 @@
+import { FINAL_REVIEW_ASSIGNMENT, finalReviewAssignment, startIndependentReview } from "./final-review.ts";
 import {
   claimDelegationOperation,
   existingOperationOutcome,
@@ -41,7 +42,7 @@ import type { CorrelationMetadata } from "../src/kernel/correlation.ts";
 import { preflightModel, runtimePairUnavailable, type ModelCatalogue } from "../src/kernel/model-preflight.ts";
 import { GovernanceRefusal, refusal as structuredRefusal } from "../src/kernel/refusals.ts";
 import { executePlannedChild, type DelegationOutcome } from "./execute-child.ts";
-import type { ParentToolHost } from "./parent-tool-host.ts";
+import { coldListingContext, type ParentToolHost } from "./parent-tool-host.ts";
 import { recordDelegationDecision, type ApprovalLedgerFacts } from "./delegation-ledger.ts";
 import type { ExecutionOccurrenceIds } from "./execution-occurrence.ts";
 import { resolveDefinitionRuntime } from "./definition-runtime.ts";
@@ -58,6 +59,7 @@ import {
   governedWorkspaceAccess,
   prepareDelegationWorkspace,
   releaseDelegationWorkspace,
+  resolveDelegationWorkspace,
   type DelegationWorkspaceSpec,
   type PreparedWorkspace,
 } from "./workspace-runtime.ts";
@@ -114,9 +116,8 @@ function forgetAutoApprovals(outcome: ApprovalOutcome, capabilities: string[]): 
  * Plan a delegation and satisfy its gate as far as approvals allow.
  *
  * **Spelled once, on purpose.** The enforcer and the `/grants` listing both come through here, so a preview
- * cannot claim an outcome a spawn would not produce (R-38, and R-28 before it). The two differ in exactly
- * one respect, which is the one thing a read-only diagnostic must not do: pass `ctx: null` and no human is
- * asked — stored approvals still count, and the plan's own reason is left to speak for whatever is left.
+ * uses the same grant and approval policy (R-38, R-28). A listing may observe callable parent tools
+ * before a provider request. Listings and non-interactive dispatch preflights never prompt.
  *
  * Deliberately NOT pre-filling `approved` on the first plan: pre-filling would satisfy an inherited-approval
  * gate silently, before `gatedBlocked` ever surfaced, so `obtainApprovals` would never run and the ledger
@@ -127,7 +128,7 @@ export async function planWithApprovals(
   session: GrantsSession,
   request: ChildSpec & { model?: string },
   extra: Record<string, unknown>,
-  ctx: ApprovalUIContext | null,
+  approvalContext: ApprovalUIContext | null | "listing",
   signal?: AbortSignal,
   /**
    * Approvals a caller has ALREADY obtained, so this plan does not ask again — ADR-0033's upfront gate.
@@ -143,11 +144,15 @@ export async function planWithApprovals(
 ): Promise<GatedPlan> {
   // Spelled ONCE. It is asked for twice — when the human is prompted, and when the answer is fed back into
   // the re-plan — and two spellings of one argument is the defect R-28 was.
+  const ctx = approvalContext === "listing" ? null : approvalContext;
   const approvalSubject = request.agent ?? DELEGATE_SUBJECT;
 
   let definition: GatedPlan["definition"];
   const observedPlan = (context: Parameters<typeof planDelegation>[1]) => {
-    const next = planDelegation(request, context);
+    const next = planDelegation(
+      request,
+      approvalContext === "listing" && !session.observed ? coldListingContext(context) : context,
+    );
     definition =
       session.publicEvidence && next.definitionDigest && request.agent
         ? context.definitions?.get(request.agent)
@@ -296,6 +301,9 @@ async function runOneDelegationImplementation(
     capacityReservation?: CapacityReservation;
     /** Exact pair selected during the chain preflight; never reselect after its approval. */
     onDefinition?: (definition: import("../src/kernel/definitions.ts").SkillDefinition | undefined) => void;
+    standalone?: boolean;
+    finalAssignment?: ReturnType<typeof finalReviewAssignment>;
+    onReviewAttempt?: (attempt: ReturnType<typeof startIndependentReview>) => void;
     resolvedRuntime?: import("./definition-runtime.ts").ResolvedDefinitionRuntime;
     /** Actual public execute argument, never read from model-authored correlation or output. */
     toolCallId?: string;
@@ -345,6 +353,8 @@ async function runOneDelegationImplementation(
     deadlineAt?: number;
     /** Captured before planning. Each real executor attempt consumes its own task reservation. */
     taskObservation?: ReturnType<NonNullable<GrantsSession["bindTaskObservation"]>> | null;
+    /** A batch-local turn before attempting durable working-copy admission. */
+    waitForWriter?: (folder: string) => Promise<() => void>;
     taskAdmission?: import("./task-dispatch-controller.ts").TaskDispatchAdmission;
     /** Composition-only observation of what this attempt spent and recorded; see `replay-retry.ts`. */
     onAttempt?: (facts: AttemptObservation) => void;
@@ -364,6 +374,7 @@ async function runOneDelegationImplementation(
     capacityRefusal = structuredRefusal(error.code, error.message, error.details);
   }
   let executorEntered = false;
+  let releaseWriterTurn: (() => void) | undefined;
   let admitted: import("./task-dispatch-controller.ts").AdmittedAttempt | undefined;
   let outcome: DelegationOutcome | undefined;
   try {
@@ -473,7 +484,8 @@ async function runOneDelegationImplementation(
     let approvalOutcome: ApprovalOutcome | undefined;
     let plan: ReturnType<typeof planDelegation>;
 
-    if (spec.workspace && !executorRefusal && !modelRefusal && !capacityRefusal) {
+    const guardedWorkspace = spec.workspace || (options.waitForWriter && options.taskAdmission);
+    if (guardedWorkspace && !executorRefusal && !modelRefusal && !capacityRefusal) {
       // Check non-liftable refusals before taking a lease, and take the lease before asking a human. This
       // preserves both anti-race rules: a doomed spawn cannot bank approval, and a conflicting writer starts
       // no child process.
@@ -482,18 +494,37 @@ async function runOneDelegationImplementation(
       options.onDefinition?.(preview.definition);
       if (plan.ok || shouldSeekApproval(plan.result)) {
         try {
-          preparedWorkspace = await prepareDelegationWorkspace({
-            ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
-            spec: { ...spec.workspace, access: governedWorkspaceAccess(spec.workspace.access, plan.requested) },
-            correlation: spec.correlation,
-            childId: ids.childId,
-            episodeId: session.episodeId,
-            executionId: ids.executionId,
-            parentExecutionId: ids.parentExecutionId,
-            signal,
-            ledgerPath: session.ledgerPath,
-          });
-          request.correlation = preparedWorkspace.correlation;
+          const access = governedWorkspaceAccess(spec.workspace?.access ?? "read", plan.requested);
+          if (options.waitForWriter && access === "write") {
+            const folder = spec.workspace
+              ? (
+                  await resolveDelegationWorkspace({
+                    spec: spec.workspace,
+                    correlation: spec.correlation,
+                    workspacePin: session.workspacePin,
+                  })
+                ).root
+              : ctx.cwd;
+            releaseWriterTurn = await options.waitForWriter(folder);
+            signal?.throwIfAborted();
+            await options.taskAdmission?.assertAvailable();
+            await session.ensureDefinitions?.();
+            assertDefinitionIdentity(session, spec, options.definitionBinding?.source);
+          }
+          if (spec.workspace) {
+            preparedWorkspace = await prepareDelegationWorkspace({
+              ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
+              spec: { ...spec.workspace, access },
+              correlation: spec.correlation,
+              childId: ids.childId,
+              episodeId: session.episodeId,
+              executionId: ids.executionId,
+              parentExecutionId: ids.parentExecutionId,
+              signal,
+              ledgerPath: session.ledgerPath,
+            });
+            request.correlation = preparedWorkspace.correlation;
+          }
           const gated = await planWithApprovals(
             session,
             request,
@@ -509,7 +540,9 @@ async function runOneDelegationImplementation(
           const value =
             error instanceof GovernanceRefusal
               ? { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) }
-              : structuredRefusal("WORKSPACE_LEASE_STALE", `workspace setup failed (${String(error)})`);
+              : spec.workspace
+                ? structuredRefusal("WORKSPACE_LEASE_STALE", `workspace setup failed (${String(error)})`)
+                : structuredRefusal("EXECUTOR_UNAVAILABLE", `working copy admission failed (${String(error)})`);
           plan = { ...plan, ok: false, reason: value.message, refusal: value };
         }
       }
@@ -616,6 +649,15 @@ async function runOneDelegationImplementation(
     const preEditSnapshot = !isReadOnlyCapabilitySet(plan.effective)
       ? snapshotWorkspaceDirtyState(preparedWorkspace?.workspace.root ?? ctx.cwd)
       : undefined;
+    const review = startIndependentReview(
+      session,
+      spec.agent,
+      preparedWorkspace?.workspace.root ?? ctx.cwd,
+      plan.effective,
+      ids.executionId,
+      options.finalAssignment,
+    );
+    options.onReviewAttempt?.(review);
     outcome = await executePlannedChild({
       beforeRuntimeBegin: admitted?.beforeRuntimeBegin,
       capacityReservation: capacity,
@@ -649,34 +691,38 @@ async function runOneDelegationImplementation(
     }
     return outcome;
   } finally {
-    if (!options.operationClaim && executorEntered) {
-      const settled = outcome?.cleanup?.state === "settled";
-      options.taskObservation?.(
-        ids.executionId,
-        "delegation",
-        settled ? "settled" : "cleanup-unconfirmed",
-        settled ? "Delegation cleanup confirmed" : "Delegation cleanup unconfirmed",
-      );
-    }
     try {
-      const cleanup = outcome?.cleanup?.state;
-      admitted?.finish(
-        cleanup === "settled" || cleanup === "not-started" ? cleanup : executorEntered ? "unknown" : "not-started",
-      );
-    } catch {
-      if (outcome) {
-        outcome.control = "failed";
-        outcome.reason = [outcome.reason, "Task dispatch settlement unconfirmed; reconcile the recorded attempt"]
-          .filter(Boolean)
-          .join("; ");
+      if (!options.operationClaim && executorEntered) {
+        const settled = outcome?.cleanup?.state === "settled";
+        options.taskObservation?.(
+          ids.executionId,
+          "delegation",
+          settled ? "settled" : "cleanup-unconfirmed",
+          settled ? "Delegation cleanup confirmed" : "Delegation cleanup unconfirmed",
+        );
       }
-      // Native output and exceptions keep their meaning if the control journal becomes unavailable.
+      try {
+        const cleanup = outcome?.cleanup?.state;
+        admitted?.finish(
+          cleanup === "settled" || cleanup === "not-started" ? cleanup : executorEntered ? "unknown" : "not-started",
+        );
+      } catch {
+        if (outcome) {
+          outcome.control = "failed";
+          outcome.reason = [outcome.reason, "Task dispatch settlement unconfirmed; reconcile the recorded attempt"]
+            .filter(Boolean)
+            .join("; ");
+        }
+        // Native output and exceptions keep their meaning if the control journal becomes unavailable.
+      }
+      capacity?.finalize(
+        executorEntered
+          ? { state: "unknown", reason: "execution returned without qualified cleanup" }
+          : { state: "not-started", reason: "delegation ended before entering the executor" },
+      );
+    } finally {
+      releaseWriterTurn?.();
     }
-    capacity?.finalize(
-      executorEntered
-        ? { state: "unknown", reason: "execution returned without qualified cleanup" }
-        : { state: "not-started", reason: "delegation ended before entering the executor" },
-    );
   }
 }
 
@@ -684,13 +730,34 @@ async function runOneDelegationImplementation(
 export async function runOneDelegation(
   ...args: Parameters<typeof runOneDelegationImplementation>
 ): Promise<DelegationOutcome> {
-  const [session, spec, ids, budget, ctx, signal] = args;
+  const [session, , ids, budget, ctx, signal] = args;
+  let spec = args[1];
+  const assignment =
+    args[6]?.standalone && !spec.workspace ? finalReviewAssignment(session, spec.agent, ctx.cwd) : undefined;
+  if (assignment)
+    args[1] = spec = {
+      ...spec,
+      task:
+        spec.task +
+        FINAL_REVIEW_ASSIGNMENT +
+        (assignment.files?.material ?? "File coverage could not be verified. Return VERDICT: UNVERIFIED."),
+    };
+  let review: ReturnType<typeof startIndependentReview>;
   const workMode = capturedWorkMode(session);
   const finalScope = operationFinalScope(session);
   const taskAdmission = args[6] && "taskAdmission" in args[6] ? args[6].taskAdmission : session.taskDispatch?.capture();
   const taskObservation =
     args[6] && "taskObservation" in args[6] ? args[6].taskObservation : session.bindTaskObservation?.();
-  const options = { ...args[6], taskObservation, taskAdmission, ...(workMode ? { workMode } : {}) };
+  const options = {
+    ...args[6],
+    finalAssignment: assignment,
+    onReviewAttempt: (value: typeof review) => {
+      review = value;
+    },
+    taskObservation,
+    taskAdmission,
+    ...(workMode ? { workMode } : {}),
+  };
   const binding = options.definitionBinding;
   const bindOutcome = (outcome: DelegationOutcome) =>
     binding ? Object.assign(outcome, { definitionBinding: { ...binding } }) : outcome;
@@ -752,6 +819,7 @@ export async function runOneDelegation(
         delete result.replayable;
       }
     }
+    review?.finish(result);
     return bindOutcome(result);
   } catch (error) {
     if (claim)

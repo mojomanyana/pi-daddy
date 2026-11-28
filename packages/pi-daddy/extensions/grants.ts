@@ -451,7 +451,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
           sessionApprovals: session.sessionApprovals,
           inheritedApprovals: session.inheritedApprovals,
           snapshotOf: (subject: string) => snapshotOf(session, subject),
-          // The REAL delegation path, minus the one thing a diagnostic must never do. `ctx: null` is what
+          // The REAL delegation path, minus the one thing a diagnostic must never do. The listing mode is what
           // says so: stored approvals count exactly as they would for a spawn, and no human is asked
           // (R-38). Passing `ctx` here would let `/grants` raise a dialog, and passing `hasUI: false` would
           // make every gated definition report "no interactive user" instead of what actually blocks it.
@@ -464,7 +464,8 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
               delegation.refreshSpawnable();
             }),
           openDashboard: async () => "Use `/dashboard open` or `/dashboard split` for the standalone Side Panel.",
-          previewDelegation: (name: string) => planWithApprovals(session, { task: "(preview)", agent: name }, {}, null),
+          previewDelegation: (name: string) =>
+            planWithApprovals(session, { task: "(preview)", agent: name }, {}, "listing"),
           modelInput: (title: string, placeholder?: string) => ctx.ui.input(title, placeholder),
           modelNotify: (message: string, type?: "info" | "warning" | "error") => ctx.ui.notify(message, type),
           changeModels: async (ui: {

@@ -58,6 +58,17 @@ is imported by nothing.
 
 ## Working here
 
+### 2026-11-28 — Final sign-off binds one independently reviewed checkout
+Use the root user's request as the lifecycle boundary, including Pi's automatic continuations. An ordinary named or advisory review activates the gate. Only the native final of a fresh, runtime-designated read-only reviewer can pass. Require the same candidate at dispatch, return and settlement, verify current-branch native file-read coverage, and surface a bounded blocked result when proof is unavailable. Preserve the operator's grants. A child receives the assigned requirements or file references through its normal governed task.
+
+### 2026-11-28 — Cold-start role listings use the current parent’s callable tools
+
+Before Pi's first provider request, startup and `/grants` may recognize a validated parent-tool offer for the current root in the listing's own catalog. Keep the provider observation, session catalog and dispatch plans separate. A role still needs its grant and approvals.
+
+### 2026-11-28 — Tournament verifier preserves pipeline failures
+
+On POSIX, run piped verification commands with pipefail. On native Windows, reject top-level cmd pipelines before execution and direct the caller to a test command or script that returns its status. Verifier output is already bounded. An explicitly supplied script or compound command remains responsible for its final status.
+
 ### 2026-11-19 — Context correction is explicit and keeps operation identity
 
 `delegate_describe.contextContract` reports a definition ceiling and a `none` default, not authority. An independent
@@ -206,6 +217,12 @@ Rerun: `PI_DADDY_PROBE_SESSIONS=~/.pi/agent/sessions npm run test:integration`. 
 it measured nothing rather than passing quietly.
 
 ## Decisions still in force
+
+### 2026-11-28 — Tournament verifiers own their descendants on Linux x64
+
+Run tournament and cross-candidate verification through the native subreaper on Linux x64. A passing verdict requires a normal zero exit and a matching settlement receipt after the verifier's descendants have been reaped. An expired deadline or cancellation fails verification even when a shell trap exits zero. If settlement cannot be confirmed, retain the affected worktree and private ownership records, and stop the tournament before choosing a winner.
+
+2026-11-28. Within one `delegate_all` call, siblings that need a writer reservation for the same working copy wait for their turn before seeking approvals and admission. The existing workspace lease and task reservation still decide admission after the wait. Read-only siblings and separate working copies can proceed concurrently.
 
 2026-11-27 (revised). Trusted interactive root sessions default to Daddy Auto on. At startup managed Bookie memory requires both startup choices. An actual Auto transition sets the current Bookie choice in the same direction. A Bookie edit affects Bookie alone. Preserve explicit launch overrides, independent review-capture settings and session ownership across reload.
 
@@ -412,6 +429,13 @@ could then never be stale, and an ordinary definition edited and reloaded after 
 The binding is a precondition, never a grant or an approval. No model was run; whether models stop mis-copying
 IDs is not established. principal-pi-skills' own texts still tell coordinators to copy `definitionId`;
 simplifying them is a separate change in that repository.
+
+2026-11-28 amendment. By default, when a call names a selected definition and has no supplied or remembered
+ID, Daddy pins the current snapshot for that exact name. Tool result details distinguish `selected` from
+`remembered` (the session's last successful describe) and `supplied` (the caller's explicit ID). Only a successful
+describe updates session memory. A stale supplied or remembered ID still refuses before approval or launch.
+`PI_DADDY_REQUIRE_DESCRIBE=1` disables automatic pinning and restores the explicit describe or ID requirement
+for bound Principal phases. In either mode, the caller names the agent and admission enforces the current grant.
 
 ### 2026-11-17 — The model receives an execution evidence summary; complete receipts stay outside its context
 

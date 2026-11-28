@@ -1,5 +1,28 @@
 # Changelog — pi-daddy
 
+## 1.3.1 - 2026-11-28
+
+- Reviewed requests now require a final independent read-only specialist on the exact delivered checkout. Daddy checks native read coverage of changed files, including new tests, and records the candidate digest and reviewer identity. A failed review, unavailable permission or changed candidate keeps the request open for bounded rework and surfaces a blocked result when acceptance cannot be established.
+
+
+- Before the first model request, the startup summary and `/grants` recognize the current root’s callable parent-run Bookie and Scout tools when previewing a specialist. The listing uses the same grant and approval checks as delegation.
+
+- With dashboard auto-start and auto-split enabled, a root terminal session now attempts one split when the panel starts. Use `/dashboard split` to retry a failed launch. The panel shows changes to the current session’s Auto setting.
+
+- When a delegated child batches shell or edit calls, the first is admitted and overlapping mutations receive a retry instruction. Inspect the first result and reissue any still-needed call in a new turn.
+
+- Named delegations now report `definitionBinding.source` as `selected` when Daddy pins the current definition for the call. `remembered` identifies an earlier successful `delegate_describe` and `supplied` identifies an explicit ID. `PI_DADDY_REQUIRE_DESCRIBE=1` disables automatic pinning and requires a describe or explicit ID for bound Principal phases. Stale IDs still refuse before approval or launch. An explicitly blank agent name now stops the call before any child starts. Omit the name to request a tools-only child.
+
+- Linux x64 tournament verification now reaps timed-out and cancelled test processes, including detached descendants. A timed-out test whose shell exits zero fails verification.
+
+- Tournament test pipelines now propagate a failing stage on POSIX. Commands containing a pipe character use the native shell’s pipefail option or fall back to Bash. A minimal POSIX system with neither rejects those commands, including literal pipes. On native Windows, use the test command directly or a script that returns its exit status.
+
+- Submit multiple specialists in one `delegate_all` call even when their grants require a writer reservation on the same working copy. They take turns, while read-only children and writers in separate worktrees can still run concurrently.
+
+## 1.3.0 - 2026-11-28
+
+- Standard and Ambitious use default active-descendant budgets of 8 and 24. Specialist delegation gained first-turn tools, read-only Codemode, and parent-run access to scoped Bookie and Scout tools (#183).
+
 ## 1.2.0 - 2026-11-27
 
 - Trusted interactive sessions start with Daddy Auto and Bookie workspace memory on. An Auto change switches both for the session. Bookie can also be switched independently. Both startup preferences are available in Settings.

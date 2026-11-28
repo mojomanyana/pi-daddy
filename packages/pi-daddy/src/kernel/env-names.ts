@@ -36,6 +36,8 @@ export const ENV_CHILD_IDLE_TIMEOUT = "PI_DADDY_CHILD_IDLE_TIMEOUT";
 export const ENV_APPROVAL_TIMEOUT = "PI_DADDY_APPROVAL_TIMEOUT";
 /** Kill switch for the one automatic retry of a replay-safe child (2026-11-17); literal `0` turns it off. */
 export const ENV_REPLAY_RETRY = "PI_DADDY_REPLAY_RETRY";
+/** Require Principal delegations to have a prior describe or supplied ID. Inherited with the operator environment. */
+export const ENV_REQUIRE_DESCRIBE = "PI_DADDY_REQUIRE_DESCRIBE";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";
@@ -113,6 +115,7 @@ export const GOVERNANCE_ENV_KEYS: readonly string[] = Object.freeze([
   ENV_CHILD_IDLE_TIMEOUT,
   ENV_APPROVAL_TIMEOUT,
   ENV_REPLAY_RETRY,
+  ENV_REQUIRE_DESCRIBE,
   ENV_ALLOW_UNRESOLVED_MODELS,
   ENV_WORKSPACE_REGISTRY,
   ENV_WORKSPACE_LEASE_DIR,

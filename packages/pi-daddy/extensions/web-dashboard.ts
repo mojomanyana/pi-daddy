@@ -124,6 +124,15 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       const resolved = selectRegistryModel(lastCtx?.modelRegistry, choices, modelObj);
       return resolved.label === model || resolved.label === "session-default" ? "session" : resolved.label;
     };
+    // Trusted TUI binding can enable Auto after session_start. Use the current owner
+    // when rendering, including changes made through /grants auto.
+    const owner = session.reloadLifecycle.autoMode;
+    const effectiveAuto =
+      owner?.authority &&
+      owner.reader === session.autoMode &&
+      owner.nativeSessionId === lastCtx?.sessionManager?.getSessionId?.()
+        ? owner.authority.snapshot().enabled
+        : autoEnabled;
     const harvest = loadEcosystemConfig().harvest;
     const selected = harvest?.classifier || "";
     return {
@@ -132,7 +141,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       platform: `${process.platform}/${process.arch}`,
       model,
       thinking,
-      autoEnabled,
+      autoEnabled: effectiveAuto,
       activeTools,
       optionalTools: OPTIONAL_TOOLS,
       modelTiers: {
@@ -360,7 +369,9 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
         updateFooter();
       },
     );
+  let splitAttemptedFor: string | undefined;
   const stopPanel = () => {
+    splitAttemptedFor = undefined;
     if (locatorCwd) removePanelLocator(locatorCwd, process.pid);
     locatorCwd = undefined;
     return panel.stop();
@@ -391,7 +402,23 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       (ctx.hasUI && session.depth === 0 && cfg.dashboard?.autoStart === true);
     if (shouldAutoStart) {
       try {
-        await ensureStarted();
+        const started = await ensureStarted();
+        if (
+          started &&
+          ctx.hasUI &&
+          ctx.mode === "tui" &&
+          session.depth === 0 &&
+          cfg.dashboard?.autoSplit === true &&
+          splitAttemptedFor !== started.url
+        ) {
+          splitAttemptedFor = started.url;
+          const split = await openTerminalSplit(started.url);
+          if (!split.ok)
+            ctx.ui.notify(
+              `Dashboard is running. Could not open a terminal split: ${split.error ?? "unsupported terminal"}. Use /dashboard split to retry.`,
+              "warning",
+            );
+        }
       } catch {
         /* Never block startup. */
       }

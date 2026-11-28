@@ -119,8 +119,8 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   /** The definition being spawned, hoisted so the gate below can name its authorising id (ADR-0024). */
   let spawned: SkillDefinition | undefined;
 
-  if (request.agent) {
-    const definition = ctx.definitions?.get(request.agent);
+  if (request.agent !== undefined) {
+    const definition = request.agent.trim() ? ctx.definitions?.get(request.agent) : undefined;
     spawned = definition;
     // No fallback, deliberately. pi-subagents resolves an unknown type to `general-purpose`, whose
     // omitted tool list means EVERY tool — so a typo there granted the full surface. An unknown name

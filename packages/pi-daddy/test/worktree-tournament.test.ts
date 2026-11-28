@@ -1,11 +1,11 @@
 /** Unit tests for parallel git-worktree tournament executor. */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { runWorktreeTournament } from "../src/executors/worktree-tournament.ts";
+import { runVerifyCommand, runWorktreeTournament } from "../src/executors/worktree-tournament.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -137,4 +137,105 @@ test("tournament retains candidates that git commit and prevents overwriting pre
   assert.equal(outcome.candidates[1].verifyPassed, false, "tampered verifier must be restored and fail");
   assert.equal(outcome.winnerIndex, 0);
   assert.equal(await readFile(join(repo, "math.mjs"), "utf8"), "export const add = (a, b) => a + b;\n");
+});
+
+test(
+  "piped unittest diagnostics preserve candidate exit codes and only the passing patch is applied",
+  {
+    skip: process.platform === "win32" || spawnSync("python3", ["--version"]).status !== 0,
+  },
+  async () => {
+    const repo = await makeRepo();
+    await writeFile(
+      join(repo, "test_catalog.py"),
+      "import unittest\nfrom pathlib import Path\nclass CatalogTest(unittest.TestCase):\n" +
+        "    def test_catalog(self):\n        self.assertEqual(Path('answer.txt').read_text(), 'correct')\n",
+    );
+    const result = await runWorktreeTournament({
+      repoRoot: repo,
+      task: "Correct the catalog answer",
+      approaches: ["wrong answer", "correct answer"],
+      verifyCommand: "python3 -m unittest -v test_catalog 2>&1 | tail -30",
+      applyWinner: true,
+      runCandidate: async ({ index, worktree }) => {
+        await writeFile(join(worktree, "answer.txt"), index === 0 ? "wrong" : "correct");
+        return { ok: true, summary: "Wrote answer.txt" };
+      },
+    });
+    const [failed, passed] = result.candidates;
+    assert.equal(failed.verifyPassed, false);
+    assert.equal(failed.verifyExitCode, 1);
+    assert.match(failed.verifyOutput, /FAILED \(failures=1\)/);
+    assert.equal(passed.verifyPassed, true);
+    assert.equal(passed.verifyExitCode, 0);
+    assert.match(passed.verifyOutput, /\bOK\b/);
+    assert.equal(result.winnerIndex, 1);
+    assert.equal(result.applied, true);
+    assert.equal(await readFile(join(repo, "answer.txt"), "utf8"), "correct");
+  },
+);
+
+test(
+  "all failing candidates behind a pipe leave the parent checkout untouched",
+  {
+    skip: process.platform === "win32",
+  },
+  async () => {
+    const repo = await makeRepo();
+    const original = await readFile(join(repo, "math.mjs"), "utf8");
+    const result = await runWorktreeTournament({
+      repoRoot: repo,
+      task: "Fix addition",
+      approaches: ["multiply", "divide"],
+      verifyCommand: "node check.mjs 2>&1 | tail -30",
+      applyWinner: true,
+      runCandidate: async ({ index, worktree }) => {
+        await writeFile(join(worktree, "math.mjs"), `export const add = (a, b) => a ${index === 0 ? "*" : "/"} b;\n`);
+        return { ok: true, summary: "Changed math.mjs" };
+      },
+    });
+    assert.deepEqual(
+      result.candidates.map((candidate) => candidate.verifyPassed),
+      [false, false],
+    );
+    assert.equal(result.winnerIndex, null);
+    assert.equal(result.applied, false);
+    assert.equal(await readFile(join(repo, "math.mjs"), "utf8"), original);
+  },
+);
+
+test(
+  "Windows rejects a verifier pipeline before either stage executes",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const dir = await tempDir("wt-verify-cmd-");
+    const check = await runVerifyCommand(dir, "echo upstream>upstream.txt | echo downstream>downstream.txt");
+    assert.equal(check.passed, false);
+    assert.match(check.output, /pipe/i);
+    assert.equal(existsSync(join(dir, "upstream.txt")), false);
+    assert.equal(existsSync(join(dir, "downstream.txt")), false);
+  },
+);
+
+test(
+  "Windows verifier retains command recovery and literal pipes",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const dir = await tempDir("wt-verify-cmd-");
+    const recovery = await runVerifyCommand(dir, "cmd /d /c exit 7 || echo recovered");
+    assert.equal(recovery.passed, true);
+    assert.match(recovery.output, /recovered/);
+    for (const command of ['echo "left|right"', "echo left^|right"]) {
+      const check = await runVerifyCommand(dir, command);
+      assert.equal(check.passed, true, command);
+      assert.match(check.output, /left\|right/);
+    }
+  },
+);
+
+test("POSIX verifier retains command recovery and literal pipes", { skip: process.platform === "win32" }, async () => {
+  const dir = await tempDir("wt-verify-posix-");
+  const check = await runVerifyCommand(dir, "false || printf '%s' 'left|right'");
+  assert.equal(check.passed, true);
+  assert.equal(check.output, "left|right");
 });
