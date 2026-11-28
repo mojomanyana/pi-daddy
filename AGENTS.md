@@ -211,6 +211,10 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-28 — Tournament verifiers own their descendants on Linux x64
+
+Run tournament and cross-candidate verification through the native subreaper on Linux x64. A passing verdict requires a normal zero exit and a matching settlement receipt after the verifier's descendants have been reaped. An expired deadline or cancellation fails verification even when a shell trap exits zero. If settlement cannot be confirmed, retain the affected worktree and private ownership records, and stop the tournament before choosing a winner.
+
 2026-11-28. Within one `delegate_all` call, siblings that need a writer reservation for the same working copy wait for their turn before seeking approvals and admission. The existing workspace lease and task reservation still decide admission after the wait. Read-only siblings and separate working copies can proceed concurrently.
 
 2026-11-27 (revised). Trusted interactive root sessions default to Daddy Auto on. At startup managed Bookie memory requires both startup choices. An actual Auto transition sets the current Bookie choice in the same direction. A Bookie edit affects Bookie alone. Preserve explicit launch overrides, independent review-capture settings and session ownership across reload.

@@ -24,6 +24,8 @@ export interface OwnedChildRunRequest extends ChildRunRequest {
   /** Fresh, caller-private directory. Existing directories are refused rather than overwritten. */
   ownershipDir: string;
   onOwnership?: (identity: CapturedWorkerIdentity) => Promise<void> | void;
+  /** Disable only the wall timer. Explicit cancellation and any hard deadline remain active. */
+  disableWallTimeout?: true;
   /** JSON protocol consumers observe all bytes without capturing enormous replay streams as answer text. */
   captureStdout?: boolean;
   /** Actual pane terminal for Pi's native view. Protocol events arrive separately on fd 6. */
@@ -247,12 +249,13 @@ export async function runOwnedChild(request: OwnedChildRunRequest): Promise<Owne
     });
     // Startup is bounded by the caller's timeout/deadline too. A separate readiness cutoff can
     // discard a valid delayed ownership record and prevent later exact receipt reconciliation.
-    timers.push(
-      setTimeout(() => {
-        timedOut = true;
-        stop();
-      }, request.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    );
+    if (!request.disableWallTimeout)
+      timers.push(
+        setTimeout(() => {
+          timedOut = true;
+          stop();
+        }, request.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      );
     if (request.hardDeadlineAt !== undefined)
       timers.push(
         setTimeout(
