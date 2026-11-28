@@ -122,12 +122,13 @@ child process, with an optional append-only, hash-chained governance ledger.
 This file is the product description, present tense. If code and this file disagree, fix this file. Agents start at
 `AGENTS.md`, which carries the rules, the decisions still in force, the measured facts and the roadmap.
 
-## Work mode: optional approach guidance
+## Work mode
 
-**Standard (current behavior)** is the default. It adds no work-mode prompt to the
-parent or children. **Ambitious** adds concise guidance to choose useful methods,
-challenge assumptions and verify the agreed outcome. It changes no permissions,
-models, tools, execution limits or JEV settings, and starts no separate provider call.
+**Standard** is the default. **Ambitious** adds guidance on choosing methods, challenging assumptions and verifying the agreed outcome. Grants and approval gates apply in both modes.
+
+On a root request, **Balanced Ambitious** can temporarily expose `delegate_tournament` when the session may delegate, and `quick_review`. With specific emphases, **Broader approaches** can expose the tournament and **Better outcome** or **Deeper proof** can expose quick review. Daddy restores the operator’s previous tool selection when the request settles. `delegate_all` and `delegate_chain` follow the operator’s selection throughout the request. If switched off, they stay off.
+
+An automatic cold review can make a separate provider call before the request settles. Balanced Ambitious and **Deeper proof** request that review. In Standard, automatic review depends on the configured review model and the size of the change.
 
 Open **Settings → Work mode → Choose work mode…**. The editor is a draft until
 **Apply work mode**; **Cancel** leaves settings unchanged. Choose:
@@ -545,9 +546,7 @@ you opt in separately: a hint names an available tool only when JEV rates its fi
 Hints share the same call allowance. They do not execute the tool or grant permission.
 Older Harness versions keep their existing JEV switch.
 
-Active-descendant capacity and maximum depth are displayed with their startup environment variables;
-start a new session to change them. The per-call bound is fixed. Settings does not replace live capacity
-reservations or promise a limit change it cannot apply. Models and package versions keep their existing
+Settings shows governed descendant capacity and maximum depth. An explicit startup override takes effect in a new session. With no fanout override, Daddy applies the selected mode’s capacity to each request. The per-call bound and live reservations also apply. Models and package versions keep their existing
 **m** and **v** views, keeping the main task view focused on work.
 
 Press **v** for ecosystem versions. Pi, Daddy, Principal and Harness each show the loaded package generation,
@@ -575,12 +574,9 @@ configuration where both exist.
 | Workspaces and retention | `PI_DADDY_WORKSPACE_REGISTRY`, `PI_DADDY_WORKSPACE_LEASE_DIR`, `PI_DADDY_EXECUTION_ARCHIVE`, `PI_DADDY_RETAIN_NATIVE_SESSIONS`, `PI_DADDY_NATIVE_SESSION_ROOT` |
 | Activity | `PI_DADDY_ACTIVITY_TIMELINE`, `PI_DADDY_ACTIVITY_CONTENT` |
 
-`PI_DADDY_FANOUT` bounds active cooperating descendant sessions. Its default remains 8; literal 0 means exhausted,
-and malformed values refuse. A reservation includes the child and its disjoint descendant allowance, so concurrent
-calls can refuse while an earlier subtree holds capacity even when that subtree is not using every slot. Repeated
-settled work returns capacity; unknown cleanup does not. The same live owner retains reservations through reload.
-Changing its capacity configuration requires a new owner after the old subtree has settled. Depth and per-call
-limits still apply independently; this is not a lifetime call quota.
+`PI_DADDY_FANOUT` limits concurrently active governed delegates. The default is 8 in Standard and 24 in Ambitious. An explicit value pins the budget across modes. Zero exhausts it, and malformed values refuse delegation. A reservation covers the child and its descendant allowance, so a subtree may hold slots it is not currently using. Settled work returns capacity. Unconfirmed cleanup retains the reservation. Depth and per-call limits apply independently.
+
+`delegate_tournament` uses a separate runner. Each tournament launches two or three candidate processes in isolated Git worktrees (two by default). Those candidates run outside the governed-delegate budget.
 
 The retired `PI_DADDY_EPISODE_COST_CEILING`, `PI_DADDY_ADVISOR`, `PI_DADDY_ADVISOR_KEY`,
 `PI_DADDY_ADVISOR_MODEL` and `PI_DADDY_ADVISOR_TASK_EGRESS` inputs are inert compatibility inputs.
