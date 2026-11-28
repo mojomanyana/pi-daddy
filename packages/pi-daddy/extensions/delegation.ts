@@ -1,3 +1,4 @@
+import { noteReviewRequest } from "./final-review.ts";
 import { dashboardSummaryDescription } from "../src/products/activity-summary.ts";
 import { operationIdShape, claimDelegationOperation } from "./delegation-operations.ts";
 import { publicEvidenceCall } from "./public-evidence.ts";
@@ -345,6 +346,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       await session.ensureDefinitions?.();
       const bound = bindDescribedDefinitions(session, [params]);
       const [spec] = bound.specs;
+      if (!spec.workspace) noteReviewRequest(session, spec.agent, ctx.cwd);
       const [definitionBinding] = bound.bindings;
       assertDefinitionInputsBeforeAdmission(session, bound.specs, bound.bindings);
       // ADR-0032: one child, same block. `_onUpdate` was discarded here, so a delegation showed the bare word
@@ -398,6 +400,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
           operationClaim,
           definitionBinding,
           onProgress: progress.sink(0),
+          standalone: true,
           toolCallId: _toolCallId,
           onDefinition: (definition) => capture.selected(0, definition),
         },
@@ -475,6 +478,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       // Correctable definition inputs must not consume earlier siblings' operation IDs.
       await session.ensureDefinitions?.();
       const bound = bindDescribedDefinitions(session, children);
+      for (const child of bound.specs) if (!child.workspace) noteReviewRequest(session, child.agent, ctx.cwd);
       assertDefinitionInputsBeforeAdmission(session, bound.specs, bound.bindings);
       if (session.capacityRefusal) throw new GovernanceRefusal(session.capacityRefusal);
       await reconcileDelegationCapacity(session);

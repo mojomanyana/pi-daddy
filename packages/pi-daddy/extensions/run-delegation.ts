@@ -1,3 +1,4 @@
+import { FINAL_REVIEW_ASSIGNMENT, finalReviewAssignment, startIndependentReview } from "./final-review.ts";
 import {
   claimDelegationOperation,
   existingOperationOutcome,
@@ -300,6 +301,9 @@ async function runOneDelegationImplementation(
     capacityReservation?: CapacityReservation;
     /** Exact pair selected during the chain preflight; never reselect after its approval. */
     onDefinition?: (definition: import("../src/kernel/definitions.ts").SkillDefinition | undefined) => void;
+    standalone?: boolean;
+    finalAssignment?: ReturnType<typeof finalReviewAssignment>;
+    onReviewAttempt?: (attempt: ReturnType<typeof startIndependentReview>) => void;
     resolvedRuntime?: import("./definition-runtime.ts").ResolvedDefinitionRuntime;
     /** Actual public execute argument, never read from model-authored correlation or output. */
     toolCallId?: string;
@@ -645,6 +649,15 @@ async function runOneDelegationImplementation(
     const preEditSnapshot = !isReadOnlyCapabilitySet(plan.effective)
       ? snapshotWorkspaceDirtyState(preparedWorkspace?.workspace.root ?? ctx.cwd)
       : undefined;
+    const review = startIndependentReview(
+      session,
+      spec.agent,
+      preparedWorkspace?.workspace.root ?? ctx.cwd,
+      plan.effective,
+      ids.executionId,
+      options.finalAssignment,
+    );
+    options.onReviewAttempt?.(review);
     outcome = await executePlannedChild({
       beforeRuntimeBegin: admitted?.beforeRuntimeBegin,
       capacityReservation: capacity,
@@ -717,13 +730,34 @@ async function runOneDelegationImplementation(
 export async function runOneDelegation(
   ...args: Parameters<typeof runOneDelegationImplementation>
 ): Promise<DelegationOutcome> {
-  const [session, spec, ids, budget, ctx, signal] = args;
+  const [session, , ids, budget, ctx, signal] = args;
+  let spec = args[1];
+  const assignment =
+    args[6]?.standalone && !spec.workspace ? finalReviewAssignment(session, spec.agent, ctx.cwd) : undefined;
+  if (assignment)
+    args[1] = spec = {
+      ...spec,
+      task:
+        spec.task +
+        FINAL_REVIEW_ASSIGNMENT +
+        (assignment.files?.material ?? "File coverage could not be verified. Return VERDICT: UNVERIFIED."),
+    };
+  let review: ReturnType<typeof startIndependentReview>;
   const workMode = capturedWorkMode(session);
   const finalScope = operationFinalScope(session);
   const taskAdmission = args[6] && "taskAdmission" in args[6] ? args[6].taskAdmission : session.taskDispatch?.capture();
   const taskObservation =
     args[6] && "taskObservation" in args[6] ? args[6].taskObservation : session.bindTaskObservation?.();
-  const options = { ...args[6], taskObservation, taskAdmission, ...(workMode ? { workMode } : {}) };
+  const options = {
+    ...args[6],
+    finalAssignment: assignment,
+    onReviewAttempt: (value: typeof review) => {
+      review = value;
+    },
+    taskObservation,
+    taskAdmission,
+    ...(workMode ? { workMode } : {}),
+  };
   const binding = options.definitionBinding;
   const bindOutcome = (outcome: DelegationOutcome) =>
     binding ? Object.assign(outcome, { definitionBinding: { ...binding } }) : outcome;
@@ -785,6 +819,7 @@ export async function runOneDelegation(
         delete result.replayable;
       }
     }
+    review?.finish(result);
     return bindOutcome(result);
   } catch (error) {
     if (claim)

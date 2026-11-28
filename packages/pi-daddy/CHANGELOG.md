@@ -2,6 +2,9 @@
 
 ## 1.3.1 - 2026-11-28
 
+- Reviewed requests now require a final independent read-only specialist on the exact delivered checkout. Daddy checks native read coverage of changed files, including new tests, and records the candidate digest and reviewer identity. A failed review, unavailable permission or changed candidate keeps the request open for bounded rework and surfaces a blocked result when acceptance cannot be established.
+
+
 - Before the first model request, the startup summary and `/grants` recognize the current root’s callable parent-run Bookie and Scout tools when previewing a specialist. The listing uses the same grant and approval checks as delegation.
 
 - With dashboard auto-start and auto-split enabled, a root terminal session now attempts one split when the panel starts. Use `/dashboard split` to retry a failed launch. The panel shows changes to the current session’s Auto setting.

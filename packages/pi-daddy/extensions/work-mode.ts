@@ -1,3 +1,10 @@
+import {
+  beginReviewedRequest,
+  forgetReviewedRequest,
+  noteReviewRequest,
+  recordColdReviewBlocker,
+  settleReviewedRequest,
+} from "./final-review.ts";
 /** Session-owned optional guidance. Selection is operator input, never a model tool or memory inference. */
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -235,6 +242,7 @@ async function runColdDiffReview(
   model: unknown,
   signal?: AbortSignal,
   pi?: ExtensionAPI,
+  onAttempt?: (scope: ReviewScope) => void,
   explicitRoots?: readonly string[],
 ): Promise<{ pass: boolean; feedback?: string; scope: ReviewScope }> {
   const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
@@ -243,6 +251,7 @@ async function runColdDiffReview(
     if (ctx.hasUI) ctx.ui?.notify?.(banner, "info");
     const trimmed = await collectReviewDiff(ctx.cwd, scope);
     if (!trimmed) return { pass: true, scope };
+    onAttempt?.(scope);
     pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
       producer: "principal",
       kind: "review-started",
@@ -284,7 +293,7 @@ async function runColdDiffReview(
       .trim();
     if (!text || message?.stopReason === "error" || message?.stopReason === "aborted")
       throw Error("Review model unavailable");
-    if (/^VERDICT:\s*PASS\b/im.test(text)) {
+    if (text === "VERDICT: PASS") {
       pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
         producer: "principal",
         kind: "review-completed",
@@ -321,6 +330,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     skillHarnessGate.recordResult(payload);
   });
 
+  const noteColdReview = (scope: ReviewScope) => {
+    if (scope.roots.length === 1) noteReviewRequest(session, "review", scope.roots[0]);
+  };
   const runRescueEscalation = async (reason: string) => {
     if (escalatedForTurn || !lastCtx) return;
     const { model, label: strongSpec } = selectRegistryModel(
@@ -340,9 +352,11 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       model,
       (lastCtx as any)?.signal,
       pi,
+      noteColdReview,
     );
     const send = (pi as any).sendUserMessage;
     if (!verdict.pass && verdict.feedback && typeof send === "function") {
+      recordColdReviewBlocker(session);
       pi.events?.emit?.("pi-daddy:review-blocker:v1", { feedback: verdict.feedback.slice(0, 400) });
       send(
         `[Strong-model escalation (${strongSpec}) — ${reason}]:\n\n${verdict.feedback}\n\nApply this fix directly and re-verify.`,
@@ -384,6 +398,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   };
 
   const resetLifecycle = () => {
+    forgetReviewedRequest(session);
     restoreThinking();
     restoreTools();
     lastPrompt = "";
@@ -397,6 +412,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   }
 
   pi.on("before_agent_start", (event, ctx) => {
+    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd);
     lastCtx = ctx;
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
@@ -462,7 +478,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   // Mechanical lever 2: Skill Harness failure gate (tracked by skill + scenario; bounded
   // automatic retries, then explicit unresolved operator decision) + automatic scoped cold diff review.
-  (pi as any).on("agent_before_settle", async (event: any, ctx: ExtensionContext) => {
+  const assessBeforeSettle = async (event: any, ctx: ExtensionContext) => {
     const harnessDecision = skillHarnessGate.onBeforeSettle();
     if (harnessDecision.action === "hold") {
       return {
@@ -521,8 +537,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       if (fileCount < 2 && lineCount < 60) return;
     }
     coldReviewRanForTurn = true;
-    const verdict = await runColdDiffReview(ctx, lastPrompt, model, (ctx as any)?.signal, pi);
+    const verdict = await runColdDiffReview(ctx, lastPrompt, model, (ctx as any)?.signal, pi, noteColdReview);
     if (verdict.pass || !verdict.feedback) return;
+    recordColdReviewBlocker(session);
     const content = [
       `Independent cold diff review (${verdict.scope.label}) found concrete blocker(s) against the user's requirements:`,
       "",
@@ -537,9 +554,16 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       ],
       continue: true,
     };
-  });
+  };
+
+  (pi as any).on(
+    "agent_before_settle",
+    async (event: any, ctx: ExtensionContext) =>
+      (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event),
+  );
 
   pi.on("agent_settled", () => {
+    forgetReviewedRequest(session);
     restoreThinking();
     restoreTools();
     finishWorkModeRequest(session);

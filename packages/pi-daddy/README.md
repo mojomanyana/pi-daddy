@@ -26,6 +26,12 @@ On a root request, **Balanced Ambitious** can temporarily expose `delegate_tourn
 
 An automatic cold review can make a separate provider call before the request settles. Balanced Ambitious and **Deeper proof** request that review. In Standard, automatic review depends on the configured review model and the size of the change.
 
+An independent file review in the root checkout also activates final sign-off for that user request and its automatic continuations. The triggers are a governed eview`, eview-perf` or eview-security` assignment, a `quick_review` of workspace files in the review role, or a cold review of a nonempty diff in that checkout. A separate user request starts with its own review state.
+
+At settlement, Daddy asks for one fresh, read-only `delegate` with `agent: "review"` in the current checkout. The parent supplies the applicable requirements or their authoritative workspace references. The reviewer receives the changed paths relative to the Git tree at request start, including new tests and changes committed during the request, plus bounded pre-images of deleted text files. A pass requires successful native file reads covering every changed present file and an affirmative final from the completed child. Read long files in successive chunks. A change during the review invalidates that attempt. Later changes to delivered contents or modes require another sign-off.
+
+The native session records `pi-daddy-final-review-passed` with the candidate digest and child identity. Missing coverage, unavailable authorization, an unsupported checkout or an exhausted three-continuation budget can leave a visible `pi-daddy-final-review-blocked` result. The checkout observation is bounded at 32,768 files and 256 MiB. Full-text coverage is bounded at 8 MiB per reviewed file and 32,000 bytes for the changed-path list and deleted pre-images. An exact reviewed delivery can settle without rerunning earlier specialists.
+
 Open **Settings → Work mode → Choose work mode…**. The editor is a draft until
 **Apply work mode**; **Cancel** leaves settings unchanged. Choose:
 

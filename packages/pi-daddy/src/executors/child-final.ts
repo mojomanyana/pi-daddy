@@ -1,3 +1,4 @@
+import { successfulFileReads, type CapturedFileRead } from "./child-file-reads.ts";
 /** Pi 1.0.4 current final: JSON settlement plus the exact persisted session active branch. */
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -24,6 +25,11 @@ const capturedSessions = new WeakMap<ChildFinal, Readonly<CapturedSessionBranch>
 /** Only the original in-process final carries this observation; JSON/copies do not recreate it. */
 export function capturedFinalSession(final: ChildFinal): Readonly<CapturedSessionBranch> | undefined {
   return capturedSessions.get(final);
+}
+/** Successful native file reads on the same verified branch and user turn as this final. Copies carry no authority. */
+const readsByFinal = new WeakMap<ChildFinal, readonly CapturedFileRead[]>();
+export function capturedFileReads(final: ChildFinal): readonly CapturedFileRead[] {
+  return readsByFinal.get(final) ?? [];
 }
 export class ChildFinalCapture {
   private decoder = new TextDecoder("utf-8", { fatal: true });
@@ -195,6 +201,10 @@ export class ChildFinalCapture {
         leafId: manager.getLeafId()!,
         sha256: hash(text),
       };
+      readsByFinal.set(
+        complete,
+        Object.freeze(successfulFileReads(messages.slice(messages.indexOf(currentUser) + 1).map((e) => e.message))),
+      );
       capturedSessions.set(
         complete,
         Object.freeze({

@@ -58,6 +58,9 @@ is imported by nothing.
 
 ## Working here
 
+### 2026-11-28 — Final sign-off binds one independently reviewed checkout
+Use the root user's request as the lifecycle boundary, including Pi's automatic continuations. An ordinary named or advisory review activates the gate. Only the native final of a fresh, runtime-designated read-only reviewer can pass. Require the same candidate at dispatch, return and settlement, verify current-branch native file-read coverage, and surface a bounded blocked result when proof is unavailable. Preserve the operator's grants. A child receives the assigned requirements or file references through its normal governed task.
+
 ### 2026-11-28 — Cold-start role listings use the current parent’s callable tools
 
 Before Pi's first provider request, startup and `/grants` may recognize a validated parent-tool offer for the current root in the listing's own catalog. Keep the provider observation, session catalog and dispatch plans separate. A role still needs its grant and approvals.

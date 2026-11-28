@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { capturedFileReads, ChildFinalCapture } from "../src/executors/child-final.ts";
+import { successfulFileReads } from "../src/executors/child-file-reads.ts";
+import { completelyReadFiles, finalReviewFiles } from "../extensions/final-review-files.ts";
+import {
+  beginReviewedRequest,
+  finalReviewAssignment,
+  forgetReviewedRequest,
+  noteReviewRequest,
+  recordColdReviewBlocker,
+  settleReviewedRequest,
+  startIndependentReview,
+} from "../extensions/final-review.ts";
+import type { GrantsSession } from "../extensions/session.ts";
+import type { DelegationOutcome } from "../extensions/execute-child.ts";
+import { reviewCandidateBase } from "../extensions/review-candidate.ts";
+import type { AgentBeforeSettleEvent } from "@earendil-works/pi-coding-agent";
+import { tempDir, cleanupTempDirs } from "./tmp.ts";
+after(cleanupTempDirs);
+
+const boundary = { outcome: "completed", entries: [], continue: false } as unknown as AgentBeforeSettleEvent;
+const owner = () => ({ depth: 0 }) as GrantsSession;
+const typeOf = (result: ReturnType<typeof settleReviewedRequest>) =>
+  (result?.entries?.at(-1) as { customType?: string })?.customType;
+async function checkout() {
+  const dir = await tempDir("final-review-");
+  execFileSync("git", ["init", "--quiet"], { cwd: dir });
+  await writeFile(join(dir, "app"), "before");
+  execFileSync("git", ["add", "app"], { cwd: dir });
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"], {
+    cwd: dir,
+  });
+  return dir;
+}
+function exchange(file: string, id: string, args: Record<string, unknown> = {}, error = false) {
+  return [
+    {
+      role: "assistant",
+      content: [{ type: "toolCall", id, name: "read", arguments: { path: file, ...args } }],
+      stopReason: "toolUse",
+      timestamp: 1,
+    },
+    {
+      role: "toolResult",
+      toolName: "read",
+      toolCallId: id,
+      isError: error,
+      content: [{ type: "text", text: "read output" }],
+      timestamp: 2,
+    },
+  ];
+}
+async function nativeOutcome(paths: string[], verdict = "VERDICT: PASS"): Promise<DelegationOutcome> {
+  const root = await tempDir("final-review-child-");
+  const header = { type: "session", version: 3, id: randomUUID(), timestamp: new Date().toISOString(), cwd: root };
+  const user = { role: "user", content: [{ type: "text", text: "Dedicated review" }], timestamp: 0 };
+  const assistant = { role: "assistant", content: [{ type: "text", text: verdict }], stopReason: "stop", timestamp: 3 };
+  const messages = [user, ...paths.flatMap((path, i) => exchange(path, "r" + i)), assistant];
+  const file = join(root, "session.jsonl");
+  const entries = [
+    header,
+    ...messages.map((message, i) => ({
+      type: "message",
+      id: String(i),
+      parentId: i ? String(i - 1) : null,
+      message,
+      timestamp: header.timestamp,
+    })),
+  ];
+  const serial = (values: unknown[]) => values.map((v) => JSON.stringify(v)).join("\n") + "\n";
+  await writeFile(file, serial(entries));
+  const capture = new ChildFinalCapture();
+  capture.observe(
+    Buffer.from(
+      serial([
+        header,
+        { type: "agent_start" },
+        ...messages.map((message) => ({ type: "message_end", message })),
+        { type: "agent_settled" },
+      ]),
+    ),
+  );
+  const final = await capture.finish(file);
+  assert.equal(final.state, "complete");
+  return {
+    ok: true,
+    exitCode: 0,
+    work: "succeeded",
+    text: verdict,
+    final,
+    granted: ["tool:read"],
+    depth: 1,
+    cleanup: { state: "settled" },
+    observation: { state: "complete", reasons: [] },
+  } as DelegationOutcome;
+}
+test("only a fully observed dedicated reviewer binds a pass, and later edits or cold blockers revoke it", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "new");
+  await writeFile(join(cwd, "test"), "assert");
+  assert.equal(settleReviewedRequest(session, boundary), undefined);
+  noteReviewRequest(session, "review-perf", cwd);
+  assert.equal(finalReviewAssignment(session, "review", cwd), undefined);
+  assert.equal(startIndependentReview(session, "review", cwd, ["tool:read"], "ordinary"), undefined);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const assignment = () => finalReviewAssignment(session, "review", cwd);
+  const start = () => startIndependentReview(session, "review", cwd, ["tool:read"], "signed", assignment())!;
+  start().finish(await nativeOutcome(["app"]));
+  assert.ok(assignment(), "a successful implementation-only review cannot clear an unseen new test");
+  const bad = start();
+  const native = await nativeOutcome(["app", "test"]);
+  bad.finish({ ...native, final: { ...native.final! } });
+  assert.ok(assignment(), "a copied final has no native read authority");
+  start().finish(native);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+  assert.equal(assignment(), undefined);
+  await writeFile(join(cwd, "test"), "new test");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const inFlight = start();
+  await writeFile(join(cwd, "test"), "temporary");
+  await writeFile(join(cwd, "test"), "new test");
+  inFlight.finish(await nativeOutcome(["app", "test"]));
+  assert.ok(assignment());
+  const afterCold = start();
+  recordColdReviewBlocker(session);
+  afterCold.finish(await nativeOutcome(["app", "test"]));
+  assert.ok(assignment(), "a late return cannot clear a blocker recorded since dispatch");
+  start().finish(await nativeOutcome(["app", "test"]));
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+test("failed, reused and out-of-scope reviews cannot clear a bounded, operator-visible hold", async () => {
+  const cwd = await checkout(),
+    foreign = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", foreign);
+  assert.equal(settleReviewedRequest(session, boundary), undefined);
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const asn = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(startIndependentReview(session, "review", foreign, ["tool:read"], "x", asn), undefined);
+  const final = await nativeOutcome(["app"]);
+  const attempts: Partial<DelegationOutcome>[] = [
+    { ok: false },
+    { control: "failed" },
+    { truncated: true },
+    { observation: { state: "incomplete", reasons: ["lost"] } },
+    { operation: { reused: true } as DelegationOutcome["operation"] },
+  ];
+  for (const delta of attempts) {
+    startIndependentReview(session, "review", cwd, ["tool:read"], "x", asn)!.finish({ ...final, ...delta });
+    assert.ok(finalReviewAssignment(session, "review", cwd));
+  }
+  startIndependentReview(session, "review", cwd, ["tool:read", "tool:bash"], "x", asn)!.finish(final);
+  startIndependentReview(session, "review", cwd, ["tool:read"], "x", asn)!.finish(
+    await nativeOutcome(["app"], "VERDICT: UNVERIFIED"),
+  );
+  for (let i = 0; i < 2; i++) assert.equal(settleReviewedRequest(session, boundary)?.continue, true);
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(blocked?.continue, false);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.equal((blocked?.entries?.at(-1) as { display: boolean }).display, true);
+  forgetReviewedRequest(session);
+  beginReviewedRequest(session, cwd);
+  assert.equal(settleReviewedRequest(session, boundary), undefined);
+});
+test("coverage combines observed native read chunks and rejects failed or clipped gaps", async () => {
+  const cwd = await checkout();
+  await writeFile(join(cwd, "app"), "a\nb\nc\nd");
+  const partial = successfulFileReads([
+    ...exchange("app", "first", { limit: 2 }),
+    ...exchange("app", "last", { offset: 4 }),
+  ]);
+  assert.equal(completelyReadFiles(cwd, partial).size, 0);
+  const clipped = exchange("app", "clip");
+  Object.assign(clipped[1], { details: { truncation: { truncated: true, outputLines: 2 } } });
+  assert.equal(completelyReadFiles(cwd, successfulFileReads(clipped)).size, 0);
+  const rest = successfulFileReads(exchange("app", "rest", { offset: 3 }));
+  assert.equal(completelyReadFiles(cwd, [...partial, ...rest]).has("app"), true);
+  assert.equal(successfulFileReads(exchange("app", "failure", {}, true)).length, 0);
+  assert.equal(capturedFileReads({ state: "unavailable", reason: "truncated" }).length, 0);
+});
+test("deleted material is presented from the original Git tree, and uninspectable changes fail closed", async () => {
+  const cwd = await checkout();
+  const base = reviewCandidateBase(cwd);
+  assert.ok(base);
+  execFileSync("git", ["rm", "app"], { cwd });
+  assert.deepEqual(JSON.parse(finalReviewFiles(cwd, base)!.material).deletedPreimages, [
+    { path: "app", before: "before" },
+  ]);
+});

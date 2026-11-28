@@ -1,3 +1,4 @@
+import { noteReviewRequest } from "./final-review.ts";
 /**
  * Phase-2 SOTA tools:
  * - `delegate_tournament`: runs 2-3 parallel flash candidates in isolated git worktrees,
@@ -306,6 +307,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       const registry = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
       const defaultModel = (ctx as unknown as { model?: unknown }).model;
       if (!registry) throw new Error("Pi modelRegistry is unavailable");
+      if (params.role === "review" && params.files?.length) noteReviewRequest(session, "review", ctx.cwd);
       const res = await runInProcessReadOnly({
         role: params.role,
         question: params.question,
