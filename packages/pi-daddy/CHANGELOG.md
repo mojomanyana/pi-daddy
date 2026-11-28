@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- With dashboard auto-start and auto-split enabled, a root terminal session now attempts one split when the panel starts. Use `/dashboard split` to retry a failed launch. The panel shows changes to the current session’s Auto setting.
+
+- When a delegated child batches shell or edit calls, the first is admitted and overlapping mutations receive a retry instruction. Inspect the first result and reissue any still-needed call in a new turn.
+
 - Named delegations now report `definitionBinding.source` as `selected` when Daddy pins the current definition for the call. `remembered` identifies an earlier successful `delegate_describe` and `supplied` identifies an explicit ID. `PI_DADDY_REQUIRE_DESCRIBE=1` disables automatic pinning and requires a describe or explicit ID for bound Principal phases. Stale IDs still refuse before approval or launch. An explicitly blank agent name now stops the call before any child starts. Omit the name to request a tools-only child.
 
 - Linux x64 tournament verification now reaps timed-out and cancelled test processes, including detached descendants. A timed-out test whose shell exits zero fails verification.
