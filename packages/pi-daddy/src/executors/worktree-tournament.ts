@@ -214,6 +214,33 @@ export async function collectWorktreeChanges(
   return { diff: clipped, changedFiles: [...files].sort() };
 }
 
+// cmd.exe has no pipefail option. Recognize its top-level pipe operator while leaving
+// quoted arguments, caret-escaped characters and logical OR to cmd as before.
+function hasCmdPipeline(command: string): boolean {
+  let quoted = false;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === '"') quoted = !quoted;
+    else if (!quoted && c === "^") i++;
+    else if (!quoted && c === "|") {
+      if (command[i + 1] !== "|") return true;
+      i++;
+    }
+  }
+  return false;
+}
+
+// Probe the shell option before executing the verifier: a failed test must never be run
+// again as a shell fallback. Pass the original string as an argument to preserve quoting.
+const pipedVerifier = `if (set -o pipefail) 2>/dev/null; then
+  exec sh -o pipefail -c "$1"
+fi
+if command -v bash >/dev/null 2>&1; then
+  exec bash --posix -o pipefail -c "$1"
+fi
+echo 'Verification needs a shell with pipefail for this command. Run the test command directly.' >&2
+exit 1`;
+
 export async function runVerifyCommand(
   worktree: string,
   command: string,
@@ -221,9 +248,22 @@ export async function runVerifyCommand(
   timeoutMs = 45_000,
 ): Promise<{ passed: boolean; exitCode: number | null; output: string }> {
   const shell = process.platform === "win32" ? "cmd" : "sh";
-  const flag = process.platform === "win32" ? "/c" : "-c";
+  if (shell === "cmd" && hasCmdPipeline(command)) {
+    return {
+      passed: false,
+      exitCode: null,
+      output: "The Windows verifier cannot check each pipeline stage. Run the test command directly.",
+    };
+  }
+  const args =
+    shell === "cmd"
+      ? ["/d", "/s", "/c", `"${command}"`]
+      : command.includes("|")
+        ? ["-c", pipedVerifier, "verify", command]
+        : ["-c", command];
   try {
-    const { stdout, stderr } = await execFileAsync(shell, [flag, command], {
+    const { stdout, stderr } = await execFileAsync(shell, args, {
+      windowsVerbatimArguments: shell === "cmd",
       cwd: worktree,
       timeout: timeoutMs,
       maxBuffer: 256 * 1024,

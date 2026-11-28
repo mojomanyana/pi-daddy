@@ -206,7 +206,14 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       "and clean up all worktrees.",
     parameters: Type.Object({
       task: Type.String({ minLength: 1, maxLength: 6000 }),
-      verifyCommand: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+      verifyCommand: Type.Optional(
+        Type.String({
+          minLength: 1,
+          maxLength: 500,
+          description:
+            "Run the test command directly and return its exit status. Output is already shortened. POSIX pipelines use pipefail; native Windows verifiers require a direct command or a test script.",
+        }),
+      ),
       candidates: Type.Optional(Type.Integer({ minimum: 2, maximum: 3 })),
       approaches: Type.Optional(
         Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { minItems: 2, maxItems: 3 }),

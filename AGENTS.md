@@ -58,6 +58,10 @@ is imported by nothing.
 
 ## Working here
 
+### 2026-11-28 — Tournament verifier preserves pipeline failures
+
+On POSIX, run piped verification commands with pipefail. On native Windows, reject top-level cmd pipelines before execution and direct the caller to a test command or script that returns its status. Verifier output is already bounded. An explicitly supplied script or compound command remains responsible for its final status.
+
 ### 2026-11-19 — Context correction is explicit and keeps operation identity
 
 `delegate_describe.contextContract` reports a definition ceiling and a `none` default, not authority. An independent
