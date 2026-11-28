@@ -4,7 +4,12 @@ import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, wri
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { reviewCandidateIdentity, reviewCandidateObservation } from "../extensions/review-candidate.ts";
+import {
+  reviewCandidateBase,
+  reviewCandidateIdentity,
+  reviewCandidateObservation,
+  reviewCandidatePaths,
+} from "../extensions/review-candidate.ts";
 
 function checkout(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "daddy-review-"));
@@ -125,4 +130,43 @@ test("detects edit-and-restore during review while preserving the content identi
   const removed = reviewCandidateObservation(dir);
   assert.equal(removed?.identity, start.identity);
   assert.notEqual(removed?.revision, end?.revision);
+});
+
+test("material review paths include committed edits, deletions, untracked tests, and pre-existing dirty files", (t) => {
+  const { dir, git, write } = checkout(t);
+  const unborn = reviewCandidateBase(dir);
+  assert.equal(unborn, "unborn");
+  mkdirSync(join(dir, "src"));
+  write("src/main", "v1");
+  write("src/old", "retired");
+  write("pre-existing", "clean");
+  git("add", ".");
+  git("commit", "-qm", "seed");
+  write("pre-existing", "dirty before request");
+  const base = reviewCandidateBase(dir)!;
+  assert.match(base, /^[a-f0-9]+$/);
+  write("src/main", "v2");
+  rmSync(join(dir, "src/old"));
+  git("commit", "-qam", "implementation");
+  write("tests", "exercise v2");
+  assert.deepEqual(reviewCandidatePaths(dir, base), {
+    present: ["pre-existing", "src/main", "tests"],
+    deleted: ["src/old"],
+  });
+  assert.deepEqual(reviewCandidatePaths(join(dir, "src"), base), { present: ["main"], deleted: ["old"] });
+  assert.deepEqual(reviewCandidatePaths(dir, unborn!), { present: ["pre-existing", "src/main", "tests"], deleted: [] });
+  assert.equal(reviewCandidatePaths(dir, "HEAD"), undefined);
+});
+
+test("a changed symlink cannot receive credit as a normal file read", { skip: process.platform === "win32" }, (t) => {
+  const { dir, write, git } = checkout(t);
+  write("original", "ok");
+  symlinkSync("original", join(dir, "link"));
+  git("add", ".");
+  git("commit", "-qm", "before");
+  const base = reviewCandidateBase(dir)!;
+  assert.deepEqual(reviewCandidatePaths(dir, base), { present: [], deleted: [] });
+  rmSync(join(dir, "link"));
+  symlinkSync("/external-file", join(dir, "link"));
+  assert.equal(reviewCandidatePaths(dir, base), undefined);
 });

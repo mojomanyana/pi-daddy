@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -75,7 +75,13 @@ export interface ReviewCandidateObservation {
   readonly revision: string;
 }
 
-export function reviewCandidateObservation(cwd: string): ReviewCandidateObservation | undefined {
+interface MaterialFiles {
+  initial: Map<string, string>;
+  algorithm: "sha1" | "sha256";
+  present: string[];
+}
+
+function observeCheckout(cwd: string, material?: MaterialFiles): ReviewCandidateObservation | undefined {
   try {
     const root = realpathSync(cwd);
     const deadline = Date.now() + 10_000;
@@ -105,9 +111,22 @@ export function reviewCandidateObservation(cwd: string): ReviewCandidateObservat
       record(path, st);
       const mode = st.isSymbolicLink() ? "link" : (st.mode & 0o111n) !== 0n ? "executable" : "file";
       hash.update(path).update("\0").update(mode).update("\0");
+      const permissions = mode === "link" ? "120000" : mode === "executable" ? "100755" : "100644";
+      const blob = material && createHash(material.algorithm).update(`blob ${st.size}\0`);
+      const finishEntry = () => {
+        if (!blob || !material) return;
+        if (material.initial.get(path) !== `${permissions} ${blob.digest("hex")}`) {
+          if (mode === "link") throw Error("changed symbolic link cannot be inspected with a regular file read");
+          material.present.push(path);
+        }
+        material.initial.delete(path);
+      };
       if (st.isSymbolicLink()) {
         // Git delivers the link text. Never dereference its target.
-        hash.update(readlinkSync(absolute, { encoding: "buffer" })).update("\0");
+        const target = readlinkSync(absolute, { encoding: "buffer" });
+        hash.update(target).update("\0");
+        blob?.update(target);
+        finishEntry();
         continue;
       }
       if (!st.isFile() || st.size > remaining) return undefined;
@@ -121,13 +140,16 @@ export function reviewCandidateObservation(cwd: string): ReviewCandidateObservat
           if (Date.now() >= deadline) return undefined;
           const n = readSync(fd, buffer, 0, Math.min(left, buffer.length), null);
           if (n === 0) return undefined;
-          hash.update(buffer.subarray(0, n));
+          const chunk = buffer.subarray(0, n);
+          hash.update(chunk);
+          blob?.update(chunk);
           left -= n;
         }
         if (!sameObservation(st, fstatSync(fd, { bigint: true }))) return undefined;
       } finally {
         closeSync(fd);
       }
+      finishEntry();
     }
     const again = pathsInCheckout(root, deadline);
     if (again.length !== paths.length || again.some((path, i) => path !== paths[i])) return undefined;
@@ -141,6 +163,54 @@ export function reviewCandidateObservation(cwd: string): ReviewCandidateObservat
       record(dir, st);
     }
     return { identity: hash.digest("hex"), revision: revision.digest("hex") };
+  } catch {
+    return undefined;
+  }
+}
+
+export function reviewCandidateObservation(cwd: string): ReviewCandidateObservation | undefined {
+  return observeCheckout(cwd);
+}
+
+const UNBORN = "unborn";
+const TREE_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Pin the Git tree before the parent starts work, including a checkout with no first commit. */
+export function reviewCandidateBase(cwd: string): string | undefined {
+  const git = (args: string[]) =>
+    spawnSync("git", args, { cwd, encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] });
+  const tree = git(["rev-parse", "--verify", "HEAD^{tree}"]);
+  if (tree.status === 0 && TREE_ID.test(tree.stdout.trim())) return tree.stdout.trim();
+  const head = git(["symbolic-ref", "--quiet", "HEAD"]);
+  if (head.status !== 0 || !head.stdout.startsWith("refs/heads/")) return undefined;
+  return git(["show-ref", "--verify", "--quiet", head.stdout.trim()]).status === 1 ? UNBORN : undefined;
+}
+
+/** Compare actual delivered files to the pinned tree, even after the parent stages or commits its edits. */
+export function reviewCandidatePaths(cwd: string, base: string): { present: string[]; deleted: string[] } | undefined {
+  if (base !== UNBORN && !TREE_ID.test(base)) return undefined;
+  try {
+    const initial = new Map<string, string>();
+    if (base !== UNBORN) {
+      const listing = execFileSync("git", ["ls-tree", "-rz", base, "--", "."], {
+        cwd,
+        timeout: 5_000,
+        maxBuffer: MAX_LIST_BYTES,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      const entries = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(listing).split("\0");
+      for (const entry of entries) {
+        if (!entry) continue;
+        const tab = entry.indexOf("\t");
+        const [mode, kind, id] = entry.slice(0, tab).split(" ");
+        if (tab < 0 || kind !== "blob" || !TREE_ID.test(id) || initial.size >= MAX_FILES) return undefined;
+        initial.set(entry.slice(tab + 1), `${mode} ${id}`);
+      }
+    }
+    const present: string[] = [];
+    if (!observeCheckout(cwd, { initial, algorithm: base.length === 40 ? "sha1" : "sha256", present }))
+      return undefined;
+    return { present, deleted: [...initial.keys()].sort() };
   } catch {
     return undefined;
   }
