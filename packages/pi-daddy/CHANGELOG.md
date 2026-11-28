@@ -1,6 +1,6 @@
 # Changelog — pi-daddy
 
-## Unreleased
+## 1.3.1 - 2026-11-28
 
 - Before the first model request, the startup summary and `/grants` recognize the current root’s callable parent-run Bookie and Scout tools when previewing a specialist. The listing uses the same grant and approval checks as delegation.
 
@@ -15,6 +15,10 @@
 - Tournament test pipelines now propagate a failing stage on POSIX. Commands containing a pipe character use the native shell’s pipefail option or fall back to Bash. A minimal POSIX system with neither rejects those commands, including literal pipes. On native Windows, use the test command directly or a script that returns its exit status.
 
 - Submit multiple specialists in one `delegate_all` call even when their grants require a writer reservation on the same working copy. They take turns, while read-only children and writers in separate worktrees can still run concurrently.
+
+## 1.3.0 - 2026-11-28
+
+- Standard and Ambitious use default active-descendant budgets of 8 and 24. Specialist delegation gained first-turn tools, read-only Codemode, and parent-run access to scoped Bookie and Scout tools (#183).
 
 ## 1.2.0 - 2026-11-27
 
