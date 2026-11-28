@@ -556,11 +556,22 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     };
   };
 
-  (pi as any).on(
-    "agent_before_settle",
-    async (event: any, ctx: ExtensionContext) =>
-      (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event),
-  );
+  pi.on("agent_before_settle", async (event, ctx) => {
+    const assessment = await assessBeforeSettle(event, ctx);
+    if (assessment) return assessment;
+    const decision = settleReviewedRequest(session, event);
+    const entry = decision?.entries?.at(-1);
+    // Pi plain print emits only the last assistant message. Its CLI preserves a nonzero application exit status.
+    if (
+      ctx?.mode === "print" &&
+      entry?.type === "custom_message" &&
+      entry.customType === "pi-daddy-final-review-blocked"
+    ) {
+      process.stderr.write(String(entry.content) + "\n");
+      if (!Number(process.exitCode)) process.exitCode = 1;
+    }
+    return decision;
+  });
 
   pi.on("agent_settled", () => {
     forgetReviewedRequest(session);
