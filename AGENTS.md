@@ -58,6 +58,10 @@ is imported by nothing.
 
 ## Working here
 
+### 2026-11-28 — Cold-start role listings use the current parent’s callable tools
+
+Before Pi's first provider request, startup and `/grants` may recognize a validated parent-tool offer for the current root in the listing's own catalog. Keep the provider observation, session catalog and dispatch plans separate. A role still needs its grant and approvals.
+
 ### 2026-11-28 — Tournament verifier preserves pipeline failures
 
 On POSIX, run piped verification commands with pipefail. On native Windows, reject top-level cmd pipelines before execution and direct the caller to a test command or script that returns its status. Verifier output is already bounded. An explicitly supplied script or compound command remains responsible for its final status.

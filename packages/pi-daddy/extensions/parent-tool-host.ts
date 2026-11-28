@@ -35,6 +35,8 @@ import {
   type ParentToolDescriptor,
   type ParentToolReply,
 } from "../src/kernel/parent-tools.ts";
+import { classifyToolNames, makeCatalog } from "../src/kernel/catalog.ts";
+import type { DelegationContext } from "../src/kernel/delegate-types.ts";
 import { GovernanceRefusal } from "../src/kernel/refusals.ts";
 import { resolve, type Capability } from "../src/kernel/resolve.ts";
 import type { GrantsSession } from "./session.ts";
@@ -123,6 +125,22 @@ function offer(pi: ExtensionAPI, session: GrantsSession, host?: ParentToolHost) 
   } catch {
     return undefined;
   }
+}
+
+/** For a listing before the first provider request, the current root's callable parent tools also
+ * constitute evidence of their existence. Only project validated descriptors into this plan's catalog. */
+export function coldListingContext(context: DelegationContext): DelegationContext {
+  if (!context.catalog || context.rootModel !== "preview" || !context.parentTools?.length) return context;
+  const offered = parentProxiedTools(
+    context.parentTools.map(({ name }) => `tool:${name}`),
+    context,
+  );
+  if (!offered.length) return context;
+  const entries = classifyToolNames(offered.map(({ name }) => name));
+  return {
+    ...context,
+    catalog: makeCatalog([...context.catalog.entries, ...entries], context.catalog.registryRefusal),
+  };
 }
 
 const sessionEventBus = new WeakMap<GrantsSession, ExtensionAPI["events"] | undefined>();

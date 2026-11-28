@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Before the first model request, the startup summary and `/grants` recognize the current root’s callable parent-run Bookie and Scout tools when previewing a specialist. The listing uses the same grant and approval checks as delegation.
+
 - With dashboard auto-start and auto-split enabled, a root terminal session now attempts one split when the panel starts. Use `/dashboard split` to retry a failed launch. The panel shows changes to the current session’s Auto setting.
 
 - When a delegated child batches shell or edit calls, the first is admitted and overlapping mutations receive a retry instruction. Inspect the first result and reissue any still-needed call in a new turn.

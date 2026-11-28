@@ -41,7 +41,7 @@ import type { CorrelationMetadata } from "../src/kernel/correlation.ts";
 import { preflightModel, runtimePairUnavailable, type ModelCatalogue } from "../src/kernel/model-preflight.ts";
 import { GovernanceRefusal, refusal as structuredRefusal } from "../src/kernel/refusals.ts";
 import { executePlannedChild, type DelegationOutcome } from "./execute-child.ts";
-import type { ParentToolHost } from "./parent-tool-host.ts";
+import { coldListingContext, type ParentToolHost } from "./parent-tool-host.ts";
 import { recordDelegationDecision, type ApprovalLedgerFacts } from "./delegation-ledger.ts";
 import type { ExecutionOccurrenceIds } from "./execution-occurrence.ts";
 import { resolveDefinitionRuntime } from "./definition-runtime.ts";
@@ -115,9 +115,8 @@ function forgetAutoApprovals(outcome: ApprovalOutcome, capabilities: string[]): 
  * Plan a delegation and satisfy its gate as far as approvals allow.
  *
  * **Spelled once, on purpose.** The enforcer and the `/grants` listing both come through here, so a preview
- * cannot claim an outcome a spawn would not produce (R-38, and R-28 before it). The two differ in exactly
- * one respect, which is the one thing a read-only diagnostic must not do: pass `ctx: null` and no human is
- * asked — stored approvals still count, and the plan's own reason is left to speak for whatever is left.
+ * uses the same grant and approval policy (R-38, R-28). A listing may observe callable parent tools
+ * before a provider request. Listings and non-interactive dispatch preflights never prompt.
  *
  * Deliberately NOT pre-filling `approved` on the first plan: pre-filling would satisfy an inherited-approval
  * gate silently, before `gatedBlocked` ever surfaced, so `obtainApprovals` would never run and the ledger
@@ -128,7 +127,7 @@ export async function planWithApprovals(
   session: GrantsSession,
   request: ChildSpec & { model?: string },
   extra: Record<string, unknown>,
-  ctx: ApprovalUIContext | null,
+  approvalContext: ApprovalUIContext | null | "listing",
   signal?: AbortSignal,
   /**
    * Approvals a caller has ALREADY obtained, so this plan does not ask again — ADR-0033's upfront gate.
@@ -144,11 +143,15 @@ export async function planWithApprovals(
 ): Promise<GatedPlan> {
   // Spelled ONCE. It is asked for twice — when the human is prompted, and when the answer is fed back into
   // the re-plan — and two spellings of one argument is the defect R-28 was.
+  const ctx = approvalContext === "listing" ? null : approvalContext;
   const approvalSubject = request.agent ?? DELEGATE_SUBJECT;
 
   let definition: GatedPlan["definition"];
   const observedPlan = (context: Parameters<typeof planDelegation>[1]) => {
-    const next = planDelegation(request, context);
+    const next = planDelegation(
+      request,
+      approvalContext === "listing" && !session.observed ? coldListingContext(context) : context,
+    );
     definition =
       session.publicEvidence && next.definitionDigest && request.agent
         ? context.definitions?.get(request.agent)

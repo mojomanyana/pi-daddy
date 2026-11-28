@@ -100,7 +100,7 @@ export interface SessionFacts {
 /**
  * Classify every discovered definition by running the real planner over it.
  *
- * `preview` is `planWithApprovals(session, {agent: name, …}, {}, null)` — the enforcing path minus the one
+ * `preview` is `planWithApprovals(session, {agent: name, …}, {}, "listing")` — the enforcing path minus the one
  * thing a startup line must not do, which is ask a human. Stored approvals count exactly as they would for
  * a spawn, so a definition covered by a standing 30-day yes is reported spawnable, which is what it is.
  */
