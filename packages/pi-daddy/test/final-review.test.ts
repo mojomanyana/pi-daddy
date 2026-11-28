@@ -87,6 +87,22 @@ async function nativeOutcome(paths: string[], verdict = "VERDICT: PASS"): Promis
   );
   const final = await capture.finish(file);
   assert.equal(final.state, "complete");
+  const identity = {
+    revision: 1 as const,
+    executionId: "exec:test",
+    nonce: "test",
+    root,
+    rootDevice: "1",
+    rootInode: "2",
+    bootId: "test",
+    pidNamespace: "test",
+    helperPid: 100,
+    helperStartTicks: "3",
+    helperSha256: "a".repeat(64),
+    workerPid: 101,
+    ownershipPath: join(root, "ownership"),
+    receiptPath: join(root, "receipt"),
+  };
   return {
     ok: true,
     exitCode: 0,
@@ -95,9 +111,20 @@ async function nativeOutcome(paths: string[], verdict = "VERDICT: PASS"): Promis
     final,
     granted: ["tool:read"],
     depth: 1,
-    cleanup: { state: "settled" },
+    cleanup: {
+      state: "settled",
+      identity,
+      receipt: {
+        state: "settled",
+        identity,
+        workerCode: 0,
+        workerSignal: 0,
+        reason: "worker-exit",
+        reapedAll: true,
+      },
+    },
     observation: { state: "complete", reasons: [] },
-  } as DelegationOutcome;
+  };
 }
 test("only a fully observed dedicated reviewer binds a pass, and later edits or cold blockers revoke it", async () => {
   const cwd = await checkout(),
