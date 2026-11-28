@@ -40,6 +40,7 @@ import {
 } from "../src/kernel/progress.ts";
 import { registerChainTool } from "./delegate-chain.ts";
 import { GovernanceRefusal, refusal } from "../src/kernel/refusals.ts";
+import { createFanoutWriterQueue } from "./task-worktree-writer.ts";
 import { runOneDelegation } from "./run-delegation.ts";
 import {
   buildFanoutReport,
@@ -464,7 +465,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       `At most ${MAX_CHILDREN_PER_CALL} children per call, and shared capacity bounds active descendants ` +
       "across the whole delegation subtree. Children cannot see each other or share context. Use this " +
       "when independent tasks can proceed in parallel — several reviewers over one diff, say — and read " +
-      "every child's outcome, because one can be refused while the others succeed.",
+      "every child's outcome. Writers sharing a governed working copy take turns within this batch.",
     parameters: delegateAllParams,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const taskAdmission = session.taskDispatch?.capture();
@@ -526,6 +527,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
         children,
         occurrences.map((row, index) => claims[index]?.operation.executionId ?? row.executionId),
       );
+      const waitForWriter = createFanoutWriterQueue();
       const pending = bound.specs.map(async (child, index): Promise<DelegationOutcome> => {
         let enteredDelegation = false;
         try {
@@ -535,6 +537,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
             : reserveDelegationCapacity(session, occurrences[index].executionId, split.perChild);
           enteredDelegation = true;
           return await runOneDelegation(session, child, occurrences[index], split.perChild, ctx, signal, {
+            waitForWriter,
             taskObservation,
             taskAdmission,
             operationClaim: claims[index],

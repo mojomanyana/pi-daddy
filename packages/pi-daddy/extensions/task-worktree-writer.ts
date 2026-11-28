@@ -24,6 +24,24 @@ async function workingCopyId(cwd: string) {
   return `${identity.dev}.${identity.ino}`;
 }
 
+/** Batch-local ordering only. The durable writer and workspace lease perform their own admission after the wait. */
+export function createFanoutWriterQueue() {
+  const tails = new Map<string, Promise<void>>();
+  return async (folder: string) => {
+    const id = await workingCopyId(folder);
+    const previous = tails.get(id);
+    let release!: () => void;
+    tails.set(
+      id,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await previous;
+    return release;
+  };
+}
+
 export async function claimTaskWriter(
   directory: string,
   target: string,

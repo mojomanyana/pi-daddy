@@ -207,6 +207,8 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+2026-11-28. Within one `delegate_all` call, siblings that need a writer reservation for the same working copy wait for their turn before seeking approvals and admission. The existing workspace lease and task reservation still decide admission after the wait. Read-only siblings and separate working copies can proceed concurrently.
+
 2026-11-27 (revised). Trusted interactive root sessions default to Daddy Auto on. At startup managed Bookie memory requires both startup choices. An actual Auto transition sets the current Bookie choice in the same direction. A Bookie edit affects Bookie alone. Preserve explicit launch overrides, independent review-capture settings and session ownership across reload.
 
 2026-11-26. Automatic setup queries the installed Pi for provider status, available chat models and thinking levels. The fast-tier harvest classifier uses the model's lowest supported thinking effort. Explicit model selections retain their provenance in the ecosystem settings.

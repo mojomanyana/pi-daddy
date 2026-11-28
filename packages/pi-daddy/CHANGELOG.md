@@ -1,5 +1,9 @@
 # Changelog — pi-daddy
 
+## Unreleased
+
+- Submit multiple specialists in one `delegate_all` call even when their grants require a writer reservation on the same working copy. They take turns, while read-only children and writers in separate worktrees can still run concurrently.
+
 ## 1.2.0 - 2026-11-27
 
 - Trusted interactive sessions start with Daddy Auto and Bookie workspace memory on. An Auto change switches both for the session. Bookie can also be switched independently. Both startup preferences are available in Settings.

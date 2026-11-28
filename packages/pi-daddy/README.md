@@ -281,7 +281,9 @@ delegate_chain({ steps: [ { agent: "plan", task: "…" }, { agent: "build", task
 ```
 
 Each child is a separate OS process with its own tool allowlist, its own instructions and no knowledge of its
-siblings. `delegate_all` runs children concurrently under the active descendant capacity limit.
+siblings. `delegate_all` runs children concurrently under the active descendant capacity limit. Within a batch,
+children that require a writer reservation on the same working copy take turns. Read-only children and writers in
+separate worktrees can run concurrently.
 `delegate_chain` runs steps in sequence; each step receives its predecessor's complete verified final inside a
 fenced, labelled, nonce-delimited block. A required final exceeding the 32 KiB handoff bound stops dependent steps;
 the complete result remains available to the caller. The chain is planned and gated before any step runs. A child may itself hold `delegate` and spawn further, with the

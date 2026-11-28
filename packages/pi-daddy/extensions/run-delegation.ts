@@ -58,6 +58,7 @@ import {
   governedWorkspaceAccess,
   prepareDelegationWorkspace,
   releaseDelegationWorkspace,
+  resolveDelegationWorkspace,
   type DelegationWorkspaceSpec,
   type PreparedWorkspace,
 } from "./workspace-runtime.ts";
@@ -345,6 +346,8 @@ async function runOneDelegationImplementation(
     deadlineAt?: number;
     /** Captured before planning. Each real executor attempt consumes its own task reservation. */
     taskObservation?: ReturnType<NonNullable<GrantsSession["bindTaskObservation"]>> | null;
+    /** A batch-local turn before attempting durable working-copy admission. */
+    waitForWriter?: (folder: string) => Promise<() => void>;
     taskAdmission?: import("./task-dispatch-controller.ts").TaskDispatchAdmission;
     /** Composition-only observation of what this attempt spent and recorded; see `replay-retry.ts`. */
     onAttempt?: (facts: AttemptObservation) => void;
@@ -364,6 +367,7 @@ async function runOneDelegationImplementation(
     capacityRefusal = structuredRefusal(error.code, error.message, error.details);
   }
   let executorEntered = false;
+  let releaseWriterTurn: (() => void) | undefined;
   let admitted: import("./task-dispatch-controller.ts").AdmittedAttempt | undefined;
   let outcome: DelegationOutcome | undefined;
   try {
@@ -473,7 +477,8 @@ async function runOneDelegationImplementation(
     let approvalOutcome: ApprovalOutcome | undefined;
     let plan: ReturnType<typeof planDelegation>;
 
-    if (spec.workspace && !executorRefusal && !modelRefusal && !capacityRefusal) {
+    const guardedWorkspace = spec.workspace || (options.waitForWriter && options.taskAdmission);
+    if (guardedWorkspace && !executorRefusal && !modelRefusal && !capacityRefusal) {
       // Check non-liftable refusals before taking a lease, and take the lease before asking a human. This
       // preserves both anti-race rules: a doomed spawn cannot bank approval, and a conflicting writer starts
       // no child process.
@@ -482,18 +487,37 @@ async function runOneDelegationImplementation(
       options.onDefinition?.(preview.definition);
       if (plan.ok || shouldSeekApproval(plan.result)) {
         try {
-          preparedWorkspace = await prepareDelegationWorkspace({
-            ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
-            spec: { ...spec.workspace, access: governedWorkspaceAccess(spec.workspace.access, plan.requested) },
-            correlation: spec.correlation,
-            childId: ids.childId,
-            episodeId: session.episodeId,
-            executionId: ids.executionId,
-            parentExecutionId: ids.parentExecutionId,
-            signal,
-            ledgerPath: session.ledgerPath,
-          });
-          request.correlation = preparedWorkspace.correlation;
+          const access = governedWorkspaceAccess(spec.workspace?.access ?? "read", plan.requested);
+          if (options.waitForWriter && access === "write") {
+            const folder = spec.workspace
+              ? (
+                  await resolveDelegationWorkspace({
+                    spec: spec.workspace,
+                    correlation: spec.correlation,
+                    workspacePin: session.workspacePin,
+                  })
+                ).root
+              : ctx.cwd;
+            releaseWriterTurn = await options.waitForWriter(folder);
+            signal?.throwIfAborted();
+            await options.taskAdmission?.assertAvailable();
+            await session.ensureDefinitions?.();
+            assertDefinitionIdentity(session, spec, options.definitionBinding?.source);
+          }
+          if (spec.workspace) {
+            preparedWorkspace = await prepareDelegationWorkspace({
+              ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
+              spec: { ...spec.workspace, access },
+              correlation: spec.correlation,
+              childId: ids.childId,
+              episodeId: session.episodeId,
+              executionId: ids.executionId,
+              parentExecutionId: ids.parentExecutionId,
+              signal,
+              ledgerPath: session.ledgerPath,
+            });
+            request.correlation = preparedWorkspace.correlation;
+          }
           const gated = await planWithApprovals(
             session,
             request,
@@ -509,7 +533,9 @@ async function runOneDelegationImplementation(
           const value =
             error instanceof GovernanceRefusal
               ? { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) }
-              : structuredRefusal("WORKSPACE_LEASE_STALE", `workspace setup failed (${String(error)})`);
+              : spec.workspace
+                ? structuredRefusal("WORKSPACE_LEASE_STALE", `workspace setup failed (${String(error)})`)
+                : structuredRefusal("EXECUTOR_UNAVAILABLE", `working copy admission failed (${String(error)})`);
           plan = { ...plan, ok: false, reason: value.message, refusal: value };
         }
       }
@@ -649,34 +675,38 @@ async function runOneDelegationImplementation(
     }
     return outcome;
   } finally {
-    if (!options.operationClaim && executorEntered) {
-      const settled = outcome?.cleanup?.state === "settled";
-      options.taskObservation?.(
-        ids.executionId,
-        "delegation",
-        settled ? "settled" : "cleanup-unconfirmed",
-        settled ? "Delegation cleanup confirmed" : "Delegation cleanup unconfirmed",
-      );
-    }
     try {
-      const cleanup = outcome?.cleanup?.state;
-      admitted?.finish(
-        cleanup === "settled" || cleanup === "not-started" ? cleanup : executorEntered ? "unknown" : "not-started",
-      );
-    } catch {
-      if (outcome) {
-        outcome.control = "failed";
-        outcome.reason = [outcome.reason, "Task dispatch settlement unconfirmed; reconcile the recorded attempt"]
-          .filter(Boolean)
-          .join("; ");
+      if (!options.operationClaim && executorEntered) {
+        const settled = outcome?.cleanup?.state === "settled";
+        options.taskObservation?.(
+          ids.executionId,
+          "delegation",
+          settled ? "settled" : "cleanup-unconfirmed",
+          settled ? "Delegation cleanup confirmed" : "Delegation cleanup unconfirmed",
+        );
       }
-      // Native output and exceptions keep their meaning if the control journal becomes unavailable.
+      try {
+        const cleanup = outcome?.cleanup?.state;
+        admitted?.finish(
+          cleanup === "settled" || cleanup === "not-started" ? cleanup : executorEntered ? "unknown" : "not-started",
+        );
+      } catch {
+        if (outcome) {
+          outcome.control = "failed";
+          outcome.reason = [outcome.reason, "Task dispatch settlement unconfirmed; reconcile the recorded attempt"]
+            .filter(Boolean)
+            .join("; ");
+        }
+        // Native output and exceptions keep their meaning if the control journal becomes unavailable.
+      }
+      capacity?.finalize(
+        executorEntered
+          ? { state: "unknown", reason: "execution returned without qualified cleanup" }
+          : { state: "not-started", reason: "delegation ended before entering the executor" },
+      );
+    } finally {
+      releaseWriterTurn?.();
     }
-    capacity?.finalize(
-      executorEntered
-        ? { state: "unknown", reason: "execution returned without qualified cleanup" }
-        : { state: "not-started", reason: "delegation ended before entering the executor" },
-    );
   }
 }
 

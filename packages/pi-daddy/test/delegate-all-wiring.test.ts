@@ -47,6 +47,9 @@ import { ENV_WORKSPACE_REGISTRY, validateRegisteredWorkspace } from "../src/kern
 import { ENV_WORKSPACE_PIN } from "../src/kernel/workspace-pin.ts";
 import { acquireWorkspaceLease, ENV_WORKSPACE_LEASE_DIR } from "../src/governance/workspace-lease.ts";
 import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { claimTaskWriter } from "../extensions/task-worktree-writer.ts";
+import { TaskDispatch } from "../src/governance/task-dispatch.ts";
 import { recordLines } from "./record-fixtures.ts";
 
 after(cleanupTempDirs);
@@ -89,7 +92,7 @@ interface ToolSpec {
   ) => Promise<unknown>;
 }
 
-async function harness(env: Record<string, string>, existingDir?: string, durable = false) {
+async function harness(env: Record<string, string>, existingDir?: string, durable = false, taskScope = false) {
   // `existingDir` lets a test stage `SKILL.md` definitions before the extension loads them.
   const dir = existingDir ?? (await tempDir("grants-fanout-"));
   for (const k of KEYS) if (!saved.has(k)) saved.set(k, process.env[k]);
@@ -113,6 +116,17 @@ async function harness(env: Record<string, string>, existingDir?: string, durabl
   };
 
   grantsExtension({
+    ...(taskScope
+      ? {
+          events: {
+            on: () => () => {},
+            emit: (name: string, request: any) => {
+              if (name === "pi.task-history.v1.scope")
+                request.accept({ projectId: "project", taskId: "reviews", revision: 1, assertCurrent: async () => {} });
+            },
+          },
+        }
+      : {}),
     on: (name: string, handler: (e: unknown, c: unknown) => unknown) => {
       if (name === "session_shutdown") shutdownHandlers.push(handler);
       else hooks.set(name, handler);
@@ -817,6 +831,106 @@ async function registeredWorkspaceFixture() {
   await writeFile(registry, JSON.stringify({ version: 1, workspaces: { w1: { path: dir } } }));
   return { dir, registry, leaseDir };
 }
+
+test("delegate_all takes turns for same-copy writers while a reader and separate worktree writer run immediately", async (t) => {
+  const { dir, registry, leaseDir } = await registeredWorkspaceFixture();
+  const bin = await tempDir("grants-review-writers-");
+  const other = join(bin, "other");
+  execFileSync("git", ["worktree", "add", "--detach", "-q", other, "HEAD"], { cwd: dir });
+  await writeFile(registry, JSON.stringify({ version: 1, workspaces: { w1: { path: dir }, w2: { path: other } } }));
+  for (const name of ["review-a", "review-b"]) {
+    const folder = join(dir, ".pi", "skills", name);
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      join(folder, "SKILL.md"),
+      `---\ndescription: Reviews the diff.\nallowed-tools: Read Bash\n---\nInspect the diff.`,
+    );
+  }
+  const starts = join(bin, "starts");
+  const release = join(bin, "release");
+  await writeFile(
+    join(bin, "pi"),
+    piFixtureScript(`
+    const fs = require("node:fs");
+    const task = process.argv.at(-1).trim();
+    fs.appendFileSync(${JSON.stringify(starts)}, JSON.stringify({ task, cwd: process.cwd() }) + "\\n");
+    const gate = setInterval(() => {
+      if (fs.existsSync(${JSON.stringify(release)})) {
+        clearInterval(gate);
+        process.stdout.write(task);
+      }
+    }, 10);
+  `),
+  );
+  await chmod(join(bin, "pi"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  t.after(() => {
+    process.env.PATH = oldPath;
+  });
+  const { tools, ctx, shutdown } = await harness(
+    {
+      [ENV_GRANT]: "tool:delegate,tool:read,tool:bash,agent:review-a,agent:review-b,workspace:w1,workspace:w2",
+      [ENV_GATED]: "",
+      [ENV_WORKSPACE_REGISTRY]: registry,
+      [ENV_WORKSPACE_LEASE_DIR]: leaseDir,
+    },
+    dir,
+    true,
+    true,
+  );
+  t.after(shutdown);
+  const children = [
+    { agent: "review-a", task: "shared first" },
+    { agent: "review-b", task: "shared second" },
+    { tools: ["read", "bash"], task: "shared registered", workspace: { workspace_id: "w1", access: "read" } },
+    { tools: ["read", "bash"], task: "other", workspace: { workspace_id: "w2", access: "read" } },
+    { tools: ["read"], task: "reader" },
+  ];
+  const batch = tools.get("delegate_all")!.execute("reviews", { children }, undefined, undefined, ctx) as Promise<any>;
+  // Await the batch in finally, including when a regression makes the barrier fail.
+  const readStarts = async () =>
+    (await readFile(starts, "utf8").catch(() => ""))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { task: string; cwd: string });
+  try {
+    const end = Date.now() + 5000;
+    while ((await readStarts()).length < 3 && Date.now() < end) await delay(10);
+    const running = await readStarts();
+    assert.equal(running.filter((row) => row.task.includes("shared")).length, 1, JSON.stringify(running));
+    assert.ok(running.some((row) => row.task === "other" && row.cwd === other));
+    assert.ok(running.some((row) => row.task === "reader" && row.cwd === dir));
+    await assert.rejects(claimTaskWriter(dir, dir, { cwd: dir, sessionId: "outsider" }, "outsider"), /already owns/);
+  } finally {
+    await writeFile(release, "");
+    await batch;
+  }
+  const result = await batch;
+  assert.equal(result.details.failed, 0, JSON.stringify(result.details.outcomes));
+  assert.deepEqual(
+    result.details.outcomes.map((o: any) => o.text),
+    children.map((c) => c.task),
+  );
+  assert.deepEqual(
+    result.details.granted,
+    children.map((c) => (c.task === "reader" ? ["tool:read"] : ["tool:bash", "tool:read"])),
+  );
+  const external = await claimTaskWriter(dir, dir, { cwd: dir, sessionId: "elsewhere" }, "external");
+  try {
+    await assert.rejects(
+      tools.get("delegate_all")!.execute("blocked", { children: children.slice(0, 2) }, undefined, undefined, ctx),
+      /already owns this working copy/,
+    );
+    assert.equal((await readStarts()).length, 5);
+  } finally {
+    external("not-started");
+  }
+  const tasks = new TaskDispatch(dir, "project", "reviews").snapshot(1);
+  assert.equal(tasks.admitted, 5);
+  assert.equal(tasks.outstanding, 0);
+});
 
 test("an unresolved model is ledgered and starts no child process", async () => {
   const bin = await tempDir("grants-model-preflight-");

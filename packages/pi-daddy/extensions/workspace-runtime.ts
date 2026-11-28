@@ -64,19 +64,12 @@ export interface PreparedWorkspace {
   correlation: CorrelationMetadata;
 }
 
-/** Resolve an operator-registered root and acquire its governed-writer lease before any child starts. */
-export async function prepareDelegationWorkspace(input: {
+/** Resolve the pinned destination for both batch scheduling and admission. */
+export async function resolveDelegationWorkspace(input: {
   spec: DelegationWorkspaceSpec;
   correlation?: CorrelationMetadata;
-  childId: string;
-  episodeId?: string;
-  executionId: string;
-  parentExecutionId: string | null;
-  signal?: AbortSignal;
-  ledgerPath?: string;
-  /** The CALLING session's own destination pin (ADR-0042); the environment holds its child's, not its own. */
   workspacePin?: WorkspacePins;
-}): Promise<PreparedWorkspace> {
+}) {
   if (input.correlation?.workspace_id && input.correlation.workspace_id !== input.spec.workspace_id) {
     throw new GovernanceRefusal(
       refusal(
@@ -97,7 +90,7 @@ export async function prepareDelegationWorkspace(input: {
   // ADR-0042. The pin comes from the caller's session, NOT from `process.env`: `publishChildEnv` writes the
   // child's narrowed pin into the environment, so reading it back here would check this session's routing
   // against its child's authority. `ownGrant` has always lived in memory for the same reason.
-  const workspace = await resolveWorkspace(
+  return resolveWorkspace(
     await loadWorkspaceRegistry(registryPath),
     input.spec.workspace_id,
     // **No environment fallback.** Review called the old `?? parseWorkspacePin(process.env[...])` a live read
@@ -107,6 +100,22 @@ export async function prepareDelegationWorkspace(input: {
     // with no pin routes nowhere, which is what a caller with no pin should do.
     input.workspacePin ? { pins: input.workspacePin } : { pins: new Map() },
   );
+}
+
+/** Resolve an operator-registered root and acquire its governed-writer lease before any child starts. */
+export async function prepareDelegationWorkspace(input: {
+  spec: DelegationWorkspaceSpec;
+  correlation?: CorrelationMetadata;
+  childId: string;
+  episodeId?: string;
+  executionId: string;
+  parentExecutionId: string | null;
+  signal?: AbortSignal;
+  ledgerPath?: string;
+  /** The CALLING session's own destination pin (ADR-0042); the environment holds its child's, not its own. */
+  workspacePin?: WorkspacePins;
+}): Promise<PreparedWorkspace> {
+  const workspace = await resolveDelegationWorkspace(input);
   let lease: WorkspaceLease | undefined;
   try {
     lease = await acquireWorkspaceLease({
