@@ -32,11 +32,19 @@ export interface PreservedCandidatePatch {
   readonly evidencePath: string;
   readonly changedFiles: readonly string[];
   readonly verifyPassed: boolean;
+  /** Explore runs: the file is the candidate's complete patch, which `git apply` accepts, not the shortened diff. */
+  readonly exact?: true;
 }
 
-/** Persist completed candidate diffs and verification evidence so a stall/timeout never loses work. */
+/**
+ * Persist completed candidate diffs and verification evidence so a stall/timeout never loses work.
+ *
+ * An explore run passes `complete`, the whole patch of each candidate it could build one for. That patch is
+ * written in place of the shortened diff and the evidence says which of the two the file holds.
+ */
 export async function preserveCompletedCandidates(
   candidates: readonly CandidateRunResult[],
+  complete?: ReadonlyMap<number, Buffer>,
 ): Promise<{ dir: string; patches: PreservedCandidatePatch[] } | undefined> {
   const completed = candidates.filter((c) => c.changedFiles.length > 0 && c.diff.trim().length > 0);
   if (completed.length === 0) return undefined;
@@ -46,7 +54,8 @@ export async function preserveCompletedCandidates(
   for (const c of completed) {
     const patchPath = join(dir, `candidate-${c.index + 1}.patch`);
     const evidencePath = join(dir, `candidate-${c.index + 1}-verify.json`);
-    await writeFile(patchPath, `${c.diff}\n`, { encoding: "utf8", mode: 0o600 });
+    const exact = complete?.get(c.index);
+    await writeFile(patchPath, exact ?? `${c.diff}\n`, { encoding: "utf8", mode: 0o600 });
     await writeFile(
       evidencePath,
       JSON.stringify(
@@ -68,6 +77,8 @@ export async function preserveCompletedCandidates(
                 ...(c.ineligibleReason ? { ineligibleReason: c.ineligibleReason } : {}),
                 ...(c.protectedChanged?.length ? { protectedChanged: c.protectedChanged } : {}),
               }),
+          // Explore runs only. `exactPatch` is what lets a later run start from this candidate.
+          ...(complete ? { explore: true, exactPatch: exact !== undefined, summary: c.summary } : {}),
         },
         null,
         2,
@@ -80,6 +91,7 @@ export async function preserveCompletedCandidates(
       evidencePath,
       changedFiles: c.changedFiles,
       verifyPassed: c.verifyPassed,
+      ...(exact ? { exact: true as const } : {}),
     });
   }
   return { dir, patches };

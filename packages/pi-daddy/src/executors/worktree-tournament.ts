@@ -7,6 +7,8 @@
  * - Supports cross-candidate test cross-pollination when >=2 candidates pass `verifyCommand`.
  * - With `score`, measures the starting state and every verified candidate with the caller's command, one at a
  *   time after all candidates have finished, and lets only a strictly better score win (`tournament-score.ts`).
+ * - With `explore`, runs up to six caller-given directions, at most three at a time, applies none and preserves a
+ *   complete patch per candidate for a person to choose from (`tournament-explore.ts`).
  * - Removes temporary worktrees after verification; retains any whose cleanup could not be confirmed.
  */
 import { execFile } from "node:child_process";
@@ -17,6 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { runOwnedChild } from "./owned-worker.ts";
 import { isUnderPiProjectDir } from "../kernel/project-paths.ts";
+import { checkExploreRequest, mapBounded, MAX_CONCURRENT_CANDIDATES, openExplore } from "./tournament-explore.ts";
 import {
   candidateTimedOut,
   preserveCompletedCandidates,
@@ -60,6 +63,10 @@ export interface CandidateRunResult {
   readonly ineligibleReason?: string;
   /** Protected paths found changed in this worktree. Each was returned to its starting state. */
   readonly protectedChanged?: readonly string[];
+  /** Explore runs: the preserved complete patch. `git apply` accepts it in the checkout the run started from. */
+  readonly patch?: string;
+  /** Explore runs: why this candidate has changes but no complete patch. */
+  readonly patchProblem?: string;
 }
 
 export interface TournamentOptions {
@@ -76,6 +83,13 @@ export interface TournamentOptions {
   readonly retryTimedOut?: boolean;
   /** When false (Daddy Auto OFF), preserve patches and ask before applying instead of mutating workspace. */
   readonly autoApplyAllowed?: boolean;
+  /**
+   * Run `approaches` as different directions for a person to choose between: two to six of them, no defaults,
+   * no judge, no winner, and nothing applied whatever `autoApplyAllowed` says. Every candidate's patch is preserved.
+   */
+  readonly explore?: boolean;
+  /** Explore only: the preserved patch of an earlier explore candidate. The new candidates start from it. */
+  readonly moreLike?: string;
   readonly signal?: AbortSignal;
   readonly runCandidate: (input: {
     index: number;
@@ -100,6 +114,8 @@ export interface TournamentOutcome {
   readonly needsDecision?: boolean;
   readonly inconclusive?: boolean;
   readonly comparativeRequired?: boolean;
+  /** Present only for an explore run. No winner was chosen and nothing was applied. */
+  readonly explore?: true;
   /** Present only for a scored tournament: direction, baseline, best eligible score and target status. */
   readonly score?: TournamentScoreReport;
 }
@@ -530,23 +546,24 @@ async function crossPollinateTests(
   return passing.map((c) => ({ ...c, crossTestsPassed: scores.get(c.index) ?? 0 }));
 }
 
-/** Read the protected paths from a pristine worktree that is gone again before any candidate exists. */
-async function captureStartingState(
+/** Read the starting state from a pristine worktree that is gone again before any candidate exists. */
+async function inStartingState<T>(
   repoRoot: string,
-  paths: readonly string[],
   dirtyFiles: ReadonlyMap<string, Buffer>,
   baseSha: string,
-): Promise<ProtectedSnapshot> {
-  const pristine = await createDetachedWorktree(repoRoot, "protect", dirtyFiles, baseSha);
+  read: (pristine: string) => Promise<T>,
+): Promise<T> {
+  const pristine = await createDetachedWorktree(repoRoot, "start", dirtyFiles, baseSha);
   try {
-    return await captureProtectedPaths(pristine, paths);
+    return await read(pristine);
   } finally {
     await removeDetachedWorktree(repoRoot, pristine);
   }
 }
 
 export async function runWorktreeTournament(options: TournamentOptions): Promise<TournamentOutcome> {
-  const approaches = options.approaches.slice(0, 3);
+  // An explore request that asks for an applied winner, or for no stated directions or too many, is refused here.
+  const approaches = checkExploreRequest(options) ?? options.approaches.slice(0, 3);
   if (approaches.length === 0) {
     throw new Error("Tournament requires at least one candidate approach");
   }
@@ -555,7 +572,15 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
   const baseSha = (await git(options.repoRoot, ["rev-parse", "HEAD"])).trim();
   const { dirtyFiles, protectedFiles } = await snapshotParentWorkspace(options.repoRoot);
   const guarded = score?.protect.length
-    ? await captureStartingState(options.repoRoot, score.protect, dirtyFiles, baseSha)
+    ? await inStartingState(options.repoRoot, dirtyFiles, baseSha, (pristine) =>
+        captureProtectedPaths(pristine, score.protect),
+      )
+    : undefined;
+  // A `moreLike` patch is resolved and tried against the starting state here, before any candidate exists.
+  const exploring = options.explore
+    ? await inStartingState(options.repoRoot, dirtyFiles, baseSha, (pristine) =>
+        openExplore(pristine, options.moreLike),
+      )
     : undefined;
   const created: Array<string | undefined> = new Array(approaches.length).fill(undefined);
   const unsettled = new Map<string, string>();
@@ -581,6 +606,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       if (created[index]) await removeDetachedWorktree(options.repoRoot, created[index]!);
       worktree = await createDetachedWorktree(options.repoRoot, index, dirtyFiles);
       created[index] = worktree;
+      await exploring?.seed(worktree);
       const run = await options.runCandidate({ index, approach, worktree, signal: options.signal });
       // Restore pre-existing verifier/test files so candidates cannot game verifyCommand.
       for (const [rel, orig] of protectedFiles) {
@@ -592,6 +618,8 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       // so an edit to the measurement is neither verified against, scored with, nor applied.
       const protectedChanged = guarded ? await restoreProtectedPaths(worktree, guarded) : [];
       const { diff, changedFiles } = await collectWorktreeChanges(worktree, baseSha, dirtyFiles);
+      // Taken at the same moment as the diff: what verification writes afterwards is in neither.
+      const patchProblem = await exploring?.capture(index, worktree, changedFiles);
       const verify = options.verifyCommand
         ? await verifyWorktree(worktree, options.verifyCommand, 45_000)
         : { passed: run.ok && changedFiles.length > 0, exitCode: run.ok ? 0 : 1, output: "" };
@@ -608,6 +636,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         verifyOutput: verify.output,
         ...(run.error ? { error: run.error } : {}),
         ...(protectedChanged.length ? { protectedChanged } : {}),
+        ...(patchProblem ? { patchProblem } : {}),
       };
     } catch (error) {
       return {
@@ -626,11 +655,13 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
     }
   };
   try {
-    const settled = await Promise.all(approaches.map((approach, index) => executeOne(approach, index)));
+    // Two or three candidates all start at once, as before. An explore run with more waits for a free place.
+    const settled = await mapBounded(approaches, MAX_CONCURRENT_CANDIDATES, executeOne);
     requireSettlement();
     const comparativeRequired = requiresComparativeEvidence(options.task);
     const anyTimedOut = settled.some((c) => candidateTimedOut(c));
-    let preserved = anyTimedOut ? await preserveCompletedCandidates(settled) : undefined;
+    // An explore run preserves once, at the end, when every candidate has its verification and score.
+    let preserved = anyTimedOut && !exploring ? await preserveCompletedCandidates(settled) : undefined;
     const retriedCandidates: number[] = [];
 
     // Retry ONLY timed-out/missing candidates once when their result matters (comparative task or no passing winner yet).
@@ -668,6 +699,23 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       // Only an exact tie for the best eligible score is left for the judge.
       passing = decision.contenders;
       evidence = decision.measured;
+    }
+    if (exploring) {
+      // The person chooses. No cross-tests, no judge and no winner, and nothing reaches the checkout.
+      const shown = await exploring.finish(settled);
+      return {
+        candidates: shown.candidates,
+        winnerIndex: null,
+        rationale: decision ? `${shown.rationale} ${decision.summary}` : shown.rationale,
+        applied: false,
+        needsDecision: true,
+        explore: true,
+        ...(retriedCandidates.length ? { retriedCandidates } : {}),
+        ...(shown.preserved
+          ? { preservedPatchesDir: shown.preserved.dir, preservedPatches: shown.preserved.patches }
+          : {}),
+        ...(decision ? { score: decision.report } : {}),
+      };
     }
     const command = options.verifyCommand;
     if (passing.length > 1 && command) {
@@ -752,5 +800,6 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         .filter((wt): wt is string => wt !== undefined && !unsettled.has(wt))
         .map((wt) => removeDetachedWorktree(options.repoRoot, wt)),
     );
+    await exploring?.close();
   }
 }

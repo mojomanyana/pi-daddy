@@ -4,6 +4,8 @@ import { noteReviewRequest } from "./final-review.ts";
  * - `delegate_tournament`: runs 2-3 parallel flash candidates in isolated git worktrees,
  *   verifies each objectively with `verifyCommand`, cold-judges ties, and applies the winner. With `score`
  *   the best measured score that beats the starting state wins, and the judge only settles an exact tie.
+ *   With `explore` it builds up to six caller-given directions, applies none and returns each candidate's
+ *   preserved patch for a person to choose from; `moreLike` starts a further run from one of them.
  * - `quick_review`: Tier-1 fast in-process read-only review/architect/investigate (<200ms overhead,
  *   cross-platform, routes to PI_ECO_MODEL_STRONG / PI_ECO_MODEL_FAST when configured).
  *
@@ -60,11 +62,15 @@ function runPiCandidate(input: {
   thinking: string;
   timeoutMs: number;
   signal?: AbortSignal;
+  /** Explore runs: the approach is the direction to build, not an emphasis within one shared design. */
+  explore?: boolean;
 }): Promise<{ ok: boolean; summary: string; error?: string }> {
   const prompt = [
     input.task,
     "",
-    `Design emphasis for this candidate: ${input.approach}`,
+    input.explore
+      ? `Direction for this candidate: ${input.approach}\nBuild this direction only. Other candidates build the others.`
+      : `Design emphasis for this candidate: ${input.approach}`,
     "Implement the changes directly in this workspace, run tests to verify, and summarize concisely.",
   ].join("\n");
   const args = [
@@ -222,8 +228,9 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         }),
       ),
       candidates: Type.Optional(Type.Integer({ minimum: 2, maximum: 3 })),
+      // Up to 6 only with `explore`. Without it more than 3 are refused in `execute`, as the schema did before.
       approaches: Type.Optional(
-        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { minItems: 2, maxItems: 3 }),
+        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { minItems: 2, maxItems: 6 }),
       ),
       timeoutSec: Type.Optional(Type.Integer({ minimum: 30, maximum: 1800 })),
       applyWinner: Type.Optional(Type.Boolean()),
@@ -242,13 +249,26 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
           { description: "Best score that beats the current code wins." },
         ),
       ),
+      explore: Type.Optional(
+        Type.Boolean({
+          description: "Build 2-6 different directions from approaches. Applies none: a person chooses.",
+        }),
+      ),
+      moreLike: Type.Optional(
+        Type.String({ description: "With explore: an earlier candidate's patch to start from." }),
+      ),
     }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       if (!session.mayDelegate) {
         throw new Error("delegation refused: session does not hold tool:delegate");
       }
+      if (!params.explore && (params.approaches?.length ?? 0) > 3)
+        throw new Error(
+          "Tournament refused: approaches takes 2 or 3 entries. Up to 6 are accepted only with explore: true.",
+        );
       const count = params.approaches?.length ?? params.candidates ?? 2;
-      const approaches = params.approaches ?? DEFAULT_APPROACHES.slice(0, count);
+      // An explore run has no default directions: the executor refuses it when the caller gave none.
+      const approaches = params.approaches ?? (params.explore ? [] : DEFAULT_APPROACHES.slice(0, count));
       const cfg = loadEcosystemConfig();
       const timeoutSec = params.timeoutSec ?? cfg.delegation?.tournamentTimeoutSec ?? 180;
       const autoOn = Boolean((await session.autoMode?.read().catch(() => undefined))?.enabled);
@@ -272,7 +292,10 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         approaches,
         verifyCommand: params.verifyCommand,
         score: params.score,
-        applyWinner: params.applyWinner ?? true,
+        explore: params.explore,
+        moreLike: params.moreLike,
+        // Passed as given: the executor applies unless this is false, and refuses an explicit true with explore.
+        applyWinner: params.applyWinner,
         autoApplyAllowed: autoOn && editAllowed,
         signal,
         runCandidate: ({ approach, worktree, signal: candSignal }) =>
@@ -284,6 +307,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             thinking: "low",
             timeoutMs: timeoutSec * 1000,
             signal: candSignal,
+            explore: params.explore,
           }),
         judgeWinner: (passing, judgeSignal) => judgePassingCandidates(ctx, params.task, passing, judgeSignal),
       });
@@ -291,6 +315,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         winner: outcome.winnerIndex === null ? null : outcome.winnerIndex + 1,
         applied: outcome.applied,
         rationale: outcome.rationale,
+        ...(outcome.explore ? { explore: true } : {}),
         ...(outcome.needsDecision ? { needsDecision: true } : {}),
         ...(outcome.inconclusive ? { inconclusive: true } : {}),
         ...(outcome.comparativeRequired ? { comparativeRequired: true } : {}),
@@ -301,8 +326,12 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
           candidate: c.index + 1,
           approach: c.approach,
           ok: c.ok,
+          // A person chooses from an explore result, so it carries what each candidate said it built.
+          ...(outcome.explore ? { summary: c.summary.slice(-800) } : {}),
           verifyPassed: c.verifyPassed,
           changedFiles: c.changedFiles,
+          ...(c.patch ? { patch: c.patch } : {}),
+          ...(c.patchProblem ? { patchProblem: c.patchProblem } : {}),
           ...(c.score === undefined ? {} : { score: c.score }),
           ...(c.eligible === undefined ? {} : { eligible: c.eligible }),
           ...(c.ineligibleReason ? { ineligible: c.ineligibleReason.slice(0, 300) } : {}),
