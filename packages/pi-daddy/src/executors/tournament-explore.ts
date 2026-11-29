@@ -16,7 +16,7 @@
  * and no candidate's own index is touched. Nothing here writes to the checkout.
  */
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -107,8 +107,9 @@ export async function mapBounded<T, R>(
 }
 
 /**
- * Read the patch a `moreLike` reference names. Only a patch that an explore run preserved is accepted: the
- * patch an ordinary tournament preserves is the shortened diff, which `git apply` can accept in part.
+ * Read the patch a `moreLike` reference names. Only a complete patch that an explore run preserved is accepted.
+ * The file an ordinary tournament preserves under the same name is the shortened diff, and `git apply` can
+ * accept one of those in part.
  */
 async function readSeed(reference: unknown): Promise<Buffer> {
   const path = typeof reference === "string" && reference.trim() ? resolve(reference.trim()) : "";
@@ -127,8 +128,8 @@ async function readSeed(reference: unknown): Promise<Buffer> {
     .catch(() => undefined);
   if (evidence?.exactPatch !== true)
     refuse(
-      `moreLike ${JSON.stringify(reference)} was not preserved by an explore run, so it may be incomplete. ` +
-        `Pass the patch value of a candidate from an explore result.`,
+      `moreLike ${JSON.stringify(reference)} is not a complete patch from an explore run, so it cannot be a ` +
+        `starting point. Pass the patch value of a candidate from an explore result.`,
     );
   return readFile(path);
 }
@@ -203,7 +204,11 @@ export async function openExplore(pristine: string, moreLike?: string): Promise<
         if (changedFiles.length === 0) return undefined;
         try {
           const own = `index-${index}`;
-          await copyFile(join(scratch, "start"), join(scratch, own));
+          // A fresh index of the starting tree holds no file times, so every changed file is read. A copy of
+          // the starting index does hold them, and took an edit for unchanged when it kept the file's size and
+          // was made within the same second on a reused inode: seen once in this module's tests.
+          await rm(join(scratch, own), { force: true });
+          await git(worktree, ["read-tree", startTree], own);
           // Only the files the tournament reports as changed are staged, so the patch and the report agree and
           // nothing else a candidate left in its worktree is read.
           await git(worktree, ["--literal-pathspecs", "add", "--force", "--all", "--", ...changedFiles], own);
@@ -214,7 +219,9 @@ export async function openExplore(pristine: string, moreLike?: string): Promise<
           patches.set(index, patch);
           return undefined;
         } catch (error) {
-          return `No complete patch could be built: ${gitReason(error)}`;
+          return (error as { code?: unknown }).code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+            ? `The patch is larger than ${MAX_PATCH_BYTES / (1024 * 1024)} MiB, so no complete patch was preserved.`
+            : `No complete patch could be built: ${gitReason(error)}`;
         }
       },
       async finish(candidates) {

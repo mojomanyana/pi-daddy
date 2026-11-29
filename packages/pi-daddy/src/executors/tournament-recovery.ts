@@ -46,7 +46,11 @@ export async function preserveCompletedCandidates(
   candidates: readonly CandidateRunResult[],
   complete?: ReadonlyMap<number, Buffer>,
 ): Promise<{ dir: string; patches: PreservedCandidatePatch[] } | undefined> {
-  const completed = candidates.filter((c) => c.changedFiles.length > 0 && c.diff.trim().length > 0);
+  // The shortened diff leaves out a new file that is large or binary, so a candidate that added only such
+  // files has an empty one. With a complete patch it is preserved all the same.
+  const completed = candidates.filter(
+    (c) => complete?.has(c.index) || (c.changedFiles.length > 0 && c.diff.trim().length > 0),
+  );
   if (completed.length === 0) return undefined;
   const dir = await mkdtemp(join(tmpdir(), "pi-daddy-tournament-patches-"));
   await mkdir(dir, { recursive: true, mode: 0o700 });

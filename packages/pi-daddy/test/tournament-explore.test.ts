@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
@@ -194,6 +195,8 @@ test("explore takes two to six stated, different approaches and substitutes or d
 /**
  * Candidates that each wait until `together` of them are inside `runCandidate` at once, then a little longer so
  * that one more would be seen if it were allowed to start. Reports the most that were ever inside together.
+ * A candidate that waits ten seconds for company goes on alone, so a limit that is too low fails the count
+ * instead of hanging the suite.
  */
 function crowd(together: number) {
   let inside = 0;
@@ -204,7 +207,11 @@ function crowd(together: number) {
     most = Math.max(most, inside);
     await writeFile(join(worktree, "page.txt"), `direction ${index + 1}\n`);
     await new Promise<void>((release) => {
-      waiting.push(release);
+      const alone = setTimeout(release, 10_000);
+      waiting.push(() => {
+        clearTimeout(alone);
+        release();
+      });
       if (inside < together) return;
       const ready = waiting;
       waiting = [];
@@ -236,7 +243,7 @@ test("six explore candidates all run, and never more than three at once", async 
   );
 
   // The other side of the same bound: a normal tournament's three candidates still all start together. Were
-  // they queued behind a lower limit, the third would never arrive and this would time out.
+  // they queued behind a lower limit, the third would not arrive while the first two are inside.
   const three = crowd(3);
   const normal = await runWorktreeTournament({
     repoRoot: repo,
@@ -250,9 +257,9 @@ test("six explore candidates all run, and never more than three at once", async 
 });
 
 test("every finished candidate's patch is preserved whole and applies to the checkout with git apply", async () => {
-  // Breaks when: finish() preserves without the complete patches. The file is then the shortened diff a normal
-  // tournament keeps: a new file is an excerpt without a hunk and a binary change is one line of text, so
-  // `git apply` either refuses it or leaves those files out.
+  // Breaks when: finish() preserves without the complete patches, so no candidate carries a patch reference, or
+  // preserveCompletedCandidates writes the shortened diff in their place. In that diff a new file is an excerpt
+  // without a hunk and a binary change is one line of text, so `git apply` refuses it or leaves those files out.
   const repo = await makeRepo();
   // An uncommitted edit and an untracked file in the checkout: the candidates start from both.
   await writeFile(join(repo, "page.txt"), "plain, edited by hand\n");
@@ -308,6 +315,56 @@ test("every finished candidate's patch is preserved whole and applies to the che
   assert.equal(existsSync(join(repo, "notes.txt")), false);
 });
 
+test("a candidate that only added a file the shortened diff leaves out is preserved all the same", async () => {
+  // Breaks when: preserveCompletedCandidates goes back to keeping only candidates with a non-empty shortened
+  // diff. A direction that added one image or one long new file would then have no patch to choose.
+  const repo = await makeRepo();
+  const hero = randomBytes(40 * 1024);
+  const outcome = await runWorktreeTournament({
+    repoRoot: repo,
+    task: "Redesign the page",
+    explore: true,
+    ...directions(["cards", (worktree) => writeFile(join(worktree, "hero.bin"), hero)]),
+  });
+  const image = outcome.candidates[1];
+  assert.deepEqual([image.diff, image.changedFiles], ["", ["hero.bin"]]);
+  gitIn(repo, "apply", image.patch!);
+  assert.deepEqual(await readFile(join(repo, "hero.bin")), hero);
+});
+
+test("a candidate whose patch is too large to keep says so and cannot be a starting point", async () => {
+  // Breaks when: capture() lets a failed patch pass in silence, or the shortened diff that is kept in its place
+  // is marked complete. The result would then offer a reference that applies only part of the candidate.
+  const repo = await makeRepo();
+  const explore = (plans: Plan[], moreLike?: string) =>
+    runWorktreeTournament({
+      repoRoot: repo,
+      task: "Redesign the page",
+      explore: true,
+      ...(moreLike === undefined ? {} : { moreLike }),
+      ...directions(plans),
+    });
+  const outcome = await explore([
+    "cards",
+    async (worktree) => {
+      await writeFile(join(worktree, "page.txt"), "a film\n");
+      await writeFile(join(worktree, "film.bin"), randomBytes(9 * 1024 * 1024));
+    },
+  ]);
+  const film = outcome.candidates[1];
+  assert.deepEqual(film.changedFiles, ["film.bin", "page.txt"]);
+  assert.equal(film.patch, undefined);
+  assert.equal(film.patchProblem, "The patch is larger than 8 MiB, so no complete patch was preserved.");
+  assert.match(outcome.rationale, /1 of 2 candidates have a preserved patch\./);
+  const kept = outcome.preservedPatches![1];
+  assert.equal("exact" in kept, false);
+  assert.equal(JSON.parse(await readFile(kept.evidencePath, "utf8")).exactPatch, false);
+  await assert.rejects(
+    explore(["cards", "a table"], kept.patchPath),
+    /^Error: Tournament refused: moreLike ".*candidate-2\.patch" is not a complete patch from an explore run, so it cannot be a starting point\./,
+  );
+});
+
 test("more like this one: new candidates start from the checkout plus the named candidate's patch", async () => {
   // Breaks when: executeOne stops calling exploring.seed(worktree). The new candidates would then start from the
   // checkout alone and the liked direction would be gone.
@@ -351,6 +408,42 @@ test("more like this one: new candidates start from the checkout plus the named 
   assert.equal(await readFile(join(repo, "legend.txt"), "utf8"), "a legend beside the table\n");
 });
 
+test("a seeded run is still measured against the checkout, with the checkout's protected paths", async () => {
+  // Breaks when: the protected paths are read from a worktree that already holds the seed, or the baseline
+  // worktree is given the seed. A liked candidate could then carry a rewritten measurement into the next run,
+  // or hide that the new candidates are no better than the code the patch would be applied to.
+  const repo = await makeRepo();
+  const first = await runWorktreeTournament({
+    repoRoot: repo,
+    task: "Make the page faster",
+    explore: true,
+    ...directions([
+      "cards",
+      async (worktree) => {
+        await writeFile(join(worktree, "speed.txt"), "180\n");
+        await writeFile(join(worktree, "bench", "score.mjs"), "console.log(1);\n");
+      },
+    ]),
+  });
+  assert.deepEqual(first.candidates[1].changedFiles, ["bench/score.mjs", "speed.txt"], "nothing was protected yet");
+  const second = await runWorktreeTournament({
+    repoRoot: repo,
+    task: "Make the page faster",
+    explore: true,
+    moreLike: first.candidates[1].patch!,
+    score: SCORE_COMMAND,
+    ...directions(["cards again", (worktree) => writeFile(join(worktree, "speed.txt"), "170\n")]),
+  });
+  assert.equal(second.score?.baseline, 250);
+  assert.deepEqual(
+    second.candidates.map((c) => [c.score, c.eligible, c.protectedChanged, c.changedFiles]),
+    [
+      [180, true, ["bench/score.mjs"], ["page.txt", "speed.txt"]],
+      [170, true, ["bench/score.mjs"], ["speed.txt"]],
+    ],
+  );
+});
+
 test("a moreLike reference that is missing, not from an explore run or no longer applies is refused before any candidate starts", async () => {
   // Breaks when: readSeed accepts any file, so the shortened diff of a normal tournament is applied in part, or
   // openExplore skips `git apply --check`, so candidates start and each fails on the seed one by one.
@@ -381,7 +474,7 @@ test("a moreLike reference that is missing, not from an explore run or no longer
   await assert.rejects(explore("  "), notOne);
   await assert.rejects(
     explore(normal.preservedPatches![0].patchPath),
-    /^Error: Tournament refused: moreLike ".*candidate-\d\.patch" was not preserved by an explore run, so it may be incomplete\. Pass the patch value of a candidate from an explore result\.$/,
+    /^Error: Tournament refused: moreLike ".*candidate-\d\.patch" is not a complete patch from an explore run, so it cannot be a starting point\. Pass the patch value of a candidate from an explore result\.$/,
   );
   // The checkout moves on: the line the preserved patch changes is no longer what it was.
   await writeFile(join(repo, "page.txt"), "rewritten by hand since\n");
