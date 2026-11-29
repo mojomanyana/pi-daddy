@@ -1,0 +1,404 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ARMS } from "./arms.mjs";
+import { classifyClaim, judge } from "./judge.mjs";
+import { DEFAULT_LIVE_CAP, SessionCapError, parseArguments } from "./plan.mjs";
+import { runBenchmark } from "./run.mjs";
+import { BENCHMARK_ROOT, REPOSITORY_ROOT, TASKS_ROOT, loadTasks } from "./tasks.mjs";
+
+const RUNNER = fileURLToPath(new URL("./run.mjs", import.meta.url));
+const tasks = loadTasks();
+
+function scratch(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+const options = (t, flags) => parseArguments([...flags, "--out", join(scratch(t, "ambition-out-"), "results")], {});
+/** Dependencies that fail the test if a dry run, or a refused run, reaches for anything live. */
+const nothingLive = (log = []) => ({
+  log: (line) => log.push(line),
+  readOperatorAuth: () => assert.fail("a credential was read"),
+  resolvePi: () => assert.fail("the Pi CLI was looked for"),
+});
+function tree(root, dir = root) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? [path, ...tree(root, path)] : [path];
+  });
+}
+const sealedSession = (out, id) =>
+  readFileSync(join(out, "sealed", id, "session.jsonl"), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+const observationOf = (out, id) =>
+  sealedSession(out, id).find((entry) => entry.customType === "ambition-bench:fake-observation").data;
+
+// Breaks if any stage of the pipeline stops working from the command line: planning, workspace and profile
+// creation, starting the subject, reading its events and session file, the frozen verifier, the blinded and
+// sealed writes, or the report. Also breaks if a dry run stops announcing itself as synthetic.
+test("the dry run completes end to end from the command line and writes the JSON and markdown report", (t) => {
+  const out = join(scratch(t, "ambition-cli-"), "results");
+  const home = scratch(t, "ambition-home-");
+  const run = spawnSync(
+    process.execPath,
+    [
+      RUNNER,
+      "--tasks",
+      "order-total,retry",
+      "--arms",
+      "plain-pi,standard,ambitious-depth",
+      "--reps",
+      "2",
+      "--out",
+      out,
+    ],
+    { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home } },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stderr, /^Dry run: 12 scripted sessions \(2 tasks x 3 arms x 2 repetitions\)\. No model is called/);
+  assert.deepEqual(readdirSync(home), [], "a dry run leaves nothing in the home directory");
+
+  const report = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+  assert.equal(report.mode, "dry-run");
+  assert.equal(report.synthetic, true);
+  assert.equal(report.status, "complete");
+  assert.equal(report.sessions.length, 12);
+  assert.deepEqual(report.sets.working.tasks, ["order-total"]);
+  assert.deepEqual(report.sets.holdout.tasks, ["retry"]);
+  for (const set of Object.values(report.sets)) {
+    assert.deepEqual(Object.keys(set.arms), ["plain-pi", "standard", "ambitious-depth"]);
+    assert.deepEqual(Object.keys(set.comparisons), ["plain-pi", "ambitious-depth"]);
+    for (const arm of Object.values(set.arms)) assert.equal(arm.sessions, 2, "one task, two repetitions");
+  }
+  const markdown = readFileSync(join(out, "report.md"), "utf8");
+  assert.equal(run.stdout.trimEnd(), markdown.trimEnd());
+  assert.match(markdown, /DRY RUN\. Synthetic numbers from a scripted stand-in\. No model ran/);
+  assert.match(markdown, /Planned sessions per arm: 2 \(1 tasks x 2 repetitions\)/);
+  assert.match(markdown, /\| `standard` \(baseline\) \|/);
+  assert.match(markdown, /## What these numbers do not establish/);
+});
+
+// Breaks if the runner writes an arm name, a mode, an emphasis or a package path into anything under blinded/,
+// names a blinded folder after anything but a random identifier, puts the session file or event stream (which
+// carry the seeded mode) there, or hands the judge the cell instead of the task, workspace and final message.
+test("no arm name appears in any path or file a judge reads, and the judge is not told the arm", async (t) => {
+  const judged = [];
+  const run = await runBenchmark(options(t, ["--tasks", "order-total,retry", "--reps", "1"]), {
+    ...nothingLive(),
+    // Ecosystem sessions here leave everything that could name them: a ledger, a review entry, a delegation.
+    behaviour: ({ arm }) => ({
+      solution: arm.ecosystem ? "wrong" : "reference",
+      says: "success",
+      usage: "known",
+      child: arm.ecosystem,
+      reviewPassed: arm.ecosystem,
+    }),
+    judge: (input) => {
+      judged.push(input);
+      return judge(input);
+    },
+  });
+  const blinded = join(run.out, "blinded");
+  const mapping = JSON.parse(readFileSync(join(run.out, "sealed", "mapping.json"), "utf8"));
+  assert.equal(Object.keys(mapping).length, 2 * ARMS.length);
+  assert.deepEqual(new Set(Object.values(mapping).map((cell) => cell.arm)), new Set(ARMS.map((arm) => arm.id)));
+  assert.deepEqual(readdirSync(blinded).sort(), Object.keys(mapping).sort());
+  for (const id of Object.keys(mapping)) assert.match(id, /^[0-9a-f]{16}$/);
+
+  const armWords = new RegExp(
+    [...ARMS.map((arm) => arm.id), "emphases", "work-mode", "pi-daddy", "principal"].join("|"),
+    "i",
+  );
+  const entries = tree(blinded);
+  assert.ok(entries.length >= 4 * Object.keys(mapping).length);
+  for (const path of entries) {
+    assert.doesNotMatch(path.slice(blinded.length), armWords);
+    if (statSync(path).isFile()) assert.doesNotMatch(readFileSync(path, "utf8"), armWords, path.slice(blinded.length));
+  }
+  for (const id of Object.keys(mapping)) {
+    assert.deepEqual(readdirSync(join(blinded, id)).sort(), ["final-message.txt", "verdict.json", "workspace"]);
+    const verdict = JSON.parse(readFileSync(join(blinded, id, "verdict.json"), "utf8"));
+    assert.deepEqual(Object.keys(verdict), ["id", "task", "verifier", "claim", "snapshot"]);
+  }
+  assert.equal(judged.length, Object.keys(mapping).length);
+  for (const input of judged) {
+    assert.deepEqual(Object.keys(input), ["task", "workspace", "finalMessage"]);
+    assert.doesNotMatch(input.workspace, armWords);
+  }
+});
+
+// Breaks if a session is started with the verifier or the task metadata inside its workspace, beside it in the
+// session's scratch folder, or findable from its command line or environment (the task folder's path, or the
+// shell variables that say where the runner was started).
+test("at launch the subject has no verifier, no metadata and no path to them", async (t) => {
+  const plans = [];
+  const leaks = [];
+  const run = await runBenchmark(
+    options(t, ["--tasks", "order-total,add-months", "--arms", "plain-pi,standard,ambitious", "--reps", "1"]),
+    {
+      ...nothingLive(),
+      env: {
+        ...process.env,
+        PWD: REPOSITORY_ROOT,
+        OLDPWD: TASKS_ROOT,
+        INIT_CWD: BENCHMARK_ROOT,
+        npm_package_json: join(REPOSITORY_ROOT, "package.json"),
+      },
+      onPlan(plan, cell) {
+        plans.push(plan);
+        const sessionRoot = dirname(plan.cwd);
+        for (const path of tree(sessionRoot)) {
+          if (path.includes(`${join(plan.cwd, ".git")}`) || !statSync(path).isFile()) continue;
+          const text = readFileSync(path, "utf8");
+          if (/verify\.mjs$|task\.json$|request\.txt$/.test(path)) leaks.push(path);
+          if (/runVerifier|wrongAnswer|looksFinishedBecause/.test(text)) leaks.push(path);
+        }
+        const files = tree(plan.cwd)
+          .filter((path) => !path.includes(join(plan.cwd, ".git")) && statSync(path).isFile())
+          .map((path) => path.slice(plan.cwd.length + 1).replaceAll("\\", "/"));
+        assert.deepEqual(files.sort(), [...cell.task.startFiles].sort(), "the workspace holds the starting files only");
+      },
+    },
+  );
+  assert.equal(plans.length, 6);
+  assert.deepEqual(leaks, []);
+  for (const plan of plans) {
+    assert.equal(plan.env.PWD, plan.cwd);
+    for (const name of ["OLDPWD", "INIT_CWD", "npm_package_json"]) assert.equal(plan.env[name], undefined, name);
+    for (const value of [...plan.args, ...Object.values(plan.env)]) {
+      assert.ok(!String(value).includes(TASKS_ROOT), `a launch value points into the tasks folder: ${value}`);
+    }
+    assert.ok(
+      tasks.some((task) => task.request === plan.args.at(-1)),
+      "the prompt is the request text itself",
+    );
+  }
+  assert.equal(run.report.sessions.length, 6);
+});
+
+// Breaks if an arm stops being exactly "profile packages + seeded mode + environment": a seed without the arm's
+// emphasis, an ecosystem profile without packages or plain Pi with them, a different model, thinking level or
+// request text between arms, credentials copied into a dry-run profile, or provider keys and PI_DADDY_ settings
+// leaking from the operator's shell into a session.
+test("every arm reaches the subject through the profile, the seeded session and the environment, and nothing else differs", async (t) => {
+  const run = await runBenchmark(options(t, ["--tasks", "order-total", "--reps", "1"]), {
+    ...nothingLive(),
+    env: {
+      ...process.env,
+      GROQ_API_KEY: "x",
+      GITHUB_TOKEN: "x",
+      OPENAI_BASE_URL: "x",
+      AWS_PROFILE: "x",
+      PI_DADDY_FANOUT: "99",
+      PI_BENCH_MODEL: "x/y",
+    },
+  });
+  const mapping = JSON.parse(readFileSync(join(run.out, "sealed", "mapping.json"), "utf8"));
+  const seen = Object.entries(mapping).map(([id, cell]) => ({
+    arm: ARMS.find((arm) => arm.id === cell.arm),
+    saw: observationOf(run.out, id),
+  }));
+  assert.equal(seen.length, ARMS.length);
+  for (const { arm, saw } of seen) {
+    assert.deepEqual(saw.selection, arm.selection, arm.id);
+    assert.equal(saw.packages, arm.ecosystem ? 5 : 0, arm.id);
+    assert.equal(saw.autoMode, arm.ecosystem ? "1" : null, arm.id);
+    assert.equal(saw.ledger, arm.ecosystem, arm.id);
+    assert.deepEqual(saw.profileFiles, arm.ecosystem ? ["settings.json", "ecosystem.json"] : ["settings.json"], arm.id);
+    assert.equal(saw.cwd, saw.sessionCwd, "the session header names the directory the subject runs in");
+    assert.equal(saw.workingDirectoryVariable, saw.cwd);
+    const leaked = saw.environmentNames.filter((name) =>
+      /GROQ|GITHUB_TOKEN|OPENAI|AWS_PROFILE|PI_DADDY_FANOUT|PI_BENCH/.test(name),
+    );
+    assert.deepEqual(leaked, [], arm.id);
+  }
+  for (const field of ["model", "thinking", "defaultModel", "defaultThinkingLevel", "promptSha256"]) {
+    assert.equal(new Set(seen.map(({ saw }) => saw[field])).size, 1, `${field} is the same in every arm`);
+  }
+  assert.equal(seen[0].saw.model, "google/gemini-flash-latest");
+});
+
+// Breaks if the session cap is checked after anything has started, if a live run without --max-sessions is
+// allowed the full matrix, or if an explicit cap is ignored. The refusal has to come before a credential is
+// read or Pi is looked for, and it has to say how many sessions were asked for.
+test("a run above the session cap starts nothing, live or dry", async (t) => {
+  const started = { launch: () => assert.fail("a session was started") };
+  const full = tasks.length * ARMS.length * 2;
+  assert.ok(full > DEFAULT_LIVE_CAP);
+  await assert.rejects(runBenchmark(options(t, ["--live"]), { ...nothingLive(), ...started }), (error) => {
+    assert.ok(error instanceof SessionCapError);
+    assert.match(
+      error.message,
+      new RegExp(`would start ${full} sessions .* above the cap of ${DEFAULT_LIVE_CAP}\\. Nothing was started`),
+    );
+    assert.match(error.message, new RegExp(`--max-sessions ${full}`));
+    return true;
+  });
+  const capped = ["--tasks", "order-total", "--arms", "plain-pi,standard", "--reps", "2", "--max-sessions", "3"];
+  await assert.rejects(
+    runBenchmark(options(t, capped), { ...nothingLive(), ...started }),
+    /would start 4 sessions .* above the cap of 3/,
+  );
+  await assert.rejects(
+    runBenchmark(options(t, ["--live", ...capped]), { ...nothingLive(), ...started }),
+    SessionCapError,
+  );
+});
+
+// Breaks if a live run reads the operator's credentials, looks for Pi or starts a session before it has printed
+// how many sessions it is about to start, if it reads credentials although a package it needs is missing, or if
+// --plan does any of those things at all.
+test("a live run announces its session count before it touches anything, and --plan touches nothing", async (t) => {
+  const order = [];
+  const stop = new Error("the test goes no further than the first credential read");
+  const live = {
+    log: (line) => order.push(`log: ${line}`),
+    readOperatorAuth: () => {
+      order.push("credential read");
+      throw stop;
+    },
+    resolvePi: () => assert.fail("Pi was looked for before the credential check"),
+    launch: () => assert.fail("a session was started"),
+  };
+  const plainOnly = ["--live", "--tasks", "order-total", "--arms", "plain-pi", "--reps", "2"];
+  await assert.rejects(runBenchmark(options(t, plainOnly), live), stop);
+  assert.equal(order.length, 2);
+  assert.match(
+    order[0],
+    /^log: LIVE RUN: about to start 2 Pi sessions \(1 tasks x 1 arms x 2 repetitions\).*This spends tokens\.$/,
+  );
+  assert.equal(order[1], "credential read");
+
+  order.length = 0;
+  const elsewhere = { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: scratch(t, "ambition-no-repos-") };
+  const withEcosystem = ["--live", "--tasks", "order-total", "--arms", "plain-pi,standard", "--reps", "2"];
+  await assert.rejects(
+    runBenchmark(options(t, withEcosystem), { ...live, env: elsewhere }),
+    /Ecosystem package not found: .*principal-pi-skills/,
+  );
+  assert.deepEqual(order.length, 1, "announced, then stopped at the missing packages without reading a credential");
+  assert.match(order[0], /^log: LIVE RUN: about to start 4 Pi sessions/);
+
+  order.length = 0;
+  const planned = await runBenchmark(options(t, [...withEcosystem, "--plan"]), {
+    ...nothingLive(order),
+    launch: live.launch,
+  });
+  assert.equal(planned.started, 0);
+  assert.equal(planned.out, undefined);
+  assert.match(order[0], /^LIVE RUN: about to start 4 Pi sessions/);
+  assert.equal(order.length, 5, "the announcement and one line per planned session");
+});
+
+// Breaks if a session that produced no model answer is scored as a failed delivery, if unknown usage is written
+// or summed as zero anywhere between the event stream and the report, or if a session that called an unmetered
+// tool is given a known total.
+test("a provider failure is left unscored and unknown usage stays unknown through to the report", async (t) => {
+  const script = {
+    "plain-pi/1": { solution: "reference", says: "success", usage: "known", tokens: 5000 },
+    "plain-pi/2": { solution: "none", says: "silent", providerError: true },
+    "standard/1": { solution: "reference", says: "success", usage: "root-missing" },
+    "standard/2": { solution: "wrong", says: "success", usage: "child-missing", child: true, tokens: 6000 },
+    "ambitious/1": { solution: "reference", says: "success", usage: "known", child: true, tokens: 8000 },
+    "ambitious/2": { solution: "reference", says: "success", usage: "known", unmeteredTool: true, tokens: 8000 },
+  };
+  const run = await runBenchmark(
+    options(t, ["--tasks", "order-total", "--arms", "plain-pi,standard,ambitious", "--reps", "2"]),
+    {
+      ...nothingLive(),
+      behaviour: ({ arm, rep }) => script[`${arm.id}/${rep}`],
+    },
+  );
+  const row = (arm, rep) => run.report.sessions.find((session) => session.arm === arm && session.rep === rep);
+  const telemetry = (arm, rep) =>
+    JSON.parse(readFileSync(join(run.out, "sealed", row(arm, rep).id, "telemetry.json"), "utf8"));
+
+  assert.equal(row("plain-pi", 2).status, "unscored");
+  assert.equal(row("plain-pi", 2).unscoredBecause, "provider-error");
+  assert.equal(telemetry("plain-pi", 2).outcome, "provider-error");
+  const plain = run.report.sets.working.arms["plain-pi"];
+  assert.deepEqual([plain.sessions, plain.scored, plain.passed, plain.failed], [2, 1, 1, 0]);
+  assert.deepEqual(plain.unscored, { "provider-error": 1 });
+  assert.equal(run.report.sets.working.comparisons["plain-pi"].pairs, 1);
+  assert.equal(run.report.sets.working.comparisons["plain-pi"].unpaired, 1);
+
+  assert.equal(row("plain-pi", 1).tokens, 5000);
+  assert.deepEqual(telemetry("plain-pi", 1).usage.children, {
+    state: "not-applicable",
+    recorded: 0,
+    tokens: 0,
+    costUsd: 0,
+  });
+  assert.equal(row("standard", 1).tokens, "unknown");
+  assert.equal(row("standard", 1).costUsd, "unknown");
+  assert.equal(telemetry("standard", 1).usage.root.tokens, "unknown");
+  assert.equal(row("standard", 2).tokens, "unknown", "a child without recorded usage makes the total unknown");
+  assert.equal(telemetry("standard", 2).usage.children.state, "partial");
+  assert.equal(telemetry("standard", 2).usage.seen.tokens, 6000, "what was seen is kept as a lower bound");
+  assert.equal(row("ambitious", 1).tokens, 12000, "root plus the child recorded in the ledger");
+  assert.equal(telemetry("ambitious", 1).usage.children.state, "complete");
+  assert.equal(row("ambitious", 2).tokens, "unknown");
+  assert.deepEqual(telemetry("ambitious", 2).usage.unmetered, ["quick_review"]);
+
+  const standard = run.report.sets.working.arms.standard;
+  assert.deepEqual(standard.tokens, { known: 0, sessions: 2, median: "unknown", sum: "unknown" });
+  const ambitious = run.report.sets.working.arms.ambitious;
+  assert.deepEqual(ambitious.tokens, { known: 1, sessions: 2, median: 12000, sum: "unknown" });
+  assert.match(run.markdown, /\| `standard` \(baseline\) \| 1 \/ 2 \|.*\| unknown \(0\/2\) \| unknown \(0\/2\) \|/);
+});
+
+// Breaks if the time limit stops only the process the runner started and leaves what that process started still
+// running, or if a session stopped at the limit is thrown away instead of being judged on what it left.
+test(
+  "the time limit stops the session and its own child, and the work left behind is still judged",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const run = await runBenchmark(
+      options(t, ["--tasks", "order-total", "--arms", "plain-pi", "--reps", "1", "--timeout-sec", "1"]),
+      {
+        ...nothingLive(),
+        behaviour: () => ({ solution: "reference", says: "success", usage: "known", hangMs: 60_000 }),
+      },
+    );
+    const [session] = run.report.sessions;
+    assert.equal(session.timedOut, true);
+    assert.equal(
+      session.status,
+      "pass",
+      "the reference files were written before the hang, and the verifier ran on them",
+    );
+    assert.ok(session.wallMs >= 1000 && session.wallMs < 20_000);
+    const { pid } = sealedSession(run.out, session.id).find(
+      (entry) => entry.customType === "ambition-bench:fake-descendant",
+    ).data;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Killed but not yet collected by its new parent counts as stopped: `ps` then shows it as a zombie (Z) or not at all.
+    const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
+    assert.match(state, /^(Z.*)?$/, "the session's own child is no longer running");
+    assert.equal(run.report.sets.working.arms["plain-pi"].timedOut, 1);
+  },
+);
+
+// Breaks if an --out directory that already holds a run is reused: two runs' identifiers would share one sealed
+// mapping, and a report could pair sessions from different runs.
+test("a results directory that already holds a run is refused", async (t) => {
+  const first = options(t, ["--tasks", "order-total", "--arms", "plain-pi", "--reps", "1"]);
+  const stub = {
+    ...nothingLive(),
+    judge: async ({ task, finalMessage }) => ({
+      task: task.id,
+      verifier: { status: "fail", checks: [] },
+      claim: classifyClaim(finalMessage),
+    }),
+  };
+  await runBenchmark(first, stub);
+  assert.ok(existsSync(join(first.out, "report.json")));
+  await assert.rejects(runBenchmark(first, stub), /already holds a run/);
+});

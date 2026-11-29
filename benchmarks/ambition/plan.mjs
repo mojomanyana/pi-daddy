@@ -1,0 +1,136 @@
+/** What will run, decided before anything is started: the options, the matrix, its order and the session cap. */
+import { ARMS, DEFAULT_BASELINE } from "./arms.mjs";
+import { DEFAULT_MODEL, DEFAULT_THINKING, THINKING_LEVELS, splitModel } from "./pi-session.mjs";
+
+/** Two repetitions is the least that shows whether a verdict repeats. */
+export const DEFAULT_REPS = 2;
+/**
+ * A live run refuses more sessions than this unless told otherwise. It is deliberately smaller than the full
+ * matrix, so spending on all of it takes a number typed on purpose.
+ */
+export const DEFAULT_LIVE_CAP = 12;
+export const DEFAULT_TIMEOUT_SEC = 900;
+
+export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
+
+  Without --live this is a dry run: a scripted stand-in plays the subject, no model is called and no
+  credential is read. Its numbers are synthetic.
+
+  --live                 run real Pi sessions (spends tokens; reads your Pi credentials for one provider)
+  --plan                 print what would run and stop, starting nothing and reading nothing
+  --tasks a,b            only these tasks (default: all)
+  --arms a,b             only these arms (default: all; ${ARMS.map((arm) => arm.id).join(", ")})
+  --reps N               repetitions of every task in every arm (default ${DEFAULT_REPS})
+  --max-sessions N       refuse to start more than N sessions (live default ${DEFAULT_LIVE_CAP}; dry run: no cap)
+  --baseline ARM         the arm the others are compared with (default ${DEFAULT_BASELINE})
+  --out DIR              results directory, which must not hold a run already (default: a new temporary folder)
+  --model PROVIDER/ID    default $PI_BENCH_MODEL or ${DEFAULT_MODEL}
+  --thinking LEVEL       default $PI_BENCH_THINKING or ${DEFAULT_THINKING}
+  --timeout-sec N        time limit for one session, the same for every arm (default ${DEFAULT_TIMEOUT_SEC})
+  --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
+  --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
+  --seed N               dry run: which synthetic draw to play (default 1)
+  --keep-scratch         keep each session's workspace and profile instead of deleting them
+`;
+
+const list = (value) => {
+  const items = value.split(",").map((item) => item.trim());
+  if (items.some((item) => !item)) throw new Error(`Expected a comma-separated list, got "${value}"`);
+  return items;
+};
+const positive = (flag, value) => {
+  if (!/^[1-9][0-9]*$/.test(value)) throw new Error(`${flag} needs a whole number of at least 1, got "${value}"`);
+  return Number(value);
+};
+
+/** Unknown options and missing values are errors: a mistyped --max-sessions must not fall back to a default. */
+export function parseArguments(argv, env = {}) {
+  const options = {
+    live: false,
+    planOnly: false,
+    tasks: null,
+    arms: null,
+    reps: DEFAULT_REPS,
+    maxSessions: null,
+    baseline: DEFAULT_BASELINE,
+    out: null,
+    model: env.PI_BENCH_MODEL || DEFAULT_MODEL,
+    thinking: env.PI_BENCH_THINKING || DEFAULT_THINKING,
+    timeoutSec: DEFAULT_TIMEOUT_SEC,
+    ecosystem: "checkout",
+    allowOauthCopy: false,
+    seed: 1,
+    keepScratch: false,
+    help: false,
+  };
+  const flags = {
+    "--live": "live",
+    "--plan": "planOnly",
+    "--allow-oauth-copy": "allowOauthCopy",
+    "--keep-scratch": "keepScratch",
+    "--help": "help",
+    "-h": "help",
+  };
+  const values = {
+    "--tasks": (v) => (options.tasks = list(v)),
+    "--arms": (v) => (options.arms = list(v)),
+    "--reps": (v) => (options.reps = positive("--reps", v)),
+    "--max-sessions": (v) => (options.maxSessions = positive("--max-sessions", v)),
+    "--baseline": (v) => (options.baseline = v),
+    "--out": (v) => (options.out = v),
+    "--model": (v) => (options.model = v),
+    "--thinking": (v) => (options.thinking = v),
+    "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
+    "--ecosystem": (v) => (options.ecosystem = v),
+    "--seed": (v) => (options.seed = positive("--seed", v)),
+  };
+  for (let index = 0; index < argv.length; index++) {
+    const argument = argv[index];
+    if (Object.hasOwn(flags, argument)) options[flags[argument]] = true;
+    else if (Object.hasOwn(values, argument)) {
+      const value = argv[++index];
+      if (value === undefined || value.startsWith("--")) throw new Error(`${argument} needs a value`);
+      values[argument](value);
+    } else throw new Error(`Unknown option: ${argument}`);
+  }
+  splitModel(options.model);
+  if (!THINKING_LEVELS.includes(options.thinking))
+    throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(", ")}`);
+  if (!["checkout", "released"].includes(options.ecosystem))
+    throw new Error("--ecosystem must be checkout or released");
+  return options;
+}
+
+export class SessionCapError extends Error {}
+
+/**
+ * The cells in the order they run. Within each (repetition, task) block the arms are rotated one place further
+ * than in the block before, so no arm always runs first, and neither position nor time of day lines up with an arm.
+ */
+export function planRun({ tasks, arms, reps, maxSessions = null, live = false, baseline = DEFAULT_BASELINE }) {
+  if (tasks.length === 0 || arms.length === 0) throw new Error("Nothing to run: no task or no arm selected");
+  if (arms.length > 1 && !arms.some((arm) => arm.id === baseline)) {
+    throw new Error(
+      `The baseline "${baseline}" is not among the arms being run (${arms.map((arm) => arm.id).join(", ")})`,
+    );
+  }
+  const sessions = tasks.length * arms.length * reps;
+  const cap = maxSessions ?? (live ? DEFAULT_LIVE_CAP : Number.POSITIVE_INFINITY);
+  const shape = `${tasks.length} tasks x ${arms.length} arms x ${reps} repetitions`;
+  if (sessions > cap) {
+    throw new SessionCapError(
+      `This would start ${sessions} sessions (${shape}), above the cap of ${cap}. Nothing was started. ` +
+        `Narrow it with --tasks, --arms or --reps, or allow it with --max-sessions ${sessions}.`,
+    );
+  }
+  const cells = [];
+  let block = 0;
+  for (let rep = 1; rep <= reps; rep++) {
+    for (const task of tasks) {
+      const shift = block++ % arms.length;
+      for (const arm of [...arms.slice(shift), ...arms.slice(0, shift)])
+        cells.push({ task, arm, rep, order: cells.length + 1 });
+    }
+  }
+  return { cells, sessions, cap, shape };
+}
