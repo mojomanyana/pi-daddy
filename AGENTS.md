@@ -220,23 +220,23 @@ it measured nothing rather than passing quietly.
 
 ### 2026-11-29 — A tournament can choose its winner by a measured score
 
-`delegate_tournament` takes an optional `score`: a command, a direction and a protected list, with an optional
-target. The command is the judge. It runs through the verifier's runner, so the two tournament decisions of
-2026-11-28 apply to it unchanged: owned descendants and a settlement receipt on Linux x64, pipefail on POSIX, no
-top-level pipeline on native Windows, the verifier's time and output limits, and a stop before any winner is chosen
-when cleanup cannot be confirmed. The score is the last non-empty stdout line, read as one finite decimal number.
-Any other outcome makes that candidate ineligible with a stated reason and never ends the tournament. The starting
-state is measured once, in a fresh worktree of the commit and uncommitted files the candidates started from.
-Measurements run one at a time after every candidate has finished. A candidate is eligible only if it passed
-verification (without a verifier: finished with changes) and its score is strictly better than that baseline. The best eligible score wins, an exact tie goes to
-the existing judge among the tied candidates only, and nothing is applied when none is eligible. An unmeasurable
-baseline is reported and the guard is skipped; no baseline is assumed. A target is reported as met or not met and
-never gates an improving winner, so repeated calls can climb. Paths under `protect` are read from a pristine worktree
-before any candidate exists and returned to that state after each candidate, before verification and again before
-scoring; the result names what each candidate changed there. The direction and the protected list are required with
-a score and nothing is defaulted. A malformed request, or a protected path that is absent, absolute or outside the
-repository, is refused before any candidate starts, naming the field to correct. Apply, Auto, the retry of a
-timed-out candidate and the comparative-evidence rule are unchanged; with a score, that rule counts measured
+`delegate_tournament` takes an optional `score`: a command, a direction and a protected list, with an optional target.
+The command is the judge. It runs through the verifier's runner, so the two tournament decisions of 2026-11-28 apply
+to it unchanged: owned descendants and a settlement receipt on Linux x64, pipefail on POSIX, no top-level pipeline on
+native Windows, the verifier's time and output limits, and a stop before any winner is chosen when cleanup cannot be
+confirmed. The score is the last non-empty stdout line, read as one finite decimal number. Any other outcome of a
+settled run makes that candidate ineligible with a stated reason and does not end the tournament. The starting state
+is measured once, in a fresh worktree of the commit and uncommitted files the candidates started from. Measurements
+run one at a time after every candidate has finished. A candidate is eligible only if it passed verification (without
+a verifier: finished with changes) and its score is strictly better than that baseline. The best eligible score wins,
+an exact tie goes to the existing judge among the tied candidates only, and nothing is applied when none is eligible.
+An unmeasurable baseline is reported and the guard is skipped; no baseline is assumed. A target is reported as met or
+not met and never gates an improving winner, so repeated calls can climb. Paths under `protect` are read from a
+pristine worktree before any candidate exists and returned to that state after each candidate, before verification and
+again before scoring; the result names what each candidate changed there. The direction and the protected list are
+required with a score and nothing is defaulted. A malformed request, or a protected path that is absent, absolute or
+outside the repository, is refused before any candidate starts, naming the field to correct. Apply, Auto, the retry of
+a timed-out candidate and the comparative-evidence rule are unchanged; with a score, that rule counts measured
 candidates.
 
 What forces it: `test/worktree-tournament.test.ts`, `test/tournament-score.test.ts` and
