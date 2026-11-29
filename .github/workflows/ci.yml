@@ -70,6 +70,10 @@ jobs:
       - name: Harvest benchmark offline controls
         run: node --test benchmarks/harvest/*.test.mjs
 
+      # Model-free: a scripted stand-in plays the subject. No Pi process is started and no credential is read.
+      - name: Ambition benchmark offline controls
+        run: node --test benchmarks/ambition/*.test.mjs
+
       # Model-free. The devDependency supplies the real pi process; these are not fakes and
       # spend no model tokens. The PI_DADDY_IT_MODEL tier remains local-only below.
       - name: real-pi integration tests

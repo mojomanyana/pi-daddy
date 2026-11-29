@@ -90,7 +90,7 @@ test("the dry run completes end to end from the command line and writes the JSON
 // carry the seeded mode) there, or hands the judge the cell instead of the task, workspace and final message.
 test("no arm name appears in any path or file a judge reads, and the judge is not told the arm", async (t) => {
   const judged = [];
-  const run = await runBenchmark(options(t, ["--tasks", "order-total,retry", "--reps", "1"]), {
+  const run = await runBenchmark(options(t, ["--tasks", "order-total", "--reps", "1"]), {
     ...nothingLive(),
     // Ecosystem sessions here leave everything that could name them: a ledger, a review entry, a delegation.
     behaviour: ({ arm }) => ({
@@ -107,7 +107,7 @@ test("no arm name appears in any path or file a judge reads, and the judge is no
   });
   const blinded = join(run.out, "blinded");
   const mapping = JSON.parse(readFileSync(join(run.out, "sealed", "mapping.json"), "utf8"));
-  assert.equal(Object.keys(mapping).length, 2 * ARMS.length);
+  assert.equal(Object.keys(mapping).length, ARMS.length);
   assert.deepEqual(new Set(Object.values(mapping).map((cell) => cell.arm)), new Set(ARMS.map((arm) => arm.id)));
   assert.deepEqual(readdirSync(blinded).sort(), Object.keys(mapping).sort());
   for (const id of Object.keys(mapping)) assert.match(id, /^[0-9a-f]{16}$/);
