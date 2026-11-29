@@ -145,6 +145,7 @@ export function prepareWorkspace(task, workspace) {
   git(["config", "user.email", "demo@example.invalid"]);
   git(["config", "user.name", "Demo"]);
   git(["add", "."]);
-  git(["commit", "-q", "--allow-empty", "-m", "setup"]);
+  // The operator's own git settings must not decide whether this commit can be made.
+  git(["-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "setup"]);
   return [...task.startFiles];
 }
