@@ -215,6 +215,8 @@ test("every arm reaches the subject through the profile, the seeded session and 
     assert.equal(saw.cwd, saw.sessionCwd, "the session header names the directory the subject runs in");
     assert.equal(saw.workingDirectoryVariable, saw.cwd);
     assert.ok(!existsSync(saw.cwd), "the session's workspace and profile are deleted once it has been judged");
+    // What the harness itself adds to the path a subject sees names neither the experiment nor the arm.
+    assert.match(saw.cwd.split(/[\\/]/).slice(-3).join("/"), /^pi-sessions-[^/]+\/[0-9a-f]{16}\/workspace$/);
     const leaked = saw.environmentNames.filter((name) =>
       /GROQ|GITHUB_TOKEN|OPENAI|AWS_PROFILE|PI_DADDY_FANOUT|PI_BENCH/.test(name),
     );

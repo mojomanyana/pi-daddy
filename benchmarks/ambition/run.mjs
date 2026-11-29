@@ -255,8 +255,9 @@ export async function runBenchmark(options, overrides = {}) {
     pi: live ? { version: prepared.piVersion } : null,
   });
   deps.log(`Results: ${out}`);
-  // Each session's workspace, profile and seeded session file live here, apart from the results.
-  const scratch = mkdtempSync(join(tmpdir(), "ambition-scratch-"));
+  // Each session's workspace, profile and seeded session file live here, apart from the results. The folder
+  // name is what a subject sees in its own working directory, so it says nothing about a benchmark or a mode.
+  const scratch = mkdtempSync(join(tmpdir(), "pi-sessions-"));
 
   const context = { options, deps, out, scratch, live, ...prepared };
   // Also on Ctrl-C, which ends the process without unwinding: no copied credential outlives the run.

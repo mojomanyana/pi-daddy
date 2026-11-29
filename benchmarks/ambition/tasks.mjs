@@ -132,8 +132,8 @@ export function tasksDigest(tasks) {
 }
 
 /**
- * Create the workspace a session starts in: the starting files and one commit, as in the README's own setup
- * ("git init", then an empty commit). Returns the files it wrote, relative to the workspace.
+ * Create the workspace a session starts in: the starting files and one commit, with the identity the README's
+ * own setup uses ("git init", then a commit as Demo). Returns the files it wrote, relative to the workspace.
  */
 export function prepareWorkspace(task, workspace) {
   mkdirSync(workspace, { recursive: true });
@@ -142,8 +142,8 @@ export function prepareWorkspace(task, workspace) {
   if (existsSync(start) && statSync(start).isDirectory()) cpSync(start, workspace, { recursive: true });
   const git = (args) => execFileSync("git", args, { cwd: workspace, stdio: ["ignore", "ignore", "pipe"] });
   git(["init", "-q", "-b", "main"]);
-  git(["config", "user.email", "bench@example.invalid"]);
-  git(["config", "user.name", "Bench"]);
+  git(["config", "user.email", "demo@example.invalid"]);
+  git(["config", "user.name", "Demo"]);
   git(["add", "."]);
   git(["commit", "-q", "--allow-empty", "-m", "setup"]);
   return [...task.startFiles];
