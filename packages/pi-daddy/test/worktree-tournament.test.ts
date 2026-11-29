@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import {
   runVerifyCommand,
@@ -735,6 +735,41 @@ test("cancelling before the measurements leaves every candidate unscored and app
   assert.equal(outcome.applied, false);
   assert.equal(await readFile(join(repo, "speed.txt"), "utf8"), "250\n");
 });
+
+test(
+  "a score run whose cleanup cannot be confirmed stops the tournament before a winner is chosen and keeps that worktree",
+  { skip: process.platform !== "linux" || process.arch !== "x64" },
+  async () => {
+    // Breaks when: an unconfirmed score run is treated as an ordinary failed measurement. The tournament would
+    // then go on to pick and apply the other candidate while a process may still be running in that worktree.
+    const repo = await makeScoredRepo();
+    let stopped: Error | undefined;
+    await runWorktreeTournament({
+      repoRoot: repo,
+      task: "Lower the latency",
+      ...candidates({ speed: "180", also: (worktree) => writeFile(join(worktree, "orphan.txt"), "") }, "230"),
+      // In the first candidate's worktree the command kills the helper that owns it, so no receipt is written.
+      score: { ...lowerIsBetter, command: "if [ -f orphan.txt ]; then kill -9 $PPID; fi; node bench/score.mjs" },
+    }).catch((error: Error) => {
+      stopped = error;
+    });
+    const retained = /^Retained worktree (\S+): /.exec(stopped?.message ?? "")?.[1];
+    const records = /Ownership records: (\S+)/.exec(stopped?.message ?? "")?.[1];
+    try {
+      assert.match(stopped?.message ?? "", /Score command cleanup unconfirmed/);
+      assert.ok(retained && existsSync(retained), "the affected worktree is kept");
+      assert.ok(records && existsSync(records), "its ownership records are kept");
+      assert.equal(await readFile(join(repo, "speed.txt"), "utf8"), "250\n", "the other candidate was not applied");
+      assert.equal(worktreeCount(repo), 2, "every other worktree was removed");
+    } finally {
+      if (retained) {
+        execFileSync("git", ["-C", repo, "worktree", "remove", "--force", retained]);
+        await rm(dirname(retained), { recursive: true, force: true });
+      }
+      if (records) await rm(records, { recursive: true, force: true });
+    }
+  },
+);
 
 test("without score a tournament result carries no score fields and restores nothing new", async () => {
   // Breaks when: scoring or the caller's protection leaks into a tournament that did not ask for it.

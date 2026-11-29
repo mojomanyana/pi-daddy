@@ -456,9 +456,10 @@ export async function runScoreCommand(
   timeoutMs = 45_000,
 ): Promise<ScoreRun> {
   const run = await runWorktreeCommand(SCORER, worktree, command, signal, timeoutMs);
+  // The reason reaches the model in the tool result, so it is kept short.
   const measured = run.passed
     ? parseScoreOutput(run.stdout)
-    : { value: null, error: run.failure ?? "Score command failed." };
+    : { value: null, error: (run.failure ?? "Score command failed.").slice(0, 300) };
   return {
     ...measured,
     output: run.output,
