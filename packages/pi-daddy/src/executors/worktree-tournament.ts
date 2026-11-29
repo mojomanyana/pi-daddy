@@ -5,6 +5,8 @@
  * - Copies dirty tracked & untracked parent files into each worktree and snapshots pre-existing
  *   test/verifier files so candidates cannot pass by modifying the verifier.
  * - Supports cross-candidate test cross-pollination when >=2 candidates pass `verifyCommand`.
+ * - With `score`, measures the starting state and every verified candidate with the caller's command, one at a
+ *   time after all candidates have finished, and lets only a strictly better score win (`tournament-score.ts`).
  * - Removes temporary worktrees after verification; retains any whose cleanup could not be confirmed.
  */
 import { execFile } from "node:child_process";
@@ -21,6 +23,19 @@ import {
   requiresComparativeEvidence,
   type PreservedCandidatePatch,
 } from "./tournament-recovery.ts";
+import {
+  captureProtectedPaths,
+  checkScoreOptions,
+  decideByScore,
+  measureCandidate,
+  parseScoreOutput,
+  restoreProtectedPaths,
+  type ProtectedSnapshot,
+  type ScoreDecision,
+  type ScoreMeasurement,
+  type TournamentScoreOptions,
+  type TournamentScoreReport,
+} from "./tournament-score.ts";
 
 const execFileAsync = promisify(execFile);
 const TEST_FILE_RE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|verify[^/]*\.[cm]?[jt]s$/i;
@@ -38,6 +53,14 @@ export interface CandidateRunResult {
   readonly verifyOutput: string;
   readonly crossTestsPassed?: number;
   readonly error?: string;
+  /** Scored tournaments: the measured score. Absent when the candidate was not scored or the measurement failed. */
+  readonly score?: number;
+  /** Scored tournaments: whether this candidate may win. */
+  readonly eligible?: boolean;
+  /** Scored tournaments: why this candidate may not win. */
+  readonly ineligibleReason?: string;
+  /** Protected paths found changed in this worktree. Each was returned to its starting state. */
+  readonly protectedChanged?: readonly string[];
 }
 
 export interface TournamentOptions {
@@ -45,7 +68,10 @@ export interface TournamentOptions {
   readonly task: string;
   readonly approaches: readonly string[];
   readonly verifyCommand?: string;
+  /** Limit for one verifier run and, when `score` is given, for one score run. Default 45 seconds. */
   readonly verifyTimeoutMs?: number;
+  /** Choose the winner by a measured number: the best score that is strictly better than the starting state. */
+  readonly score?: TournamentScoreOptions;
   readonly applyWinner?: boolean;
   /** Retry a single timed-out/missing candidate once when its result matters. Default true. */
   readonly retryTimedOut?: boolean;
@@ -75,6 +101,8 @@ export interface TournamentOutcome {
   readonly needsDecision?: boolean;
   readonly inconclusive?: boolean;
   readonly comparativeRequired?: boolean;
+  /** Present only for a scored tournament: direction, baseline, best eligible score and target status. */
+  readonly score?: TournamentScoreReport;
 }
 
 async function git(cwd: string, args: string[], timeout = 15_000): Promise<string> {
