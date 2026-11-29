@@ -164,6 +164,25 @@ async function snapshotParentWorkspace(repoRoot: string): Promise<{
   return { dirtyFiles, protectedFiles };
 }
 
+const worktreeRegistryTurns = new Map<string, Promise<unknown>>();
+
+/**
+ * `git worktree add`, `remove` and `prune` read and write the repository's `.git/worktrees`. Two of them at
+ * once can meet a half-written entry: `git worktree add` then fails with "failed to read
+ * .git/worktrees/wt1/commondir" and that candidate is lost. They take turns per repository in this process.
+ * Candidates still run concurrently; only these short registry commands queue.
+ */
+export function inWorktreeRegistry<T>(repoRoot: string, run: () => Promise<T>): Promise<T> {
+  const root = resolve(repoRoot);
+  const turn = (worktreeRegistryTurns.get(root) ?? Promise.resolve()).then(run, run);
+  const settled = turn.catch(() => {});
+  worktreeRegistryTurns.set(root, settled);
+  void settled.then(() => {
+    if (worktreeRegistryTurns.get(root) === settled) worktreeRegistryTurns.delete(root);
+  });
+  return turn;
+}
+
 export async function createDetachedWorktree(
   repoRoot: string,
   index: number | string,
@@ -173,7 +192,13 @@ export async function createDetachedWorktree(
   const root = resolve(repoRoot);
   const base = await mkdtemp(join(tmpdir(), `pi-daddy-wt-${index}-`));
   const worktree = join(base, "wt");
-  await git(root, ["worktree", "add", "--detach", worktree, ref]);
+  try {
+    await inWorktreeRegistry(root, () => git(root, ["worktree", "add", "--detach", worktree, ref]));
+  } catch (error) {
+    // A worktree that was never added leaves no registry entry, so only its temporary directory needs removing.
+    await rm(base, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
   if (dirtyFiles) {
     for (const [rel, buf] of dirtyFiles) {
       const dst = resolve(worktree, rel);
@@ -187,13 +212,15 @@ export async function createDetachedWorktree(
 
 export async function removeDetachedWorktree(repoRoot: string, worktree: string): Promise<void> {
   const root = resolve(repoRoot);
-  try {
-    await git(root, ["worktree", "remove", "--force", worktree]);
-  } catch {
-    /* Fall through to forced directory cleanup + prune. */
-  }
-  await rm(dirname(worktree), { recursive: true, force: true }).catch(() => {});
-  await git(root, ["worktree", "prune"]).catch(() => {});
+  await inWorktreeRegistry(root, async () => {
+    try {
+      await git(root, ["worktree", "remove", "--force", worktree]);
+    } catch {
+      /* Fall through to forced directory cleanup + prune. */
+    }
+    await rm(dirname(worktree), { recursive: true, force: true }).catch(() => {});
+    await git(root, ["worktree", "prune"]).catch(() => {});
+  });
 }
 
 export async function collectWorktreeChanges(

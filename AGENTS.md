@@ -218,6 +218,24 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-29 — Worktree registry commands take turns per repository
+
+`git worktree add`, `remove` and `prune` read and write the repository's `.git/worktrees`. Two of them at once can
+meet a half-written entry: `git worktree add` then fails with "failed to read .git/worktrees/wt1/commondir", that
+candidate reports no result, and its temporary directory stays behind. Measured on git 2.43.0 with candidates that
+finish at once: 3 of 30 six-candidate explore runs lost a candidate, and the explore test file failed in 6 of 25
+runs. An ordinary three-candidate tournament showed none in 80 runs, before or after explore, because its three adds
+start together and no add meets a removal or a later add. `createDetachedWorktree` and `removeDetachedWorktree` now
+run their git commands through `inWorktreeRegistry`, one at a time per repository root in this process; candidates
+themselves still run concurrently. A worktree that cannot be added removes its temporary directory before the error
+is returned. After the change the same measurement showed 0 of 60 runs losing a candidate.
+`test/worktree-registry.test.ts` forces the turn (an add and a removal do not proceed while the turn is held), its
+order, that a failed command does not block the next, that separate repositories do not wait for each other, and the
+directory cleanup.
+
+Not established: exclusion of anything outside this process. Another Pi session, an IDE or the operator running
+`git worktree` in the same repository can still meet the same race, and git offers no lock for it.
+
 ### 2026-11-29 — A tournament can explore directions and apply none
 
 `delegate_tournament` takes `explore: true`. An explore run builds the caller's `approaches` as different directions
