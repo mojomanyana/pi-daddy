@@ -218,6 +218,48 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-29 — A tournament can choose its winner by a measured score
+
+`delegate_tournament` takes an optional `score`: a command, a direction and a protected list, with an optional
+target. The command is the judge. It runs through the verifier's runner, so the two tournament decisions of
+2026-11-28 apply to it unchanged: owned descendants and a settlement receipt on Linux x64, pipefail on POSIX, no
+top-level pipeline on native Windows, the verifier's time and output limits, and a stop before any winner is chosen
+when cleanup cannot be confirmed. The score is the last non-empty stdout line, read as one finite decimal number.
+Any other outcome makes that candidate ineligible with a stated reason and never ends the tournament. The starting
+state is measured once, in a fresh worktree of the commit and uncommitted files the candidates started from.
+Measurements run one at a time after every candidate has finished. A candidate is eligible only if it passed
+verification (without a verifier: finished with changes) and its score is strictly better than that baseline. The best eligible score wins, an exact tie goes to
+the existing judge among the tied candidates only, and nothing is applied when none is eligible. An unmeasurable
+baseline is reported and the guard is skipped; no baseline is assumed. A target is reported as met or not met and
+never gates an improving winner, so repeated calls can climb. Paths under `protect` are read from a pristine worktree
+before any candidate exists and returned to that state after each candidate, before verification and again before
+scoring; the result names what each candidate changed there. The direction and the protected list are required with
+a score and nothing is defaulted. A malformed request, or a protected path that is absent, absolute or outside the
+repository, is refused before any candidate starts, naming the field to correct. Apply, Auto, the retry of a
+timed-out candidate and the comparative-evidence rule are unchanged; with a score, that rule counts measured
+candidates.
+
+What forces it: `test/worktree-tournament.test.ts`, `test/tournament-score.test.ts` and
+`test/tournament-verifier-cleanup.test.ts`. Each case names the production change that breaks it, and on 2026-11-29,
+for every case, at least one change it names was applied on Linux x64 and seen to fail that case.
+
+What it does not establish. A score is only as trustworthy as what its command measures. Nothing checks that the
+number means what the task wants. A file the measurement reads that is not listed can be changed by a candidate, and
+an empty list is accepted and leaves the measurement open; one test shows a rewritten script changing the score when
+it is not listed. One measurement per state does not average out a noisy benchmark, so a small difference can pass
+the guard by chance. Candidates hold a shell and are not confined (ADR-0012): this resists a candidate editing its
+own worktree, not one that reaches outside it. The score command has the verifier's default time limit, which the
+tool does not expose. No model was run, so how a coordinating model uses `score` is not established. Native Windows
+and macOS were not run: the portable runner's handling of a score command was exercised on Linux by reporting
+another architecture, and of the Windows rules only the pipeline refusal was exercised. Measured the same day and not
+changed by this decision: without `score`, the existing restoration covers only test and verifier files that are
+uncommitted in the checkout. A candidate that rewrote a committed verifier passed verification and won.
+
+Rejected: inferring the protected paths from the command text, which would freeze the very file being optimised
+whenever the command names it; an optional protected list, because an unstated list reads as protection; a default
+direction; a target that gates application; and measuring each candidate inside its own run, where a timing score
+depends on what the other candidates are doing.
+
 ### 2026-11-28 — Tournament verifiers own their descendants on Linux x64
 
 Run tournament and cross-candidate verification through the native subreaper on Linux x64. A passing verdict requires a normal zero exit and a matching settlement receipt after the verifier's descendants have been reaped. An expired deadline or cancellation fails verification even when a shell trap exits zero. If settlement cannot be confirmed, retain the affected worktree and private ownership records, and stop the tournament before choosing a winner.
