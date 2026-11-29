@@ -347,3 +347,30 @@ export function decideByScore(
     summary,
   };
 }
+
+/**
+ * Measure the starting state, then each verified candidate in order, and decide.
+ *
+ * The caller's `measure` runs one score command and stops the tournament itself when a run's cleanup cannot be
+ * confirmed. A baseline worktree that could not be created is an unmeasured baseline, never an assumed one.
+ */
+export async function scoreCandidates(input: {
+  readonly score: TournamentScoreOptions;
+  readonly baselineWorktree: string | undefined;
+  readonly candidates: readonly CandidateRunResult[];
+  readonly passing: readonly CandidateRunResult[];
+  readonly guarded: ProtectedSnapshot | undefined;
+  readonly measure: (worktree: string) => Promise<ScoreMeasurement>;
+}): Promise<ScoreDecision> {
+  const baseline: ScoreMeasurement = input.baselineWorktree
+    ? await input.measure(input.baselineWorktree)
+    : { value: null, error: "The baseline worktree could not be created." };
+  const candidates = [...input.candidates];
+  const measurements = new Map<number, ScoreMeasurement>();
+  for (const passing of input.passing) {
+    const scored = await measureCandidate(passing, input.guarded, input.measure);
+    candidates[passing.index] = scored.candidate;
+    measurements.set(passing.index, scored.measurement);
+  }
+  return decideByScore(input.score, baseline, candidates, measurements);
+}

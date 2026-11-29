@@ -59,6 +59,15 @@ export async function preserveCompletedCandidates(
           changedFiles: c.changedFiles,
           crossTestsPassed: c.crossTestsPassed ?? 0,
           verifyOutput: c.verifyOutput,
+          // Scored tournaments only, so an operator deciding later sees what the measurement said.
+          ...(c.eligible === undefined
+            ? {}
+            : {
+                score: c.score ?? null,
+                eligible: c.eligible,
+                ...(c.ineligibleReason ? { ineligibleReason: c.ineligibleReason } : {}),
+                ...(c.protectedChanged?.length ? { protectedChanged: c.protectedChanged } : {}),
+              }),
         },
         null,
         2,

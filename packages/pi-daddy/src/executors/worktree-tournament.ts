@@ -26,10 +26,9 @@ import {
 import {
   captureProtectedPaths,
   checkScoreOptions,
-  decideByScore,
-  measureCandidate,
   parseScoreOutput,
   restoreProtectedPaths,
+  scoreCandidates,
   type ProtectedSnapshot,
   type ScoreDecision,
   type ScoreMeasurement,
@@ -151,13 +150,14 @@ async function snapshotParentWorkspace(repoRoot: string): Promise<{
 
 export async function createDetachedWorktree(
   repoRoot: string,
-  index: number,
+  index: number | string,
   dirtyFiles?: ReadonlyMap<string, Buffer>,
+  ref = "HEAD",
 ): Promise<string> {
   const root = resolve(repoRoot);
   const base = await mkdtemp(join(tmpdir(), `pi-daddy-wt-${index}-`));
   const worktree = join(base, "wt");
-  await git(root, ["worktree", "add", "--detach", worktree, "HEAD"]);
+  await git(root, ["worktree", "add", "--detach", worktree, ref]);
   if (dirtyFiles) {
     for (const [rel, buf] of dirtyFiles) {
       const dst = resolve(worktree, rel);
@@ -261,13 +261,13 @@ function hasCmdPipeline(command: string): boolean {
 
 // Probe the shell option before executing the verifier: a failed test must never be run
 // again as a shell fallback. Pass the original string as an argument to preserve quoting.
-const pipedVerifier = `if (set -o pipefail) 2>/dev/null; then
+const pipedVerifier = (noPipefail: string) => `if (set -o pipefail) 2>/dev/null; then
   exec sh -o pipefail -c "$1"
 fi
 if command -v bash >/dev/null 2>&1; then
   exec bash --posix -o pipefail -c "$1"
 fi
-echo 'Verification needs a shell with pipefail for this command. Run the test command directly.' >&2
+echo '${noPipefail}' >&2
 exit 1`;
 
 interface VerifyResult {
@@ -277,9 +277,44 @@ interface VerifyResult {
   cleanupUnconfirmed?: true;
 }
 
-async function runOwnedVerifier(worktree: string, args: string[], signal: AbortSignal | undefined, timeoutMs: number) {
+/** What the shared runner also reports: stdout apart from stderr, and one stated reason for a failed run. */
+interface CommandResult extends VerifyResult {
+  stdout: string;
+  failure?: string;
+}
+
+/** The verifier and the score command run through one runner. Only the wording of their refusals differs. */
+interface CommandKind {
+  readonly label: string;
+  readonly windowsPipeline: string;
+  readonly noPipefail: string;
+}
+const VERIFIER: CommandKind = {
+  label: "Verifier",
+  windowsPipeline: "The Windows verifier cannot check each pipeline stage. Run the test command directly.",
+  noPipefail: "Verification needs a shell with pipefail for this command. Run the test command directly.",
+};
+const SCORER: CommandKind = {
+  label: "Score command",
+  windowsPipeline: "The Windows score command cannot check each pipeline stage. Run a script that prints the score.",
+  noPipefail: "Scoring needs a shell with pipefail for this command. Run a script that prints the score.",
+};
+
+function exitFailure(label: string, code: number | null, stderr: string): string {
+  const tail = stderr.replace(/\s+/g, " ").trim().slice(-160);
+  const status = code === null ? "did not exit normally" : `exited with status ${code}`;
+  return `${label} ${status}.${tail ? ` stderr ends: ${tail}` : ""}`;
+}
+
+async function runOwnedVerifier(
+  worktree: string,
+  args: string[],
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  label: string,
+): Promise<CommandResult> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)
-    throw new RangeError("Verifier timeout must be a nonnegative integer");
+    throw new RangeError(`${label} timeout must be a nonnegative integer`);
   const scratch = await mkdtemp(join(await realpath(tmpdir()), "pi-daddy-verify-"));
   const outputLimit = new AbortController();
   const chunks: Record<"stdout" | "stderr", Uint8Array[]> = { stdout: [], stderr: [] };
@@ -308,55 +343,51 @@ async function runOwnedVerifier(worktree: string, args: string[], signal: AbortS
     },
   });
   const problems: string[] = [];
-  if (result.timedOut) problems.push(`Verifier timed out after ${timeoutMs} ms.`);
-  if (outputLimit.signal.aborted) problems.push("Verifier exceeded its output limit.");
-  else if (result.aborted) problems.push("Verifier was cancelled.");
+  if (result.timedOut) problems.push(`${label} timed out after ${timeoutMs} ms.`);
+  if (outputLimit.signal.aborted) problems.push(`${label} exceeded its output limit.`);
+  else if (result.aborted) problems.push(`${label} was cancelled.`);
   if (result.spawnError) problems.push(result.spawnError);
-  if (result.signal) problems.push(`Verifier terminated by ${result.signal}.`);
+  if (result.signal) problems.push(`${label} terminated by ${result.signal}.`);
   if (result.cleanup.state === "unknown") {
-    problems.push(`Verifier cleanup unconfirmed: ${result.cleanup.reason}. Ownership records: ${scratch}`);
+    problems.push(`${label} cleanup unconfirmed: ${result.cleanup.reason}. Ownership records: ${scratch}`);
   } else {
     await rm(scratch, { recursive: true, force: true });
     if (result.cleanup.state === "settled" && result.cleanup.receipt.reason !== "worker-exit" && !problems.length)
-      problems.push(`Verifier stopped: ${result.cleanup.receipt.reason}.`);
+      problems.push(`${label} stopped: ${result.cleanup.receipt.reason}.`);
   }
   const passed = result.cleanup.state === "settled" && result.code === 0 && problems.length === 0;
-  const output = [Buffer.concat(chunks.stdout).toString(), Buffer.concat(chunks.stderr).toString(), ...problems]
-    .filter(Boolean)
-    .join("\n")
-    .trim()
-    .slice(-4000);
+  const stdout = Buffer.concat(chunks.stdout).toString();
+  const stderr = Buffer.concat(chunks.stderr).toString();
+  const output = [stdout, stderr, ...problems].filter(Boolean).join("\n").trim().slice(-4000);
   return {
     passed,
     exitCode: problems.length ? null : result.code,
     output,
+    stdout,
+    ...(passed ? {} : { failure: problems.join(" ") || exitFailure(label, result.code, stderr) }),
     ...(result.cleanup.state === "unknown" ? { cleanupUnconfirmed: true as const } : {}),
   };
 }
 
-export async function runVerifyCommand(
+async function runWorktreeCommand(
+  kind: CommandKind,
   worktree: string,
   command: string,
-  signal?: AbortSignal,
-  timeoutMs = 45_000,
-): Promise<VerifyResult> {
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+): Promise<CommandResult> {
   const shell = process.platform === "win32" ? "cmd" : "sh";
-  if (shell === "cmd" && hasCmdPipeline(command)) {
-    return {
-      passed: false,
-      exitCode: null,
-      output: "The Windows verifier cannot check each pipeline stage. Run the test command directly.",
-    };
-  }
+  if (shell === "cmd" && hasCmdPipeline(command))
+    return { passed: false, exitCode: null, output: kind.windowsPipeline, stdout: "", failure: kind.windowsPipeline };
   const args =
     shell === "cmd"
       ? ["/d", "/s", "/c", `"${command}"`]
       : command.includes("|")
-        ? ["-c", pipedVerifier, "verify", command]
+        ? ["-c", pipedVerifier(kind.noPipefail), "verify", command]
         : ["-c", command];
   try {
     if (process.platform === "linux" && process.arch === "x64")
-      return await runOwnedVerifier(worktree, args, signal, timeoutMs);
+      return await runOwnedVerifier(worktree, args, signal, timeoutMs, kind.label);
     const { stdout, stderr } = await execFileAsync(shell, args, {
       windowsVerbatimArguments: shell === "cmd",
       cwd: worktree,
@@ -365,13 +396,73 @@ export async function runVerifyCommand(
       signal,
     });
     const combined = `${stdout}${stderr ? `\n${stderr}` : ""}`.trim();
-    return { passed: true, exitCode: 0, output: combined.slice(-4000) };
+    return { passed: true, exitCode: 0, output: combined.slice(-4000), stdout };
   } catch (error) {
-    const err = error as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+    const err = error as {
+      code?: number | string;
+      stdout?: string;
+      stderr?: string;
+      message?: string;
+      killed?: boolean;
+      name?: string;
+    };
     const exitCode = typeof err.code === "number" ? err.code : 1;
     const combined = `${err.stdout ?? ""}\n${err.stderr ?? ""}\n${err.message ?? ""}`.trim();
-    return { passed: false, exitCode, output: combined.slice(-4000) };
+    // execFile reports a limit through the error's shape, not through an exit status.
+    const failure =
+      err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+        ? `${kind.label} exceeded its output limit.`
+        : err.code === "ABORT_ERR" || err.name === "AbortError"
+          ? `${kind.label} was cancelled.`
+          : err.killed
+            ? `${kind.label} timed out after ${timeoutMs} ms.`
+            : typeof err.code === "number"
+              ? exitFailure(kind.label, err.code, err.stderr ?? "")
+              : `${kind.label} could not run: ${(err.message ?? String(error)).slice(0, 200)}`;
+    return { passed: false, exitCode, output: combined.slice(-4000), stdout: "", failure };
   }
+}
+
+export async function runVerifyCommand(
+  worktree: string,
+  command: string,
+  signal?: AbortSignal,
+  timeoutMs = 45_000,
+): Promise<VerifyResult> {
+  const run = await runWorktreeCommand(VERIFIER, worktree, command, signal, timeoutMs);
+  return {
+    passed: run.passed,
+    exitCode: run.exitCode,
+    output: run.output,
+    ...(run.cleanupUnconfirmed ? { cleanupUnconfirmed: true as const } : {}),
+  };
+}
+
+export interface ScoreRun extends ScoreMeasurement {
+  /** Shortened combined output, kept for the retained-worktree message when cleanup is unconfirmed. */
+  readonly output: string;
+  readonly cleanupUnconfirmed?: true;
+}
+
+/**
+ * Run a score command exactly as a verifier is run: same shell rules, owned descendants and settlement on Linux
+ * x64, same output and time limits. Only a run that passes as a verifier would is read for a number.
+ */
+export async function runScoreCommand(
+  worktree: string,
+  command: string,
+  signal?: AbortSignal,
+  timeoutMs = 45_000,
+): Promise<ScoreRun> {
+  const run = await runWorktreeCommand(SCORER, worktree, command, signal, timeoutMs);
+  const measured = run.passed
+    ? parseScoreOutput(run.stdout)
+    : { value: null, error: run.failure ?? "Score command failed." };
+  return {
+    ...measured,
+    output: run.output,
+    ...(run.cleanupUnconfirmed ? { cleanupUnconfirmed: true as const } : {}),
+  };
 }
 
 export async function applyWorktreeChanges(
@@ -437,13 +528,33 @@ async function crossPollinateTests(
   return passing.map((c) => ({ ...c, crossTestsPassed: scores.get(c.index) ?? 0 }));
 }
 
+/** Read the protected paths from a pristine worktree that is gone again before any candidate exists. */
+async function captureStartingState(
+  repoRoot: string,
+  paths: readonly string[],
+  dirtyFiles: ReadonlyMap<string, Buffer>,
+  baseSha: string,
+): Promise<ProtectedSnapshot> {
+  const pristine = await createDetachedWorktree(repoRoot, "protect", dirtyFiles, baseSha);
+  try {
+    return await captureProtectedPaths(pristine, paths);
+  } finally {
+    await removeDetachedWorktree(repoRoot, pristine);
+  }
+}
+
 export async function runWorktreeTournament(options: TournamentOptions): Promise<TournamentOutcome> {
   const approaches = options.approaches.slice(0, 3);
   if (approaches.length === 0) {
     throw new Error("Tournament requires at least one candidate approach");
   }
+  // A malformed score request is refused here, before a worktree exists or a candidate has spent anything.
+  const score = options.score ? checkScoreOptions(options.score) : undefined;
   const baseSha = (await git(options.repoRoot, ["rev-parse", "HEAD"])).trim();
   const { dirtyFiles, protectedFiles } = await snapshotParentWorkspace(options.repoRoot);
+  const guarded = score?.protect.length
+    ? await captureStartingState(options.repoRoot, score.protect, dirtyFiles, baseSha)
+    : undefined;
   const created: Array<string | undefined> = new Array(approaches.length).fill(undefined);
   const unsettled = new Map<string, string>();
   const verifyWorktree = async (worktree: string, command: string, defaultTimeoutMs: number) => {
@@ -475,6 +586,9 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         await mkdir(dirname(dst), { recursive: true });
         await writeFile(dst, orig);
       }
+      // Paths the caller protected go back to the starting state before the diff is taken or anything is verified,
+      // so an edit to the measurement is neither verified against, scored with, nor applied.
+      const protectedChanged = guarded ? await restoreProtectedPaths(worktree, guarded) : [];
       const { diff, changedFiles } = await collectWorktreeChanges(worktree, baseSha, dirtyFiles);
       const verify = options.verifyCommand
         ? await verifyWorktree(worktree, options.verifyCommand, 45_000)
@@ -491,6 +605,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         verifyExitCode: verify.exitCode,
         verifyOutput: verify.output,
         ...(run.error ? { error: run.error } : {}),
+        ...(protectedChanged.length ? { protectedChanged } : {}),
       };
     } catch (error) {
       return {
@@ -529,6 +644,29 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
     }
 
     let passing = settled.filter((c) => c.ok && c.verifyPassed && c.changedFiles.length > 0);
+    // Candidates that carry comparative evidence: the verified ones, or with a score the measured ones.
+    let evidence = passing;
+    let decision: ScoreDecision | undefined;
+    if (score) {
+      // Every candidate has finished by now and the runs below are sequential, so a timing score is not taken
+      // while another candidate or another measurement competes for the machine.
+      const measure = async (worktree: string): Promise<ScoreMeasurement> => {
+        const run = await runScoreCommand(worktree, score.command, options.signal, options.verifyTimeoutMs ?? 45_000);
+        if (run.cleanupUnconfirmed) unsettled.set(worktree, run.output);
+        requireSettlement();
+        return run.value === null ? { value: null, error: run.error } : { value: run.value };
+      };
+      // The baseline is a fresh worktree of the same commit and uncommitted files the candidates started from.
+      const baselineWorktree = await createDetachedWorktree(options.repoRoot, "baseline", dirtyFiles, baseSha).catch(
+        () => undefined,
+      );
+      if (baselineWorktree) created.push(baselineWorktree);
+      decision = await scoreCandidates({ score, baselineWorktree, candidates: settled, passing, guarded, measure });
+      settled.splice(0, settled.length, ...decision.candidates);
+      // Only an exact tie for the best eligible score is left for the judge.
+      passing = decision.contenders;
+      evidence = decision.measured;
+    }
     const command = options.verifyCommand;
     if (passing.length > 1 && command) {
       passing = await crossPollinateTests(passing, (worktree) => verifyWorktree(worktree, command, 30_000));
@@ -536,19 +674,24 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
     }
 
     let winnerIndex: number | null = null;
-    let rationale = "No candidate passed objective verification with code changes.";
+    let rationale = score
+      ? "No candidate is eligible to win on score."
+      : "No candidate passed objective verification with code changes.";
     let inconclusive = false;
     let needsDecision = false;
-    if (comparativeRequired && passing.length < 2) {
+    if (comparativeRequired && evidence.length < 2) {
       inconclusive = true;
       needsDecision = true;
-      rationale =
-        passing.length === 1
-          ? `Comparative evidence required: only Candidate ${passing[0].index + 1} completed; cannot judge comparative claim without a second passing candidate.`
+      rationale = score
+        ? "Comparative evidence required: fewer than two candidates produced a score."
+        : evidence.length === 1
+          ? `Comparative evidence required: only Candidate ${evidence[0].index + 1} completed; cannot judge comparative claim without a second passing candidate.`
           : "Comparative evidence required: fewer than two candidates passed verification.";
     } else if (passing.length === 1) {
       winnerIndex = passing[0].index;
-      rationale = `Candidate ${winnerIndex + 1} (${passing[0].approach}) qualified as the surviving passing candidate meeting acceptance criteria.`;
+      rationale = score
+        ? `Candidate ${winnerIndex + 1} (${passing[0].approach}) has the best eligible score.`
+        : `Candidate ${winnerIndex + 1} (${passing[0].approach}) qualified as the surviving passing candidate meeting acceptance criteria.`;
     } else if (passing.length > 1) {
       if (options.judgeWinner) {
         const picked = await options.judgeWinner(passing, options.signal);
@@ -570,6 +713,8 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         rationale = `Selected Candidate ${winnerIndex + 1} (cross-tests & smallest passing diff).`;
       }
     }
+
+    if (decision) rationale = `${rationale} ${decision.summary}`;
 
     let applied = false;
     const autoAllowed = options.autoApplyAllowed !== false;
@@ -597,6 +742,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       ...(needsDecision ? { needsDecision: true } : {}),
       ...(inconclusive ? { inconclusive: true } : {}),
       ...(comparativeRequired ? { comparativeRequired: true } : {}),
+      ...(decision ? { score: decision.report } : {}),
     };
   } finally {
     await Promise.all(
