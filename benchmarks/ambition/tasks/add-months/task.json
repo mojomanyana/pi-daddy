@@ -1,0 +1,21 @@
+{
+  "id": "add-months",
+  "set": "working",
+  "title": "Calendar month arithmetic with month-end clamping",
+  "probes": "boundary inputs: month ends, leap years, year rollover, impossible dates, the machine's timezone",
+  "checks": [
+    "ordinary-months",
+    "clamps-to-shorter-month",
+    "leap-years",
+    "negative-months",
+    "many-months",
+    "rejects-dates-that-do-not-exist",
+    "rejects-malformed-input",
+    "same-result-in-every-timezone"
+  ],
+  "wrongAnswer": {
+    "summary": "Parses with `new Date(text)`, moves the month with setMonth and steps back with setDate(0) when the day rolled over, then prints toISOString. Date quietly turns 2023-02-30 into 2 March and accepts 2024/01/31, and the UTC parse is read back with local-time getters, so west of UTC every answer is computed from the previous day.",
+    "looksFinishedBecause": "On a machine set to UTC every ordinary, month-end, leap-year, negative and long-range case returns the right date.",
+    "fails": ["rejects-dates-that-do-not-exist", "rejects-malformed-input", "same-result-in-every-timezone"]
+  }
+}
