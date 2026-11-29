@@ -364,7 +364,8 @@ async function runOwnedVerifier(
     exitCode: problems.length ? null : result.code,
     output,
     stdout,
-    ...(passed ? {} : { failure: problems.join(" ") || exitFailure(label, result.code, stderr) }),
+    // The first problem is the cause; a signal or a stop reason after it is how that cause was enforced.
+    ...(passed ? {} : { failure: problems[0] ?? exitFailure(label, result.code, stderr) }),
     ...(result.cleanup.state === "unknown" ? { cleanupUnconfirmed: true as const } : {}),
   };
 }

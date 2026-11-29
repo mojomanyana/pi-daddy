@@ -2,7 +2,8 @@ import { noteReviewRequest } from "./final-review.ts";
 /**
  * Phase-2 SOTA tools:
  * - `delegate_tournament`: runs 2-3 parallel flash candidates in isolated git worktrees,
- *   verifies each objectively with `verifyCommand`, cold-judges ties, and applies the winner.
+ *   verifies each objectively with `verifyCommand`, cold-judges ties, and applies the winner. With `score`
+ *   the best measured score that beats the starting state wins, and the judge only settles an exact tie.
  * - `quick_review`: Tier-1 fast in-process read-only review/architect/investigate (<200ms overhead,
  *   cross-platform, routes to PI_ECO_MODEL_STRONG / PI_ECO_MODEL_FAST when configured).
  *
@@ -195,6 +196,11 @@ async function judgePassingCandidates(
   return { winnerIndex: smallest.index, rationale: "Selected smallest clean passing diff." };
 }
 
+/** A deleted protected directory can name hundreds of files. The model is shown the first few and the count. */
+function shownPaths(paths: readonly string[]): string[] {
+  return paths.length > 20 ? [...paths.slice(0, 20), `and ${paths.length - 20} more`] : [...paths];
+}
+
 export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession): void {
   pi.registerTool({
     name: "delegate_tournament",
@@ -221,6 +227,21 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       ),
       timeoutSec: Type.Optional(Type.Integer({ minimum: 30, maximum: 1800 })),
       applyWinner: Type.Optional(Type.Boolean()),
+      // Tool text is sent on every turn the tool is active, so this stays short. The schema's own `required`
+      // carries the rule that a score needs a direction and a stated protected list; the executor checks the
+      // lengths and paths and refuses with the field to correct.
+      score: Type.Optional(
+        Type.Object(
+          {
+            command: Type.String({ description: "Last stdout line is the score, one number." }),
+            // The shape Pi's own StringEnum helper emits. It is about half the bytes of a union of literals.
+            better: Type.Unsafe<"higher" | "lower">({ type: "string", enum: ["higher", "lower"] }),
+            protect: Type.Array(Type.String(), { description: "Measurement code and data paths." }),
+            target: Type.Optional(Type.Number()),
+          },
+          { description: "Best score that beats the current code wins." },
+        ),
+      ),
     }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       if (!session.mayDelegate) {
@@ -250,6 +271,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         task: params.task,
         approaches,
         verifyCommand: params.verifyCommand,
+        score: params.score,
         applyWinner: params.applyWinner ?? true,
         autoApplyAllowed: autoOn && editAllowed,
         signal,
@@ -274,12 +296,17 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         ...(outcome.comparativeRequired ? { comparativeRequired: true } : {}),
         ...(outcome.retriedCandidates ? { retriedCandidates: outcome.retriedCandidates } : {}),
         ...(outcome.preservedPatchesDir ? { preservedPatchesDir: outcome.preservedPatchesDir } : {}),
+        ...(outcome.score ? { score: outcome.score } : {}),
         candidates: outcome.candidates.map((c) => ({
           candidate: c.index + 1,
           approach: c.approach,
           ok: c.ok,
           verifyPassed: c.verifyPassed,
           changedFiles: c.changedFiles,
+          ...(c.score === undefined ? {} : { score: c.score }),
+          ...(c.eligible === undefined ? {} : { eligible: c.eligible }),
+          ...(c.ineligibleReason ? { ineligible: c.ineligibleReason.slice(0, 300) } : {}),
+          ...(c.protectedChanged?.length ? { protectedChanged: shownPaths(c.protectedChanged) } : {}),
           ...(c.error ? { error: c.error } : {}),
         })),
       };
