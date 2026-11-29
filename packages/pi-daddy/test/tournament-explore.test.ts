@@ -260,6 +260,8 @@ test("every finished candidate's patch is preserved whole and applies to the che
   // Breaks when: finish() preserves without the complete patches, so no candidate carries a patch reference, or
   // preserveCompletedCandidates writes the shortened diff in their place. In that diff a new file is an excerpt
   // without a hunk and a binary change is one line of text, so `git apply` refuses it or leaves those files out.
+  // Also breaks when capture() stages the whole worktree instead of the reported files: the patch would then
+  // bring files the result never listed.
   const repo = await makeRepo();
   // An uncommitted edit and an untracked file in the checkout: the candidates start from both.
   await writeFile(join(repo, "page.txt"), "plain, edited by hand\n");
@@ -277,6 +279,8 @@ test("every finished candidate's patch is preserved whole and applies to the che
         await writeFile(join(worktree, "site", "new page.txt"), "a new file\n");
         await writeFile(join(worktree, "logo.bin"), picture);
         await writeFile(join(worktree, "todo.txt"), "untracked, then done\n");
+        // Left behind by the candidate and not counted as a change by any tournament.
+        await writeFile(join(worktree, "run.log"), "noise\n");
         gitIn(worktree, "rm", "-q", "notes.txt");
       },
       async () => {},
@@ -313,6 +317,7 @@ test("every finished candidate's patch is preserved whole and applies to the che
   assert.deepEqual(await readFile(join(repo, "logo.bin")), picture);
   assert.equal(await readFile(join(repo, "todo.txt"), "utf8"), "untracked, then done\n");
   assert.equal(existsSync(join(repo, "notes.txt")), false);
+  assert.equal(existsSync(join(repo, "run.log")), false, "the patch holds the reported files and no others");
 });
 
 test("a candidate that only added a file the shortened diff leaves out is preserved all the same", async () => {
@@ -624,7 +629,7 @@ test(
     assert.equal(explore.type, "boolean");
     assert.equal(moreLike.type, "string");
     assert.deepEqual([approaches.minItems, approaches.maxItems], [2, 6]);
-    // Tool text is sent on every turn the tool is active. Measured when added: 227 bytes for both parameters.
+    // Tool text is sent on every turn the tool is active. Measured when added: 229 bytes for both parameters.
     assert.ok(Buffer.byteLength(JSON.stringify({ explore, moreLike })) <= 240);
 
     const repo = await makeRepo();

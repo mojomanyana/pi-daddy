@@ -218,6 +218,61 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-29 — A tournament can explore directions and apply none
+
+`delegate_tournament` takes `explore: true`. An explore run builds the caller's `approaches` as different directions
+for one request, and a person chooses. It names no winner, consults no judge and writes nothing to the checkout,
+whatever Auto says; `applyWinner: true` with it is refused. The approaches are required: two to six, each written out,
+no two the same once case and spacing are ignored. The built-in approaches are code styles and are never used, and a
+longer list is refused, not cut. Six is two rounds at the existing concurrency: room for "five more of this one", and
+at most twice the candidate time and spend of a full normal tournament. Candidates run outside the governed-delegate
+budget, so the number running at once stays at three, the most a normal tournament starts, and one constant now bounds
+both. A candidate's timeout, the retry of a timed-out candidate, verifier ownership and worktree cleanup are
+unchanged. `verifyCommand` and `score` run as in a normal tournament, including the baseline check and the protected
+paths, and are reported per candidate. Cross-candidate test runs are skipped, because they only inform the choice of a
+winner.
+
+Every candidate with changes is preserved through `preserveCompletedCandidates`, once, after verification and scoring.
+The file is a complete patch against the state the candidates started from. It is the difference of two trees built in
+a private index and object store, so the repository gains no objects, and it holds exactly the files the tournament
+reports as changed. The result gives its path as `patch` and says to apply a chosen candidate with `git apply`. There
+was no code that applies a preserved patch after the operator decides, and this adds none. The shortened diff a normal
+tournament preserves is clipped and shows new files as excerpts, so it is for reading and is not accepted here. A
+candidate whose patch cannot be built, or is larger than 8 MiB, carries `patchProblem` and no `patch`.
+
+`moreLike` names one such patch. The new candidates start from the checkout plus that patch, and their own patches are
+again stated against the checkout, so each applies on its own. The baseline and the protected paths stay the
+checkout's, so a liked candidate cannot carry a changed measurement into the next run. A reference that is not a
+complete patch from an explore run (the evidence file beside it says which), or that `git apply --check` rejects in
+the starting state, is refused before any candidate starts. `moreLike` without `explore` is refused. Without `explore`
+a tournament behaves as before, with two changes in how the tool gets there: its schema now admits six approaches, so
+the tool itself refuses more than three, and it passes `applyWinner` on as given, which the executor already read as
+apply unless false. A test holds the schema text of the two new parameters under a byte ceiling, because tool text is
+sent on every turn the tool is active.
+
+What forces it: `test/tournament-explore.test.ts`. Each case names the production change that breaks it, and on
+2026-11-29, for every case, at least one change it names was applied on Linux x64 and seen to fail that case.
+
+What it does not establish. No model was run. Whether a coordinating model writes directions and not styles, shows the
+candidates to the person, or waits for a choice before it runs `git apply`, is not established; the result only tells
+it to. Nothing checks that two approaches differ in substance; only repeats are refused. Applying is `git apply` by
+whoever holds a shell, outside any Daddy rule, and was exercised only on the checkout the run started from. A patch
+has the limits of what a tournament counts as changed, measured the same day: of new untracked files only the first 24
+are looked at, and those whose path begins with a dot or ends in `.log` are left out. Uncommitted deletions and files
+over 512 KiB in the checkout are not carried into worktrees (read from the code, not exercised), so a patch that
+touches them may not apply. Candidates hold a shell and are not confined (ADR-0012), and preserved patches sit in the
+system temporary directory, where a candidate could rewrite one; the evidence mark is a statement, not a seal. Daddy
+never removes that directory. The retry rule is the normal one, so a timed-out direction is retried only when no
+candidate passed. A repository whose object store uses a relative alternates file was not tried. Native Windows and
+macOS were not run.
+
+Rejected: a nested `explore` object carrying `moreLike`, which costs more schema text on every turn to state a rule
+one refusal states; more candidates on a normal tournament, which puts more unconfined processes to work for one
+applied result; applying a chosen candidate from the tool, which needs its own answer for a checkout that has moved
+and for Auto; making every preserved patch complete, which changes what a normal tournament writes; a baseline
+measured in the seeded state, which hides whether a variation beats the code it would be applied to; and building
+patches in the repository's own index or object store.
+
 ### 2026-11-29 — A tournament can choose its winner by a measured score
 
 `delegate_tournament` takes an optional `score`: a command, a direction and a protected list, with an optional target.
