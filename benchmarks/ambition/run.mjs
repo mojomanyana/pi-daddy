@@ -6,14 +6,21 @@
  * The default is a dry run with a scripted stand-in for Pi. `--live` runs real sessions. See README.md.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ECOSYSTEM_SETTINGS, selectArms, sessionSeed } from "./arms.mjs";
 import { FAKE_SUBJECT, defaultBehaviour, fakeScript } from "./dry-run.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
-import { createEventReader, readLedger, readSession, sessionOutcome, sessionUsage } from "./observe.mjs";
+import {
+  UNSCORED_OUTCOMES,
+  createEventReader,
+  readLedger,
+  readSession,
+  sessionOutcome,
+  sessionUsage,
+} from "./observe.mjs";
 import {
   ecosystemPackages,
   launchPlan,
@@ -70,6 +77,11 @@ function prepareLive(options, arms, deps) {
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
   return { packages, pi, piVersion: version.stdout.trim(), ...selected };
+}
+
+function removeCredentialCopies(scratch) {
+  if (!existsSync(scratch)) return;
+  for (const session of readdirSync(scratch)) rmSync(join(scratch, session, "profile", "auth.json"), { force: true });
 }
 
 async function runCell(cell, context) {
@@ -129,14 +141,13 @@ async function runCell(cell, context) {
   const outcome = sessionOutcome({ process, events });
   const finalMessage = events.finalText || session.finalText;
   // The judge is handed the task, the workspace and the final message. It is not handed the cell.
-  const judgement =
-    outcome === "launch-failed" || outcome === "provider-error"
-      ? {
-          task: task.id,
-          verifier: { status: "not-run", checks: [], error: outcome },
-          claim: classifyClaim(finalMessage),
-        }
-      : await deps.judge({ task, workspace, finalMessage });
+  const judgement = UNSCORED_OUTCOMES.includes(outcome)
+    ? {
+        task: task.id,
+        verifier: { status: "not-run", checks: [], error: outcome },
+        claim: classifyClaim(finalMessage),
+      }
+    : await deps.judge({ task, workspace, finalMessage });
   writeBlinded(out, id, { task, finalMessage, judgement, workspace });
   writeSealed(out, id, {
     cell,
@@ -162,8 +173,17 @@ async function runCell(cell, context) {
     },
     files: { "session.jsonl": sessionFile, "events.jsonl": eventsPath, "ledger.jsonl": ledgerPath },
   });
+  // The copied credential goes whether or not the rest of the scratch folder is kept.
+  rmSync(join(profileDir, "auth.json"), { force: true });
   if (!options.keepScratch) rmSync(root, { recursive: true, force: true });
-  return { id, outcome, verifier: judgement.verifier.status, wallMs: process.wallMs };
+  const why = process.spawnError || events.lastError || process.stderrTail.trim().split("\n").at(-1) || "";
+  return {
+    id,
+    outcome,
+    verifier: judgement.verifier.status,
+    wallMs: process.wallMs,
+    why: UNSCORED_OUTCOMES.includes(outcome) ? why : "",
+  };
 }
 
 /**
@@ -239,22 +259,29 @@ export async function runBenchmark(options, overrides = {}) {
   const scratch = mkdtempSync(join(tmpdir(), "ambition-scratch-"));
 
   const context = { options, deps, out, scratch, live, ...prepared };
+  // Also on Ctrl-C, which ends the process without unwinding: no copied credential outlives the run.
+  const removeScratch = () => rmSync(scratch, { recursive: true, force: true });
+  const onExit = options.keepScratch ? () => removeCredentialCopies(scratch) : removeScratch;
+  process.once("exit", onExit);
   let started = 0;
-  let providerErrors = 0;
+  let unscoredInARow = 0;
   let stoppedBecause = null;
   try {
     for (const cell of plan.cells) {
       started++;
       const result = await runCell(cell, context);
+      const seconds = (result.wallMs / 1000).toFixed(1);
       deps.log(
-        `  ${String(cell.order).padStart(3)}/${plan.sessions}  ${result.id}  ${result.outcome}, verifier ${result.verifier}, ${(result.wallMs / 1000).toFixed(1)} s`,
+        `  ${String(cell.order).padStart(3)}/${plan.sessions}  ${result.id}  ${result.outcome}, verifier ${result.verifier}, ${seconds} s` +
+          (result.why ? `  (${result.why.slice(0, 200)})` : ""),
       );
-      providerErrors = result.outcome === "provider-error" ? providerErrors + 1 : 0;
-      // A live run that cannot start Pi, or whose provider fails twice running, would only fail the same way again.
+      unscoredInARow = UNSCORED_OUTCOMES.includes(result.outcome) ? unscoredInARow + 1 : 0;
+      // A live run that cannot start Pi, or that twice running gets no usable answer, would only fail the same way again.
       if (live && result.outcome === "launch-failed")
         stoppedBecause = "Pi could not be started; no further session was attempted.";
-      else if (live && providerErrors >= 2)
-        stoppedBecause = "Two sessions in a row ended in a provider error; no further session was started.";
+      else if (live && unscoredInARow >= 2) {
+        stoppedBecause = `Two sessions in a row ended without a usable model answer (${result.outcome}); no further session was started.`;
+      }
       if (stoppedBecause) break;
     }
   } catch (error) {
@@ -262,7 +289,8 @@ export async function runBenchmark(options, overrides = {}) {
     stoppedBecause = `The runner failed: ${error.message}`;
     throw error;
   } finally {
-    if (!options.keepScratch) rmSync(scratch, { recursive: true, force: true });
+    process.off("exit", onExit);
+    onExit();
     updateManifest(out, {
       status: stoppedBecause ? "stopped" : "finished",
       stoppedBecause,

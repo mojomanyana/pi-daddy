@@ -178,13 +178,18 @@ export function launchPlan({ pi, cwd, env, sessionFile, model, thinking, request
   return { command: pi.cmd, args: [...pi.prefix, ...piArguments({ sessionFile, model, thinking, request })], cwd, env };
 }
 
-function stopProcessTree(child) {
+/**
+ * Stop a session and everything it started. On POSIX the session leads its own process group, so the group is
+ * signalled. Once the session itself has ended (`ended`), only the group is: its own process id may by then
+ * belong to something else, while a group id stays reserved for as long as the group has a member.
+ */
+function stopProcessTree(child, { ended = false } = {}) {
   if (child.pid === undefined) return;
   if (process.platform === "win32") {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    if (!ended) spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
     return;
   }
-  for (const target of [-child.pid, child.pid]) {
+  for (const target of ended ? [-child.pid] : [-child.pid, child.pid]) {
     try {
       process.kill(target, "SIGKILL");
     } catch {
@@ -200,10 +205,10 @@ function stopOnExit() {
   exitHooked = true;
   // A session is its own process group so that a time limit can stop its sub-agents too. The price is that the
   // terminal's Ctrl-C no longer reaches it, so the runner forwards its own end to every session still running.
-  process.on("exit", () => active.forEach(stopProcessTree));
+  process.on("exit", () => active.forEach((child) => stopProcessTree(child)));
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => {
-      active.forEach(stopProcessTree);
+      active.forEach((child) => stopProcessTree(child));
       process.exit(130);
     });
   }
@@ -273,7 +278,7 @@ export function runProcess(plan, { timeoutMs, onLine = () => {}, eventsPath, eve
     child.once("error", (error) => finish({ spawnError: error.message }));
     child.once("close", (exitCode, signal) => {
       // The session has ended; anything it left running in its group is stopped with it.
-      stopProcessTree(child);
+      stopProcessTree(child, { ended: true });
       finish({ exitCode, signal });
     });
   });

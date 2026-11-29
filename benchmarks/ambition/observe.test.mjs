@@ -44,7 +44,8 @@ test("a failed model request is a provider error even though Pi exits 0", () => 
   assert.equal(failed.lastStopReason, "error");
   assert.equal(failed.lastError, "fixture terminal failure");
   assert.equal(sessionOutcome({ process: exited, events: failed }), "provider-error");
-  assert.equal(sessionOutcome({ process: exited, events: read("") }), "provider-error", "no model answer at all");
+  assert.equal(sessionOutcome({ process: exited, events: read("") }), "no-answer", "Pi ended without any model answer");
+  assert.equal(sessionOutcome({ process: { ...exited, exitCode: 1 }, events: read("not json\n") }), "no-answer");
   assert.equal(sessionOutcome({ process: { ...exited, timedOut: true }, events: read("") }), "timed-out");
   assert.equal(
     sessionOutcome({ process: { ...exited, spawnError: "spawn pi ENOENT" }, events: read("") }),

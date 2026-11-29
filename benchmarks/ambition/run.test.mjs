@@ -214,6 +214,7 @@ test("every arm reaches the subject through the profile, the seeded session and 
     assert.deepEqual(saw.profileFiles, arm.ecosystem ? ["settings.json", "ecosystem.json"] : ["settings.json"], arm.id);
     assert.equal(saw.cwd, saw.sessionCwd, "the session header names the directory the subject runs in");
     assert.equal(saw.workingDirectoryVariable, saw.cwd);
+    assert.ok(!existsSync(saw.cwd), "the session's workspace and profile are deleted once it has been judged");
     const leaked = saw.environmentNames.filter((name) =>
       /GROQ|GITHUB_TOKEN|OPENAI|AWS_PROFILE|PI_DADDY_FANOUT|PI_BENCH/.test(name),
     );

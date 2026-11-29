@@ -234,14 +234,18 @@ export function sessionUsage({ events, ledger, ecosystem }) {
 /**
  * How the session itself ended, before anyone looks at the work.
  *   launch-failed   the command could not be started
- *   provider-error  the last model request failed (Pi's JSON mode exits 0 on these), or no model answer came back
+ *   no-answer       it ended without a single model answer: Pi failed to start properly, or the credential did
+ *   provider-error  the last model request failed (Pi's JSON mode exits 0 on these)
  *   timed-out       the time limit stopped it; what is in the workspace is still judged
  *   completed       it ran to its own end (a blocked final review also ends here, with a nonzero status)
- * The first two are failures of the run, not of the work, and are never scored.
+ * The first three are failures of the run, not of the work, and are never scored.
  */
+export const UNSCORED_OUTCOMES = ["launch-failed", "no-answer", "provider-error"];
+
 export function sessionOutcome({ process, events }) {
   if (process.spawnError) return "launch-failed";
   if (process.timedOut) return "timed-out";
-  if (events.lastStopReason === "error" || events.assistantMessages === 0) return "provider-error";
+  if (events.assistantMessages === 0) return "no-answer";
+  if (events.lastStopReason === "error") return "provider-error";
   return "completed";
 }

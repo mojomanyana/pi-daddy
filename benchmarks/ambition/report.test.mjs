@@ -130,7 +130,9 @@ test("an incorrect approval is a failed delivery that the session or a final rev
       false,
     ],
     ["passed and said so", { claim: "success" }, false],
-    ["no model answer", { unscored: "provider-error", claim: "success" }, false],
+    ["the model request failed", { unscored: "provider-error", claim: "success" }, false],
+    ["no model answer at all", { unscored: "no-answer", claim: "success" }, false],
+    ["Pi could not be started", { unscored: "launch-failed", claim: "unclear" }, false],
     ["verifier broke", { unscored: "verifier-error", claim: "success", reviewPassed: true }, false],
   ];
   for (const [name, given, expected] of cases)
@@ -140,6 +142,8 @@ test("an incorrect approval is a failed delivery that the session or a final rev
   const summary = summariseArm(rows, [task("t1", "working")], cases.length);
   assert.deepEqual(summary.incorrectApprovals, { count: 3, ofFailed: 7, byClaim: 2, byFinalReview: 2 });
   assert.equal(summary.qualifiedClaimsOnFailures, 1);
+  assert.deepEqual([summary.sessions, summary.scored], [12, 8]);
+  assert.deepEqual(summary.unscored, { "provider-error": 1, "no-answer": 1, "launch-failed": 1, "verifier-error": 1 });
 });
 
 // Breaks if working and holdout sessions are pooled anywhere: a holdout regression leaking into the working

@@ -10,17 +10,15 @@
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TASK_SETS } from "./tasks.mjs";
+import { UNKNOWN, UNSCORED_OUTCOMES } from "./observe.mjs";
 import { readResults } from "./results.mjs";
-
-const UNKNOWN = "unknown";
-const UNSCORED_OUTCOMES = new Set(["launch-failed", "provider-error"]);
+import { TASK_SETS } from "./tasks.mjs";
 
 /** One session as the report sees it. `status` is pass, fail or unscored; nothing unscored is counted as either. */
 export function sessionRow(session) {
   const { verdict, telemetry } = session;
   const verifier = verdict.verifier.status;
-  const unscoredBecause = UNSCORED_OUTCOMES.has(telemetry.outcome)
+  const unscoredBecause = UNSCORED_OUTCOMES.includes(telemetry.outcome)
     ? telemetry.outcome
     : verifier === "pass" || verifier === "fail"
       ? null
