@@ -29,13 +29,12 @@ import * as host from "@earendil-works/pi-coding-agent";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { ENV_CHILD_MCP, ENV_GRANT, ENV_MCP_PIN } from "../src/kernel/env-names.ts";
 import { childMcpSwitch } from "../src/kernel/mcp.ts";
-import { childMcpBinding, type ChildMcpServer } from "../src/kernel/mcp-delivery.ts";
+import { CHILD_MCP_UNDELIVERED_EXIT, childMcpBinding, type ChildMcpServer } from "../src/kernel/mcp-delivery.ts";
 import { readMcpConfigView } from "../src/kernel/mcp-pin.ts";
 import { userMcpConfigPath } from "../src/kernel/project-paths.ts";
 import { parseList } from "../src/kernel/propagation.ts";
 
-/** The exit status of a child stopped because a granted MCP tool did not arrive. */
-export const CHILD_MCP_UNDELIVERED_EXIT = 70;
+export { CHILD_MCP_UNDELIVERED_EXIT };
 
 type CreateMcpExtension = (options: {
   loadConfig: () => { servers: unknown[]; errors: string[]; autoEnableCodemode: boolean };

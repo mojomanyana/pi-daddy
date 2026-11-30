@@ -114,6 +114,12 @@ export function childMcpDeliveryRefusal(
   return undefined;
 }
 
+/**
+ * The exit status of a child that Daddy's MCP entrypoint stopped before its first prompt because a granted tool
+ * had not arrived. Distinct from Pi's own statuses, so the parent can say why the child produced no answer.
+ */
+export const CHILD_MCP_UNDELIVERED_EXIT = 70;
+
 /** One server a child connects, with exactly the tools its grant names. */
 export interface ChildMcpServer {
   readonly name: string;
