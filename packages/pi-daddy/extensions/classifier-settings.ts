@@ -1,4 +1,5 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { usageMeter } from "./model-usage.ts";
 import {
   readEcosystemConfig,
   saveEcosystemConfig,
@@ -12,7 +13,11 @@ import {
 } from "../src/products/decision-classifier.ts";
 import { harvestClassifierDigest } from "../src/products/session-harvest.ts";
 
-export function createClassifierSettings(getContext: () => ExtensionContext | undefined, isRoot: () => boolean) {
+export function createClassifierSettings(
+  getContext: () => ExtensionContext | undefined,
+  isRoot: () => boolean,
+  recorder?: Pick<ExtensionAPI, "appendEntry">,
+) {
   let catalog = new Set<string>();
   let shadowModel: string | undefined;
   return {
@@ -80,7 +85,9 @@ export function createClassifierSettings(getContext: () => ExtensionContext | un
           toolFailedAndEdited: false,
         });
         const start = performance.now();
-        const answer = await harvestProbability(ctx.modelRegistry, model, digest, AbortSignal.timeout(15000));
+        // A test is a real model call; it is recorded in the session file like any other (decision 2026-12-01).
+        const registry = usageMeter(recorder).registry(ctx.modelRegistry, "classifier-test");
+        const answer = await harvestProbability(registry, model, digest, AbortSignal.timeout(15000));
         return { ...answer, save: answer.probability >= threshold, latencyMs: Math.round(performance.now() - start) };
       }
       const mode = input.mode;

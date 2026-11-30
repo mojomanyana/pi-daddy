@@ -273,3 +273,81 @@ test("Standard cold review dispatches only to an available model distinct from t
   }
   assert.deepEqual(calls, ["strong"]);
 });
+
+test("the automatic cold review records its model usage in the session file, and a failed call as unknown", async (t) => {
+  // Breaks if: `runColdDiffReview` in extensions/work-mode.ts stops wrapping the registry with `usageMeter(pi)`
+  // (no `pi-daddy:model-usage:v1` entries), or the meter drops the provider's usage, the answering model, the
+  // `started` entry written before the request, or records a thrown call as anything but `call-failed`.
+  const cwd = await tempDir("cold-review-usage-");
+  execFileSync("git", ["init", "--quiet"], { cwd });
+  const f = await fixture();
+  t.after(f.close);
+  const previous = { ...process.env };
+  const keys = ["PI_DADDY_AUTO_REVIEW", "PI_ECO_MODEL_STRONG", "PI_CODING_AGENT_DIR"];
+  t.after(() => {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  process.env.PI_DADDY_AUTO_REVIEW = "1";
+  process.env.PI_CODING_AGENT_DIR = cwd;
+  process.env.PI_ECO_MODEL_STRONG = "fixture/strong";
+  const usage = {
+    input: 100,
+    output: 20,
+    cacheRead: 3,
+    cacheWrite: 4,
+    totalTokens: 127,
+    cost: { input: 0.1, output: 0.2, cacheRead: 0.003, cacheWrite: 0.004, total: 0.307 },
+  };
+  let fail = false;
+  const ctx = {
+    ...f.ctx,
+    cwd,
+    model: { provider: "fixture", id: "active" },
+    modelRegistry: {
+      find: (provider: string, id: string) => ({ provider, id }),
+      streamSimple: () => ({
+        result: async () => {
+          if (fail) throw Error("provider down");
+          return {
+            provider: "fixture",
+            model: "strong",
+            usage,
+            content: [{ type: "text", text: "VERDICT: PASS" }],
+          };
+        },
+      }),
+    },
+  };
+  for (const round of ["passes", "fails"]) {
+    fail = round === "fails";
+    f.hooks.get("agent_settled")!();
+    f.hooks.get("before_agent_start")!({ prompt: `Review this change ${round}`, systemPromptOptions: {} }, ctx);
+    await writeFile(join(cwd, "one.txt"), `first ${round}`);
+    await writeFile(join(cwd, "two.txt"), `second ${round}`);
+    await f.hooks.get("agent_before_settle")!({}, ctx);
+  }
+  const metered = f.records.filter((record) => record.customType === "pi-daddy:model-usage:v1").map((r) => r.data);
+  const [started, ended, startedAgain, failed] = metered as any[];
+  assert.equal(metered.length, 4, JSON.stringify(metered));
+  assert.deepEqual(started, { v: 1, kind: "started", call: started.call, purpose: "cold-review" });
+  assert.deepEqual(ended, {
+    v: 1,
+    kind: "call",
+    call: started.call,
+    purpose: "cold-review",
+    model: "fixture/strong",
+    usage,
+  });
+  assert.equal(startedAgain.kind, "started");
+  assert.deepEqual(failed, {
+    v: 1,
+    kind: "call",
+    call: startedAgain.call,
+    purpose: "cold-review",
+    model: "fixture/strong",
+    usageUnavailable: "call-failed",
+  });
+});

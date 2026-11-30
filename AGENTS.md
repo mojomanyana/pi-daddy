@@ -218,6 +218,33 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-01 — Model calls pi-daddy makes itself record their usage in the session file
+
+The rule: every model call an extension makes on the session's behalf, rather than the session's own assistant turns
+or a governed child, appends custom session entries `pi-daddy:model-usage:v1` (`extensions/model-usage.ts`): a
+`started` entry before the request, a `call` entry when it ends with Pi's `Usage` as reported, the model that answered
+and the purpose, or `usageUnavailable` (`not-reported`, `call-failed`, `stopped`) instead, and, for a tool, a `tool`
+entry with the number of calls when its execution ends however it ends. The calls are the automatic cold review and an
+escalation review (`extensions/work-mode.ts`), `quick_review`, a tournament's judge and each tournament candidate's own
+`pi` process (now run in JSON mode so its usage can be read; `extensions/tournament-candidate.ts`), the harvest
+classifier, routing-classifier predictions and the dashboard's classifier test. Registry calls are metered by wrapping
+`ctx.modelRegistry` (`streamSimple`, `classify`), so `src/` is unchanged. A tool also returns the sum of its calls'
+reported usage as its result `usage`, which Pi adds to the session's statistics, footer and cost and a governed child's
+reader counts as the child's own; a call outside any tool is counted by that reader from its `call` entry, and any
+call without usage, or started and never ended, leaves the child's own usage unknown. Why a session entry and not a
+ledger record: the governance ledger is a versioned contract other packages parse (`contracts/ledger-record/v1`,
+skill-harness among its readers); a new event kind would change it for every reader, while a custom session entry is
+read only by those who look for it, is written where the session's own usage already is, and needs no migration. The
+ambition benchmark (`benchmarks/ambition/observe.mjs`) adds these records, and marks a session unmetered only when a
+record lacks usage, a call started without ending, or a metered tool ran without its `tool` entry (an older pi-daddy).
+Unknown is never counted as zero. What forces it: `test/model-usage.test.ts`, the cold-review case in
+`test/work-mode.test.ts`, the extension-call case in `test/activity-session.test.ts`,
+`test-integration/pi-sdk/extension-usage.it.ts` (a real Pi through the benchmark's reader) and
+`benchmarks/ambition/observe.test.mjs`. What it does not cover: a tool that throws after its calls ran returns no
+result `usage` (Pi makes a bare error), so Pi's own totals miss those calls while the entries still hold them; the
+OpenRouter direct classifier path reads no usage and is recorded as `not-reported`; a call an extension in another
+package makes is not seen.
+
 ### 2026-11-30 — Automatic reviews start from the working copy the request found
 
 The rule: at the start of each request (`before_agent_start`), `extensions/request-snapshot.ts` writes a Git tree of

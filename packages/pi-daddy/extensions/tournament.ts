@@ -13,9 +13,6 @@ import { stringEnum } from "./schema-enum.ts";
  * Both register with `defaultActive: false` (0 Turn-1 schema bytes in Standard mode) and are
  * auto-activated for Ambitious `range` / `altitude` runs in `extensions/work-mode.ts`.
  */
-import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { runWorktreeTournament, type CandidateRunResult } from "../src/executors/worktree-tournament.ts";
@@ -26,117 +23,18 @@ import {
   selectRegistryModel,
 } from "../src/kernel/ecosystem-config.ts";
 import type { GrantsSession } from "./session.ts";
-
-function resolvePiCommand(): { cmd: string; prefix: string[]; shell?: boolean } {
-  if (process.platform !== "win32") return { cmd: "pi", prefix: [] };
-  const pathVar = process.env.PATH ?? process.env.Path ?? "";
-  for (const dir of pathVar.split(delimiter)) {
-    if (!dir) continue;
-    const shim = join(dir, "pi.cmd");
-    if (!existsSync(shim)) continue;
-    try {
-      const text = readFileSync(shim, "utf8");
-      const m = /"%[^"]*dp0%\\([^"]+\.(?:m|c)?js)"/i.exec(text);
-      if (m?.[1]) {
-        const cli = resolve(dirname(shim), m[1].replace(/\\/g, "/"));
-        if (existsSync(cli)) return { cmd: process.execPath, prefix: [cli] };
-      }
-    } catch {
-      /* fallback */
-    }
-    return { cmd: shim, prefix: [], shell: true };
-  }
-  return { cmd: "pi", prefix: [] };
-}
-
-function runPiCandidate(input: {
-  task: string;
-  approach: string;
-  worktree: string;
-  model?: string;
-  thinking: string;
-  timeoutMs: number;
-  signal?: AbortSignal;
-  /** Explore runs: the approach is the direction to build, not an emphasis within one shared design. */
-  explore?: boolean;
-}): Promise<{ ok: boolean; summary: string; error?: string }> {
-  const prompt = [
-    input.task,
-    "",
-    input.explore
-      ? `Direction for this candidate: ${input.approach}\nBuild this direction only. Other candidates build the others.`
-      : `Design emphasis for this candidate: ${input.approach}`,
-    "Implement the changes directly in this workspace, run tests to verify, and summarize concisely.",
-  ].join("\n");
-  const args = [
-    "-p",
-    "--no-session",
-    "--no-extensions",
-    "--no-skills",
-    "--no-mcp",
-    "--tools",
-    "read,bash,edit,write",
-    "--thinking",
-    input.thinking,
-  ];
-  if (input.model) args.push("--model", input.model);
-  args.push(prompt);
-  const resolved = resolvePiCommand();
-  return new Promise((resolveDone) => {
-    const child = spawn(resolved.cmd, [...resolved.prefix, ...args], {
-      cwd: input.worktree,
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PI_DADDY_ACTIVITY_TIMELINE: "off" },
-      ...(resolved.shell ? { shell: true } : {}),
-    });
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    const finish = (res: { ok: boolean; summary: string; error?: string }) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      input.signal?.removeEventListener("abort", onAbort);
-      resolveDone(res);
-    };
-    const onAbort = () => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* ignore */
-      }
-      finish({ ok: false, summary: "", error: "candidate aborted" });
-    };
-    const timer = setTimeout(() => {
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        /* ignore */
-      }
-      finish({ ok: false, summary: "", error: `candidate timed out after ${Math.round(input.timeoutMs / 1000)}s` });
-    }, input.timeoutMs);
-    input.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdout?.on("data", (d) => {
-      if (stdout.length < 256 * 1024) stdout += String(d);
-    });
-    child.stderr?.on("data", (d) => {
-      if (stderr.length < 64 * 1024) stderr += String(d);
-    });
-    child.once("error", (err) => finish({ ok: false, summary: "", error: err.message.slice(0, 400) }));
-    child.once("close", (code) => {
-      if (code === 0) finish({ ok: true, summary: stdout.trim().slice(-1500) });
-      else finish({ ok: false, summary: "", error: (stderr || stdout || `exit ${code}`).trim().slice(0, 400) });
-    });
-  });
-}
+import { usageMeter, type UsageMeter } from "./model-usage.ts";
+import { runPiCandidate } from "./tournament-candidate.ts";
 
 async function judgePassingCandidates(
   ctx: ExtensionContext,
   task: string,
   passing: readonly CandidateRunResult[],
   signal?: AbortSignal,
+  meter?: UsageMeter,
 ): Promise<{ winnerIndex: number | null; rationale: string; inconclusive?: boolean }> {
-  const registry = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
+  const found = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
+  const registry = meter && found ? meter.registry(found, "tournament-judge") : found;
   const fallbackModel = (ctx as unknown as { model?: unknown }).model;
   if (!registry?.streamSimple || !fallbackModel) {
     return { winnerIndex: passing[0].index, rationale: "Selected first passing candidate." };
@@ -257,103 +155,113 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         Type.String({ description: "With explore: an earlier candidate's patch to start from." }),
       ),
     }),
-    async execute(_id, params, signal, _onUpdate, ctx) {
-      if (!session.mayDelegate) {
-        throw new Error("delegation refused: session does not hold tool:delegate");
+    async execute(toolCallId, params, signal, _onUpdate, ctx) {
+      // Every candidate process and the judge record their usage (decision 2026-12-01); the tool's `tool` entry is
+      // written however the execution ends, so a reader can tell a finished tournament from one that was stopped.
+      const meter = usageMeter(pi, toolCallId);
+      try {
+        if (!session.mayDelegate) {
+          throw new Error("delegation refused: session does not hold tool:delegate");
+        }
+        // 2026-11-30: there are no default approaches. The built-in list was three code styles (state machine,
+        // defensive boundaries, functional decomposition) handed to every task, a word counter included, so a
+        // normal tournament now needs the caller's own methods, as explore already did. Refused before any worktree.
+        // `candidates` went with the defaults: the number of approaches is the number of candidates.
+        if ((params as { candidates?: unknown }).candidates !== undefined)
+          throw new Error(
+            "Tournament refused: candidates is no longer accepted. Remove it; give one approach per candidate.",
+          );
+        if (!params.explore && !params.approaches?.length)
+          throw new Error(
+            "Tournament refused: approaches is required. Write 2 or 3 different methods for this task, one per " +
+              "candidate (different ways to solve it, not code styles), and call again. Nothing was started.",
+          );
+        if (!params.explore && params.approaches!.length > 3)
+          throw new Error(
+            "Tournament refused: approaches takes 2 or 3 entries. Up to 6 are accepted only with explore: true.",
+          );
+        // An explore run is checked by the executor, which refuses it when the caller gave no directions.
+        const approaches = params.approaches ?? [];
+        const cfg = loadEcosystemConfig();
+        const timeoutSec = params.timeoutSec ?? cfg.delegation?.tournamentTimeoutSec ?? 180;
+        const autoOn = Boolean((await session.autoMode?.read().catch(() => undefined))?.enabled);
+        const editAllowed =
+          session.ownGrant.includes("tool:*") ||
+          session.ownGrant.includes("tool:write") ||
+          session.ownGrant.includes("tool:edit") ||
+          session.ownGrant.includes("tool:bash");
+        const ctxModel = (ctx as unknown as { model?: { provider?: string; id?: string } }).model;
+        const candidates = [...resolveEcosystemModelCandidates("work"), ...resolveEcosystemModelCandidates("fast")];
+        const registry = (ctx as unknown as { modelRegistry?: { find?(p: string, id: string): unknown } })
+          .modelRegistry;
+        const picked = selectRegistryModel(registry, candidates, ctxModel);
+        const workerModel =
+          picked.label !== "session-default"
+            ? picked.label
+            : candidates.find((c) => c !== "session") ||
+              (ctxModel?.provider && ctxModel?.id ? `${ctxModel.provider}/${ctxModel.id}` : undefined);
+        const outcome = await runWorktreeTournament({
+          repoRoot: ctx.cwd,
+          task: params.task,
+          approaches,
+          verifyCommand: params.verifyCommand,
+          score: params.score,
+          explore: params.explore,
+          moreLike: params.moreLike,
+          // Passed as given: the executor applies unless this is false, and refuses an explicit true with explore.
+          applyWinner: params.applyWinner,
+          autoApplyAllowed: autoOn && editAllowed,
+          signal,
+          runCandidate: ({ approach, worktree, signal: candSignal }) =>
+            runPiCandidate({
+              task: params.task,
+              approach,
+              worktree,
+              model: workerModel,
+              thinking: "low",
+              timeoutMs: timeoutSec * 1000,
+              signal: candSignal,
+              explore: params.explore,
+              meter: () => meter.start("tournament-candidate"),
+            }),
+          judgeWinner: (passing, judgeSignal) => judgePassingCandidates(ctx, params.task, passing, judgeSignal, meter),
+        });
+        const summary = {
+          winner: outcome.winnerIndex === null ? null : outcome.winnerIndex + 1,
+          applied: outcome.applied,
+          rationale: outcome.rationale,
+          ...(outcome.explore ? { explore: true } : {}),
+          ...(outcome.needsDecision ? { needsDecision: true } : {}),
+          ...(outcome.inconclusive ? { inconclusive: true } : {}),
+          ...(outcome.comparativeRequired ? { comparativeRequired: true } : {}),
+          ...(outcome.retriedCandidates ? { retriedCandidates: outcome.retriedCandidates } : {}),
+          ...(outcome.preservedPatchesDir ? { preservedPatchesDir: outcome.preservedPatchesDir } : {}),
+          ...(outcome.score ? { score: outcome.score } : {}),
+          candidates: outcome.candidates.map((c) => ({
+            candidate: c.index + 1,
+            approach: c.approach,
+            ok: c.ok,
+            // A person chooses from an explore result, so it carries what each candidate said it built.
+            ...(outcome.explore ? { summary: c.summary.slice(-800) } : {}),
+            verifyPassed: c.verifyPassed,
+            changedFiles: c.changedFiles,
+            ...(c.patch ? { patch: c.patch } : {}),
+            ...(c.patchProblem ? { patchProblem: c.patchProblem } : {}),
+            ...(c.score === undefined ? {} : { score: c.score }),
+            ...(c.eligible === undefined ? {} : { eligible: c.eligible }),
+            ...(c.ineligibleReason ? { ineligible: c.ineligibleReason.slice(0, 300) } : {}),
+            ...(c.protectedChanged?.length ? { protectedChanged: shownPaths(c.protectedChanged) } : {}),
+            ...(c.error ? { error: c.error } : {}),
+          })),
+        };
+        return {
+          content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }],
+          details: summary,
+          ...(meter.usage ? { usage: meter.usage } : {}),
+        };
+      } finally {
+        meter.close("delegate_tournament");
       }
-      // 2026-11-30: there are no default approaches. The built-in list was three code styles (state machine,
-      // defensive boundaries, functional decomposition) handed to every task, a word counter included, so a
-      // normal tournament now needs the caller's own methods, as explore already did. Refused before any worktree.
-      // `candidates` went with the defaults: the number of approaches is the number of candidates.
-      if ((params as { candidates?: unknown }).candidates !== undefined)
-        throw new Error(
-          "Tournament refused: candidates is no longer accepted. Remove it; give one approach per candidate.",
-        );
-      if (!params.explore && !params.approaches?.length)
-        throw new Error(
-          "Tournament refused: approaches is required. Write 2 or 3 different methods for this task, one per " +
-            "candidate (different ways to solve it, not code styles), and call again. Nothing was started.",
-        );
-      if (!params.explore && params.approaches!.length > 3)
-        throw new Error(
-          "Tournament refused: approaches takes 2 or 3 entries. Up to 6 are accepted only with explore: true.",
-        );
-      // An explore run is checked by the executor, which refuses it when the caller gave no directions.
-      const approaches = params.approaches ?? [];
-      const cfg = loadEcosystemConfig();
-      const timeoutSec = params.timeoutSec ?? cfg.delegation?.tournamentTimeoutSec ?? 180;
-      const autoOn = Boolean((await session.autoMode?.read().catch(() => undefined))?.enabled);
-      const editAllowed =
-        session.ownGrant.includes("tool:*") ||
-        session.ownGrant.includes("tool:write") ||
-        session.ownGrant.includes("tool:edit") ||
-        session.ownGrant.includes("tool:bash");
-      const ctxModel = (ctx as unknown as { model?: { provider?: string; id?: string } }).model;
-      const candidates = [...resolveEcosystemModelCandidates("work"), ...resolveEcosystemModelCandidates("fast")];
-      const registry = (ctx as unknown as { modelRegistry?: { find?(p: string, id: string): unknown } }).modelRegistry;
-      const picked = selectRegistryModel(registry, candidates, ctxModel);
-      const workerModel =
-        picked.label !== "session-default"
-          ? picked.label
-          : candidates.find((c) => c !== "session") ||
-            (ctxModel?.provider && ctxModel?.id ? `${ctxModel.provider}/${ctxModel.id}` : undefined);
-      const outcome = await runWorktreeTournament({
-        repoRoot: ctx.cwd,
-        task: params.task,
-        approaches,
-        verifyCommand: params.verifyCommand,
-        score: params.score,
-        explore: params.explore,
-        moreLike: params.moreLike,
-        // Passed as given: the executor applies unless this is false, and refuses an explicit true with explore.
-        applyWinner: params.applyWinner,
-        autoApplyAllowed: autoOn && editAllowed,
-        signal,
-        runCandidate: ({ approach, worktree, signal: candSignal }) =>
-          runPiCandidate({
-            task: params.task,
-            approach,
-            worktree,
-            model: workerModel,
-            thinking: "low",
-            timeoutMs: timeoutSec * 1000,
-            signal: candSignal,
-            explore: params.explore,
-          }),
-        judgeWinner: (passing, judgeSignal) => judgePassingCandidates(ctx, params.task, passing, judgeSignal),
-      });
-      const summary = {
-        winner: outcome.winnerIndex === null ? null : outcome.winnerIndex + 1,
-        applied: outcome.applied,
-        rationale: outcome.rationale,
-        ...(outcome.explore ? { explore: true } : {}),
-        ...(outcome.needsDecision ? { needsDecision: true } : {}),
-        ...(outcome.inconclusive ? { inconclusive: true } : {}),
-        ...(outcome.comparativeRequired ? { comparativeRequired: true } : {}),
-        ...(outcome.retriedCandidates ? { retriedCandidates: outcome.retriedCandidates } : {}),
-        ...(outcome.preservedPatchesDir ? { preservedPatchesDir: outcome.preservedPatchesDir } : {}),
-        ...(outcome.score ? { score: outcome.score } : {}),
-        candidates: outcome.candidates.map((c) => ({
-          candidate: c.index + 1,
-          approach: c.approach,
-          ok: c.ok,
-          // A person chooses from an explore result, so it carries what each candidate said it built.
-          ...(outcome.explore ? { summary: c.summary.slice(-800) } : {}),
-          verifyPassed: c.verifyPassed,
-          changedFiles: c.changedFiles,
-          ...(c.patch ? { patch: c.patch } : {}),
-          ...(c.patchProblem ? { patchProblem: c.patchProblem } : {}),
-          ...(c.score === undefined ? {} : { score: c.score }),
-          ...(c.eligible === undefined ? {} : { eligible: c.eligible }),
-          ...(c.ineligibleReason ? { ineligible: c.ineligibleReason.slice(0, 300) } : {}),
-          ...(c.protectedChanged?.length ? { protectedChanged: shownPaths(c.protectedChanged) } : {}),
-          ...(c.error ? { error: c.error } : {}),
-        })),
-      };
-      return {
-        content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }],
-        details: summary,
-      };
     },
   });
 
@@ -370,30 +278,38 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 12 })),
       extraContext: Type.Optional(Type.String({ maxLength: 16000 })),
     }),
-    async execute(_id, params, signal, _onUpdate, ctx) {
-      const registry = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
+    async execute(toolCallId, params, signal, _onUpdate, ctx) {
+      const found = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
       const defaultModel = (ctx as unknown as { model?: unknown }).model;
-      if (!registry) throw new Error("Pi modelRegistry is unavailable");
+      if (!found) throw new Error("Pi modelRegistry is unavailable");
       if (params.role === "review" && params.files?.length) noteReviewRequest(session, "review", ctx.cwd);
-      const res = await runInProcessReadOnly({
-        role: params.role,
-        question: params.question,
-        cwd: ctx.cwd,
-        files: params.files,
-        extraContext: params.extraContext,
-        defaultModel,
-        registry,
-        signal,
-      });
-      return {
-        content: [{ type: "text" as const, text: res.text }],
-        details: {
-          role: res.role,
-          modelUsed: res.modelUsed,
-          filesRead: res.filesRead,
-          skippedFiles: res.skippedFiles,
-        },
-      };
+      // The review's model call records its usage and the result carries it to Pi's totals (decision 2026-12-01).
+      const meter = usageMeter(pi, toolCallId);
+      const registry = meter.registry(found, "quick-review");
+      try {
+        const res = await runInProcessReadOnly({
+          role: params.role,
+          question: params.question,
+          cwd: ctx.cwd,
+          files: params.files,
+          extraContext: params.extraContext,
+          defaultModel,
+          registry,
+          signal,
+        });
+        return {
+          content: [{ type: "text" as const, text: res.text }],
+          details: {
+            role: res.role,
+            modelUsed: res.modelUsed,
+            filesRead: res.filesRead,
+            skippedFiles: res.skippedFiles,
+          },
+          ...(meter.usage ? { usage: meter.usage } : {}),
+        };
+      } finally {
+        meter.close("quick_review");
+      }
     },
   });
 }
