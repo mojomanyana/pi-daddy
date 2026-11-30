@@ -218,6 +218,23 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — Daddy's registered delegation tools exist for the planner before they are observed
+
+The unknown-capability check in `planDelegation` reads the session catalog plus Daddy's governed tools
+(`delegate`, `delegate_all`, `delegate_chain`, `delegate_describe`, `quick_review`, `delegate_tournament`) that
+the live tool inventory shows registered, once each, from this session's own `extensionPath`
+(`withGovernedTools` in `src/kernel/child-tools.ts`). What forces it: the session catalog learns extension tools
+only from a provider request, and a lean Turn-1 surface never shows the inactive ones, so the demo's `/grants`
+printed `BLOCK orchestrator — unknown capabilities: tool:delegate, … (typo, or an uninstalled package?)` for
+principal-pi-skills' coordinator in a session that had registered every one of them. The evidence is the one
+`childToolDeliveryRefusal` already requires to deliver those tools. It does not establish authority: the grant
+(child ⊆ parent), depth, gate, fanout and delivery checks decide as before, so a parent whose grant lacks
+`tool:delegate_all` is refused `CAPABILITY_ESCALATION`. A name registered from another path, a duplicate, a plan
+with no inventory or no entrypoint, and every third-party tool stay unknown. The session catalog itself, its
+`/grants` counts and the provider observation are unchanged. Not established: that a child at the last allowed
+depth is refused a delegation tool it cannot use (it is granted and its own calls refuse, as before), and no model
+was run. Forced by `test/governed-tool-catalog.test.ts`.
+
 ### 2026-11-30 — A governed child can be given one tool of one MCP server, behind a switch
 
 **This is a new path for authority.** A governed child otherwise loads native Pi tools and Daddy's own entrypoints.

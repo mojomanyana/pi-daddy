@@ -3,6 +3,7 @@ import { toPiToolsAllowlist, type Capability } from "./resolve.ts";
 import { refusal, type StructuredRefusal } from "./refusals.ts";
 import { isMcpCapability, mcpToolRefs } from "./mcp.ts";
 import { childMcpDeliveryRefusal, type ChildMcpFacts } from "./mcp-delivery.ts";
+import { classifyToolNames, makeCatalog, type Catalog } from "./catalog.ts";
 import {
   isParentProxy,
   parentProxiedTools,
@@ -79,6 +80,35 @@ export function snapshotChildTools(tools: readonly ChildToolSource[]): readonly 
       }),
     ),
   );
+}
+
+/**
+ * The catalog a plan checks for unknown capabilities: the session's, plus Daddy's own governed tools that the
+ * live inventory shows registered by Daddy's own entrypoint (2026-11-30).
+ *
+ * The session catalog learns extension tools only from a provider request, and a lean Turn-1 surface never
+ * shows the inactive delegation tools at all, so `tool:delegate_all` read as "not present (typo, or an
+ * uninstalled package?)" in a session that had registered it — which kept a coordinator definition such as
+ * principal-pi-skills' `orchestrator` out of every `/grants` listing. Daddy's registration is the evidence
+ * those tools exist, and it is the same evidence `childToolDeliveryRefusal` requires to deliver them.
+ *
+ * Existence only. The grant (child ⊆ parent), depth, gate and delivery checks decide as before, so a parent
+ * that does not hold a tool is refused for that. A name registered from any other path, a duplicated name, or
+ * a plan with no inventory or no entrypoint adds nothing, and no other tool is affected.
+ */
+export function withGovernedTools(
+  catalog: Catalog,
+  sources: readonly ChildToolSource[] | undefined,
+  extensionPath: string | undefined,
+): Catalog {
+  if (!sources || !extensionPath) return catalog;
+  const registered = [...governedTools].filter((name) => {
+    const entries = sources.filter((tool) => tool.name === name);
+    return entries.length === 1 && entries[0].sourceInfo?.path === extensionPath;
+  });
+  return registered.some((name) => !catalog.has(`tool:${name}`))
+    ? makeCatalog([...catalog.entries, ...classifyToolNames(registered)], catalog.registryRefusal)
+    : catalog;
 }
 
 /**

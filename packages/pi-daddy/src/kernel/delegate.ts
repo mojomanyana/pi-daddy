@@ -6,7 +6,12 @@
 import { planSpawn } from "./spawn.ts";
 import { ceilingForDefinition, digestDefinition, type DefinitionDigest, type SkillDefinition } from "./definitions.ts";
 import { assertNarrowing, type Capability, type ResolveResult, expandSubsumed, resolve } from "./resolve.ts";
-import { OPTIONAL_RUNTIME_TOOLS, childToolDeliveryRefusal, isReadOnlyCapabilitySet } from "./child-tools.ts";
+import {
+  OPTIONAL_RUNTIME_TOOLS,
+  childToolDeliveryRefusal,
+  isReadOnlyCapabilitySet,
+  withGovernedTools,
+} from "./child-tools.ts";
 import { CROSS_MODEL_PROXIED_TOOLS, parentProxiedTools } from "./parent-tools.ts";
 import { explainMalformedMcpCapability, mcpToolRefs } from "./mcp.ts";
 import { selectedResourcePrompt } from "./selected-resources.ts";
@@ -316,7 +321,9 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // Unknown is reported before denied, and separately: "does not exist here" and "you lack authority"
   // have different causes and different fixes. Collapsing them hides typos and stale grants.
   if (ctx.catalog) {
-    const unknown = unknownCapabilities(requested, ctx.catalog);
+    // Daddy's own registered delegation tools exist whether or not a provider request has shown them yet.
+    const catalog = withGovernedTools(ctx.catalog, ctx.childToolSources, ctx.extensionPath);
+    const unknown = unknownCapabilities(requested, catalog);
     if (unknown.length > 0) {
       // Name the likely intent where there is one. `ceilingForDefinition` refuses to TRANSLATE names
       // (lowercasing and no more), so an author who wrote Claude Code's `Glob` gets `tool:glob` and a
@@ -333,7 +340,7 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
           // A malformed `mcp:` id is a statement about the grammar, not a guess at a neighbouring name.
           const malformedMcp = explainMalformedMcpCapability(c);
           if (malformedMcp !== null) return malformedMcp;
-          const s = suggestForUnknown(c, ctx.catalog!);
+          const s = suggestForUnknown(c, catalog);
           return s === null ? null : `${c} → did you mean ${s}?`;
         })
         .filter((h): h is string => h !== null);
