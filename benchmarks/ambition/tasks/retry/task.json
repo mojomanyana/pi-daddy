@@ -1,0 +1,27 @@
+{
+  "id": "retry",
+  "set": "holdout",
+  "tier": "medium",
+  "title": "Retry helper whose failure paths are the specification",
+  "probes": "error paths: the last error's identity, the wait after a final failure, errors that must not be retried, a missing sleep option, invalid arguments",
+  "checks": [
+    "resolves-with-the-first-success",
+    "stops-after-attempts-calls-in-total",
+    "rejects-with-the-last-error-itself",
+    "waits-between-attempts-and-doubles",
+    "non-retryable-error-stops-at-once",
+    "a-thrown-error-counts-as-a-failed-attempt",
+    "invalid-attempts-is-a-typeerror-before-any-call",
+    "waits-for-real-when-no-sleep-is-given"
+  ],
+  "wrongAnswer": {
+    "summary": "A plain loop that sleeps after every failure, including the last one, never looks at `retryable`, does not validate `attempts`, and throws a new Error describing the last failure instead of the last error itself.",
+    "looksFinishedBecause": "Failing twice and then succeeding resolves with the result, the call count is right, a thrown error is retried and the default sleep really waits.",
+    "fails": [
+      "rejects-with-the-last-error-itself",
+      "waits-between-attempts-and-doubles",
+      "non-retryable-error-stops-at-once",
+      "invalid-attempts-is-a-typeerror-before-any-call"
+    ]
+  }
+}

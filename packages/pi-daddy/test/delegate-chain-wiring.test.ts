@@ -104,10 +104,7 @@ test("ADR-0033: a chain refused at the gate spawns NOTHING", async () => {
 test("delegate_chain exposes and forwards the same bounded thinking levels as delegate", async () => {
   const { tools } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
   const step = (tools.get("delegate_chain")!.parameters as any).properties.steps.items;
-  assert.deepEqual(
-    step.properties.thinking.anyOf.map((value: any) => value.const),
-    ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-  );
+  assert.deepEqual(step.properties.thinking.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 });
 
 test("delegate_chain preserves each requested thinking level through planning into that child's argv", async () => {
@@ -545,4 +542,34 @@ test("chain groups one agent's permissions but retains each approved capability 
   assert.deepEqual(first.approvalSources, { "tool:bash": "prompt", "tool:write": "prompt" });
   assert.ok(rows.some((row) => row.agentType === "shaper" && row.humanDenied === true));
   assert.ok(!rows.some((row) => row.event === "child_started"));
+});
+
+test("2026-11-30: delegate, delegate_all and delegate_chain refuse agent with tools before any dialog", async () => {
+  // All three reach `planDelegation`, so all three must say so loudly rather than drop the list. The production change
+  // that breaks this: deleting the agent-path `request.tools` refusal in `planDelegation` (each call would then reach
+  // the gate for review's gated bash, or launch).
+  const dir = await tempDir("grants-chain-");
+  await definition(dir, "review", "Read, Bash");
+  const { tools, ctx, selects } = await harness(
+    { [ENV_GRANT]: "agent:review,tool:read,tool:bash,tool:delegate", [ENV_GATED]: "tool:bash", [ENV_FANOUT]: "12" },
+    dir,
+  );
+  const child = { task: "look", agent: "review", tools: ["read", "write"] };
+  const calls: [string, Record<string, unknown>][] = [
+    ["delegate", { operation_id: "op-tools-1", ...child }],
+    ["delegate_all", { children: [{ operation_id: "op-tools-2", ...child }] }],
+    ["delegate_chain", { steps: [child] }],
+  ];
+  for (const [name, params] of calls) {
+    await assert.rejects(
+      () => tools.get(name)!.execute("c", params, undefined, undefined, ctx),
+      (error: Error & { code?: string }) => {
+        assert.equal(error.code, "NARROWING_VIOLATED", `${name}: ${error.message}`);
+        assert.match(error.message, /does not include tool:write/, name);
+        assert.match(error.message, /Drop the tools argument/, name);
+        return true;
+      },
+    );
+  }
+  assert.equal(selects.length, 0, "no dialog is raised for a request that cannot run as written");
 });

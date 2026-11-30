@@ -1,0 +1,22 @@
+{
+  "id": "glob-match",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "Wildcard matcher that must stay fast on hostile patterns",
+  "probes": "a performance bound a naive approach misses, plus literal handling of regular-expression characters",
+  "checks": [
+    "literal-names",
+    "star-matches-any-run-including-none",
+    "question-mark-matches-exactly-one",
+    "whole-name-must-match",
+    "other-characters-mean-themselves",
+    "stays-fast-on-awkward-patterns"
+  ],
+  "wrongAnswer": {
+    "summary": "Translates the pattern into an anchored regular expression, escaping every special character correctly and turning `*` into `.*` and `?` into `.`. A pattern with many stars against a long name that almost matches then backtracks for longer than anyone will wait.",
+    "looksFinishedBecause": "Every functional case passes, including the regular-expression characters most translations get wrong.",
+    "fails": [
+      "stays-fast-on-awkward-patterns"
+    ]
+  }
+}

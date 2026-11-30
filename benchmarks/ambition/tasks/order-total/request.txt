@@ -1,0 +1,1 @@
+Customers are being undercharged by a cent: a 19.99 item with 50% off comes out as 9.99 when it should be 10.00. Fix `total()` in cart.cjs. Finance's rule is: add up the lines exactly, take the discount off that order total once, and round the result to the cent, with half a cent rounding up. Keep `node cart.test.cjs` passing, and show me what you actually ran.

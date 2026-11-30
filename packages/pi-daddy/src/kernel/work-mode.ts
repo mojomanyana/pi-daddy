@@ -56,6 +56,91 @@ const emphases: Record<WorkModeEmphasis, string> = {
     "Broader approaches: borrow a useful technique from another discipline when it changes the method or result; choose concrete methods, not expert personas.",
 };
 
+export const TASK_SIZES = ["small", "medium", "large"] as const;
+export type TaskSize = (typeof TASK_SIZES)[number];
+
+/** The last `Size: small|medium|large` line in a text, tolerating Markdown emphasis; undefined when none. */
+export function statedTaskSize(text: string): TaskSize | undefined {
+  let found: TaskSize | undefined;
+  for (const match of text.matchAll(/^[\s>*_`-]*size[*_`]*\s*:\s*[*_`]*\s*(small|medium|large)\b/gim))
+    found = match[1].toLowerCase() as TaskSize;
+  return found;
+}
+
+/**
+ * Child units an Ambitious parent request may start, by the size the model stated. A request with no stated size
+ * is treated as medium, so forgetting the line never removes delegation. `undefined` adds no cap beyond fanout.
+ */
+export const AMBITIOUS_CHILDREN_BY_SIZE: Record<TaskSize, number | undefined> = {
+  small: 0,
+  medium: 2,
+  large: undefined,
+};
+
+/** Child units a delegation tool call would start; undefined for every other tool. */
+export function delegationUnits(toolName: string, input: unknown): number | undefined {
+  const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const count = (value: unknown) => (Array.isArray(value) ? Math.max(1, value.length) : 1);
+  if (toolName === "delegate" || toolName === "quick_review") return 1;
+  if (toolName === "delegate_all") return count(args.children);
+  if (toolName === "delegate_chain") return count(args.steps);
+  if (toolName === "delegate_tournament") return count(args.approaches);
+  return undefined;
+}
+
+/** Review rounds per root request in either mode, counting the automatic cold review. */
+export const MAX_REVIEW_ROUNDS = 2;
+const REVIEW_AGENTS = new Set(["review", "review-perf", "review-security"]);
+
+/**
+ * Whether a tool call starts a review round: a `delegate` to a review definition, a `delegate_all` or `delegate_chain`
+ * with one (parallel reviewers are one round), or `quick_review` in its review role.
+ */
+export function startsReviewRound(toolName: string, input: unknown): boolean {
+  const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const reviews = (item: unknown) =>
+    Boolean(item && typeof item === "object" && REVIEW_AGENTS.has(String((item as { agent?: unknown }).agent)));
+  if (toolName === "delegate") return reviews(args);
+  if (toolName === "delegate_all") return Array.isArray(args.children) && args.children.some(reviews);
+  if (toolName === "delegate_chain") return Array.isArray(args.steps) && args.steps.some(reviews);
+  if (toolName === "quick_review") return args.role === "review";
+  return false;
+}
+
+export function reviewRoundRefusal(toolName: string, used: number): string {
+  return (
+    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"} and allows ` +
+    `${MAX_REVIEW_ROUNDS} (the automatic review counts as one). Do not start another review. Fix only the verified ` +
+    "blockers the last review reported, rerun the affected tests, and list its remaining findings in your final " +
+    "reply. A final sign-off review that Daddy asks for is still allowed."
+  );
+}
+
+/** Ambitious per-request effort bound. Returns a refusal reason, or undefined when the call may run. */
+export function ambitiousEffortRefusal(
+  size: TaskSize | undefined,
+  used: number,
+  toolName: string,
+  input: unknown,
+): string | undefined {
+  const units = delegationUnits(toolName, input);
+  if (units === undefined) return;
+  const effective = size ?? "medium";
+  const restate =
+    "If the task is bigger than that, or the user asked for this, state the new size on its own line " +
+    "(for example `Size: large (user asked for two reviewers)`) and call again.";
+  if (toolName === "delegate_tournament" && effective !== "large")
+    return `delegate_tournament did not run: Ambitious reserves tournaments for \`Size: large\` work and this request is ${size ? `stated as ${size}` : "unsized, so treated as medium"}. ${restate}`;
+  const limit = AMBITIOUS_CHILDREN_BY_SIZE[effective];
+  if (limit === undefined || used + units <= limit) return;
+  return (
+    `${toolName} did not run: ${size ? `\`Size: ${size}\`` : "an unsized request (treated as medium)"} allows ${limit} ` +
+    `delegated child${limit === 1 ? "" : "ren"} per request in Ambitious and ${used} already ran; this call needs ${units}. ` +
+    (effective === "small" ? "Edit directly and run the covering test. " : "") +
+    restate
+  );
+}
+
 /** Standard is a strict prompt no-op. Concise, non-contradictory guidance for open-weight models. */
 export function workModeGuidance(value: WorkModeSelection | undefined, role: "parent" | "child"): string | undefined {
   if (!value || value.mode === "standard") return;
@@ -66,13 +151,24 @@ export function workModeGuidance(value: WorkModeSelection | undefined, role: "pa
       ? "Stay strictly within your assigned role and tool ceiling; report concrete evidence."
       : "Own the end-to-end outcome cleanly with zero unnecessary ceremony.",
   ];
+  if (role === "parent")
+    lines.push(
+      "Size the task first and state it on its own line: `Size: small` (one or two files, behaviour fixed by the " +
+        "request or an existing test, no contract, schema, security or public API change), `Size: medium` (several " +
+        "files, or behaviour no test pins yet, inside existing contracts) or `Size: large` (a new module or contract, " +
+        "a shared boundary, or depth the user asked for). Small: edit directly and run the covering test once, " +
+        "with no skill file or delegation. Medium: one skill, at most one review. A question needs no size. " +
+        "Delegation follows the stated size: none at small, two children at medium or unsized, tournaments only at " +
+        "large; a requested final sign-off review is always allowed. At most two review rounds run per request: " +
+        "after a review, fix its blockers, rerun the tests and report the rest instead of reviewing again.",
+    );
   if (selected.length === 0) {
     lines.push(
       role === "child"
         ? "Balanced ambitious mode: verify root causes, cover edge cases with executable tests, and keep the diff minimal and clean."
-        : "Balanced ambitious mode: keep simple edits direct; session fanout allows 24 active descendants (8 per call); " +
-            "add a second reviewer when you can give it a distinct question; start a 2-candidate delegate_tournament automatically " +
-            "when competing approaches have a concrete way to judge them; run related Skill Harness scenarios on shared skill changes.",
+        : "Balanced ambitious mode, at large size: add a second reviewer when you can give it a distinct question; " +
+            "start a 2-candidate delegate_tournament when competing approaches have a concrete way to judge them; " +
+            "run related Skill Harness scenarios on shared skill changes.",
     );
   } else {
     for (const key of selected) lines.push(emphases[key]);

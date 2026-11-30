@@ -1,8 +1,12 @@
 import { noteReviewRequest } from "./final-review.ts";
+import { stringEnum } from "./schema-enum.ts";
 /**
  * Phase-2 SOTA tools:
- * - `delegate_tournament`: runs 2-3 parallel flash candidates in isolated git worktrees,
- *   verifies each objectively with `verifyCommand`, cold-judges ties, and applies the winner.
+ * - `delegate_tournament`: builds the caller's 2-3 approaches as parallel flash candidates in isolated git worktrees,
+ *   verifies each objectively with `verifyCommand`, cold-judges ties, and applies the winner. With `score`
+ *   the best measured score that beats the starting state wins, and the judge only settles an exact tie.
+ *   With `explore` it builds up to six caller-given directions, applies none and returns each candidate's
+ *   preserved patch for a person to choose from; `moreLike` starts a further run from one of them.
  * - `quick_review`: Tier-1 fast in-process read-only review/architect/investigate (<200ms overhead,
  *   cross-platform, routes to PI_ECO_MODEL_STRONG / PI_ECO_MODEL_FAST when configured).
  *
@@ -22,12 +26,6 @@ import {
   selectRegistryModel,
 } from "../src/kernel/ecosystem-config.ts";
 import type { GrantsSession } from "./session.ts";
-
-const DEFAULT_APPROACHES = [
-  "State-machine / explicit data-structure invariant design with zero shared mutable promise chains and crisp error recovery.",
-  "Defensive boundary, cancellation, and resource-lifecycle design with adversarial counterexample tests for concurrency and leaks.",
-  "Minimal, composable functional decomposition prioritizing readability and strict API compatibility.",
-];
 
 function resolvePiCommand(): { cmd: string; prefix: string[]; shell?: boolean } {
   if (process.platform !== "win32") return { cmd: "pi", prefix: [] };
@@ -59,11 +57,15 @@ function runPiCandidate(input: {
   thinking: string;
   timeoutMs: number;
   signal?: AbortSignal;
+  /** Explore runs: the approach is the direction to build, not an emphasis within one shared design. */
+  explore?: boolean;
 }): Promise<{ ok: boolean; summary: string; error?: string }> {
   const prompt = [
     input.task,
     "",
-    `Design emphasis for this candidate: ${input.approach}`,
+    input.explore
+      ? `Direction for this candidate: ${input.approach}\nBuild this direction only. Other candidates build the others.`
+      : `Design emphasis for this candidate: ${input.approach}`,
     "Implement the changes directly in this workspace, run tests to verify, and summarize concisely.",
   ].join("\n");
   const args = [
@@ -195,13 +197,18 @@ async function judgePassingCandidates(
   return { winnerIndex: smallest.index, rationale: "Selected smallest clean passing diff." };
 }
 
+/** A deleted protected directory can name hundreds of files. The model is shown the first few and the count. */
+function shownPaths(paths: readonly string[]): string[] {
+  return paths.length > 20 ? [...paths.slice(0, 20), `and ${paths.length - 20} more`] : [...paths];
+}
+
 export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession): void {
   pi.registerTool({
     name: "delegate_tournament",
     label: "Parallel worktree tournament",
     defaultActive: true,
     description:
-      "Run 2-3 parallel implementation candidates in isolated git worktrees (default 2), " +
+      "Build each approach as a parallel candidate in an isolated git worktree, " +
       "verify each objectively with verifyCommand, preserve completed patches if a candidate stalls, " +
       "pick the cleanest passing diff via cold judge, apply when Auto is on (or ask when Auto is off), " +
       "and clean up all worktrees.",
@@ -215,19 +222,64 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             "Run the test command directly and return its exit status. Output is already shortened. POSIX pipelines use pipefail; native Windows verifiers require a direct command or a test script.",
         }),
       ),
-      candidates: Type.Optional(Type.Integer({ minimum: 2, maximum: 3 })),
+      // Required in `execute` rather than here, so a missing list gets a sentence naming the correction (2026-11-30).
+      // Up to 6 only with `explore`. Without it more than 3 are refused in `execute`, as the schema did before.
       approaches: Type.Optional(
-        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { minItems: 2, maxItems: 3 }),
+        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), {
+          minItems: 2,
+          maxItems: 6,
+          description: "Required: different methods, not code styles.",
+        }),
       ),
       timeoutSec: Type.Optional(Type.Integer({ minimum: 30, maximum: 1800 })),
       applyWinner: Type.Optional(Type.Boolean()),
+      // Tool text is sent on every turn the tool is active, so this stays short. The schema's own `required`
+      // carries the rule that a score needs a direction and a stated protected list; the executor checks the
+      // lengths and paths and refuses with the field to correct.
+      score: Type.Optional(
+        Type.Object(
+          {
+            command: Type.String({ description: "Last stdout line is the score, one number." }),
+            // The shape Pi's own StringEnum helper emits. It is about half the bytes of a union of literals.
+            better: Type.Unsafe<"higher" | "lower">({ type: "string", enum: ["higher", "lower"] }),
+            protect: Type.Array(Type.String(), { description: "Measurement code and data paths." }),
+            target: Type.Optional(Type.Number()),
+          },
+          { description: "Best score that beats the current code wins." },
+        ),
+      ),
+      explore: Type.Optional(
+        Type.Boolean({
+          description: "Build 2-6 different directions from approaches. Applies none: a person chooses.",
+        }),
+      ),
+      moreLike: Type.Optional(
+        Type.String({ description: "With explore: an earlier candidate's patch to start from." }),
+      ),
     }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       if (!session.mayDelegate) {
         throw new Error("delegation refused: session does not hold tool:delegate");
       }
-      const count = params.approaches?.length ?? params.candidates ?? 2;
-      const approaches = params.approaches ?? DEFAULT_APPROACHES.slice(0, count);
+      // 2026-11-30: there are no default approaches. The built-in list was three code styles (state machine,
+      // defensive boundaries, functional decomposition) handed to every task, a word counter included, so a
+      // normal tournament now needs the caller's own methods, as explore already did. Refused before any worktree.
+      // `candidates` went with the defaults: the number of approaches is the number of candidates.
+      if ((params as { candidates?: unknown }).candidates !== undefined)
+        throw new Error(
+          "Tournament refused: candidates is no longer accepted. Remove it; give one approach per candidate.",
+        );
+      if (!params.explore && !params.approaches?.length)
+        throw new Error(
+          "Tournament refused: approaches is required. Write 2 or 3 different methods for this task, one per " +
+            "candidate (different ways to solve it, not code styles), and call again. Nothing was started.",
+        );
+      if (!params.explore && params.approaches!.length > 3)
+        throw new Error(
+          "Tournament refused: approaches takes 2 or 3 entries. Up to 6 are accepted only with explore: true.",
+        );
+      // An explore run is checked by the executor, which refuses it when the caller gave no directions.
+      const approaches = params.approaches ?? [];
       const cfg = loadEcosystemConfig();
       const timeoutSec = params.timeoutSec ?? cfg.delegation?.tournamentTimeoutSec ?? 180;
       const autoOn = Boolean((await session.autoMode?.read().catch(() => undefined))?.enabled);
@@ -250,7 +302,11 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         task: params.task,
         approaches,
         verifyCommand: params.verifyCommand,
-        applyWinner: params.applyWinner ?? true,
+        score: params.score,
+        explore: params.explore,
+        moreLike: params.moreLike,
+        // Passed as given: the executor applies unless this is false, and refuses an explicit true with explore.
+        applyWinner: params.applyWinner,
         autoApplyAllowed: autoOn && editAllowed,
         signal,
         runCandidate: ({ approach, worktree, signal: candSignal }) =>
@@ -262,6 +318,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             thinking: "low",
             timeoutMs: timeoutSec * 1000,
             signal: candSignal,
+            explore: params.explore,
           }),
         judgeWinner: (passing, judgeSignal) => judgePassingCandidates(ctx, params.task, passing, judgeSignal),
       });
@@ -269,17 +326,27 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         winner: outcome.winnerIndex === null ? null : outcome.winnerIndex + 1,
         applied: outcome.applied,
         rationale: outcome.rationale,
+        ...(outcome.explore ? { explore: true } : {}),
         ...(outcome.needsDecision ? { needsDecision: true } : {}),
         ...(outcome.inconclusive ? { inconclusive: true } : {}),
         ...(outcome.comparativeRequired ? { comparativeRequired: true } : {}),
         ...(outcome.retriedCandidates ? { retriedCandidates: outcome.retriedCandidates } : {}),
         ...(outcome.preservedPatchesDir ? { preservedPatchesDir: outcome.preservedPatchesDir } : {}),
+        ...(outcome.score ? { score: outcome.score } : {}),
         candidates: outcome.candidates.map((c) => ({
           candidate: c.index + 1,
           approach: c.approach,
           ok: c.ok,
+          // A person chooses from an explore result, so it carries what each candidate said it built.
+          ...(outcome.explore ? { summary: c.summary.slice(-800) } : {}),
           verifyPassed: c.verifyPassed,
           changedFiles: c.changedFiles,
+          ...(c.patch ? { patch: c.patch } : {}),
+          ...(c.patchProblem ? { patchProblem: c.patchProblem } : {}),
+          ...(c.score === undefined ? {} : { score: c.score }),
+          ...(c.eligible === undefined ? {} : { eligible: c.eligible }),
+          ...(c.ineligibleReason ? { ineligible: c.ineligibleReason.slice(0, 300) } : {}),
+          ...(c.protectedChanged?.length ? { protectedChanged: shownPaths(c.protectedChanged) } : {}),
           ...(c.error ? { error: c.error } : {}),
         })),
       };
@@ -298,7 +365,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       "Run a fast (<2s), cross-platform, in-process read-only review, architecture critique, or " +
       "factual investigation over named workspace files without spawning a subprocess.",
     parameters: Type.Object({
-      role: Type.Union([Type.Literal("review"), Type.Literal("architect"), Type.Literal("investigate")]),
+      role: stringEnum(["review", "architect", "investigate"] as const),
       question: Type.String({ minLength: 1, maxLength: 6000 }),
       files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 12 })),
       extraContext: Type.Optional(Type.String({ maxLength: 16000 })),

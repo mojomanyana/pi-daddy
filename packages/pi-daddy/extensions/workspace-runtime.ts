@@ -54,7 +54,9 @@ const KNOWN_READ_ONLY_TOOLS = new Set(["tool:read", "tool:grep", "tool:find", "t
  */
 export function governedWorkspaceAccess(declared: WorkspaceAccess, requested: readonly Capability[]): WorkspaceAccess {
   if (declared === "write") return "write";
-  const tools = requested.filter((c) => c.startsWith("tool:") || c.startsWith("ext:"));
+  // An `mcp:` id is a tool too, and one whose effects Daddy does not observe (2026-11-30): it is in no
+  // read-only list, so a child holding one takes the writer lease.
+  const tools = requested.filter((c) => c.startsWith("tool:") || c.startsWith("ext:") || c.startsWith("mcp:"));
   return tools.every((capability) => KNOWN_READ_ONLY_TOOLS.has(capability)) ? "read" : "write";
 }
 

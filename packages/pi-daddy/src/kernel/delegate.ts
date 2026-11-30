@@ -6,8 +6,14 @@
 import { planSpawn } from "./spawn.ts";
 import { ceilingForDefinition, digestDefinition, type DefinitionDigest, type SkillDefinition } from "./definitions.ts";
 import { assertNarrowing, type Capability, type ResolveResult, expandSubsumed, resolve } from "./resolve.ts";
-import { OPTIONAL_RUNTIME_TOOLS, childToolDeliveryRefusal, isReadOnlyCapabilitySet } from "./child-tools.ts";
+import {
+  OPTIONAL_RUNTIME_TOOLS,
+  childToolDeliveryRefusal,
+  isReadOnlyCapabilitySet,
+  withGovernedTools,
+} from "./child-tools.ts";
 import { CROSS_MODEL_PROXIED_TOOLS, parentProxiedTools } from "./parent-tools.ts";
+import { explainMalformedMcpCapability, mcpToolRefs } from "./mcp.ts";
 import { selectedResourcePrompt } from "./selected-resources.ts";
 import { checkRoutingAuthority, checkWorkspaceWildcardRequest } from "./routing-authority.ts";
 import { DELEGATE_CAPABILITY, agentCapability, maySpawnDefinition, normaliseCapability } from "./capabilities.ts";
@@ -29,6 +35,7 @@ import {
   ENV_PARENT_ID,
   inheritableGrant,
   workspacePinEnv,
+  mcpPinEnv,
   autoModeEnv,
 } from "./propagation.ts";
 import { DELEGATE_SUBJECT, inheritApprovals, type InheritableApproval } from "./approval.ts";
@@ -206,6 +213,30 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
         "CEILING_PATTERNS_UNRESOLVED",
       );
     }
+    // 2026-11-30: `tools` beside `agent` is refused, not ignored. It used to be dropped silently, so a model that
+    // asked for `review` plus `bash` was told nothing, the child ran read-only, and the model explained the gap to
+    // its user from guesswork. The definition's ceiling is the grant (the model chooses which definition, never
+    // its tools), so the honest answer is a refusal before launch that names both corrections. NARROWING_VIOLATED
+    // because, as with `workspace:*`, the record would otherwise state a request the child does not receive.
+    if (request.tools !== undefined) {
+      const asked = request.tools.map(normaliseCapability);
+      const ceilingSet = new Set(ceiling.capabilities);
+      const outside = asked.filter((c) => !ceilingSet.has(c));
+      return denied(
+        {
+          ...empty,
+          requested: asked,
+          reason:
+            `agent "${definition.name}" was named with a tools list; a definition's allowed-tools is its whole ` +
+            `grant, so tools cannot be added to or removed from it. Its ceiling is ` +
+            `${ceiling.capabilities.join(", ") || "empty"}` +
+            (outside.length > 0 ? `, which does not include ${outside.join(", ")}` : "") +
+            `. Drop the tools argument, or name a definition whose allowed-tools has what the task needs. ` +
+            `Nothing was launched.`,
+        },
+        "NARROWING_VIOLATED",
+      );
+    }
     requested = ceiling.capabilities;
     // Optional sibling ecosystem proxy tools (Scout brief read & Bookie memory) attenuate away cleanly
     // when a definition also declares core tools and the current session cannot offer them (e.g. depth >= 1
@@ -314,7 +345,9 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // Unknown is reported before denied, and separately: "does not exist here" and "you lack authority"
   // have different causes and different fixes. Collapsing them hides typos and stale grants.
   if (ctx.catalog) {
-    const unknown = unknownCapabilities(requested, ctx.catalog);
+    // Daddy's own registered delegation tools exist whether or not a provider request has shown them yet.
+    const catalog = withGovernedTools(ctx.catalog, ctx.childToolSources, ctx.extensionPath);
+    const unknown = unknownCapabilities(requested, catalog);
     if (unknown.length > 0) {
       // Name the likely intent where there is one. `ceilingForDefinition` refuses to TRANSLATE names
       // (lowercasing and no more), so an author who wrote Claude Code's `Glob` gets `tool:glob` and a
@@ -328,7 +361,10 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
         .map((c) => {
           const doubled = explainDoubledNamespace(c);
           if (doubled !== null) return doubled;
-          const s = suggestForUnknown(c, ctx.catalog!);
+          // A malformed `mcp:` id is a statement about the grammar, not a guess at a neighbouring name.
+          const malformedMcp = explainMalformedMcpCapability(c);
+          if (malformedMcp !== null) return malformedMcp;
+          const s = suggestForUnknown(c, catalog);
           return s === null ? null : `${c} → did you mean ${s}?`;
         })
         .filter((h): h is string => h !== null);
@@ -360,7 +396,12 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // it. A separate `--provider` makes Pi resolve the pair differently, so it counts as not known.
   const parentToolFacts = { ...ctx, childModel: request.provider === undefined ? request.model : undefined };
   if (authority.denied.length === 0 && authority.universal.length === 0) {
-    const unavailable = childToolDeliveryRefusal(requested, parentToolFacts);
+    // MCP tools (2026-11-30) are decided by the same call: closed, they are refused in the existing words; open,
+    // they need a named definition, a capable Pi and an unchanged pinned server.
+    const unavailable = childToolDeliveryRefusal(requested, {
+      ...parentToolFacts,
+      namedDefinition: request.agent !== undefined,
+    });
     if (unavailable) return { ...empty, requested, reason: unavailable.message, refusal: unavailable };
   }
 
@@ -471,6 +512,16 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // entrypoint, so it reads its binding before anything republishes the environment.
   const parentTools = parentProxiedTools(result.effective, parentToolFacts);
   if (parentTools.length > 0) args.splice(args.length - 1, 0, "-e", ctx.parentToolExtensionPath!);
+  // MCP tools (2026-11-30): the child loads Daddy's own MCP entrypoint, which connects only the servers this
+  // child's grant names, each exactly as pinned. Read from what the child RECEIVED, so a gate or a ceiling that
+  // removed the id also removes the entrypoint. The delivery check above already required the path to be open
+  // and the entrypoint to exist; this refuses to build a plan that names an MCP tool nothing will serve.
+  const mcpTools = mcpToolRefs(result.effective);
+  if (mcpTools.length > 0) {
+    if (ctx.childMcp?.enabled !== true || !ctx.childMcp.extensionPath)
+      throw new Error("an mcp: capability reached a plan without an open MCP path; refusing to build it");
+    args.splice(args.length - 1, 0, "-e", ctx.childMcp.extensionPath);
+  }
   const observer = canSubDelegate ? ctx.extensionPath : ctx.observerExtensionPath;
   if (observer) args.splice(args.length - 1, 0, "-e", observer);
   for (const extraExt of ctx.childExtensions ?? []) {
@@ -520,7 +571,13 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // spelled once in `childEnv` and not here is a rule that does not hold on the path a delegated child
   // actually takes. Without this a routed grandchild inherits no pin and can route nowhere — fail-closed,
   // but wrong, and silently so.
-  Object.assign(env, workspacePinEnv(ctx.workspacePin, inheritable), autoModeEnv(ctx.autoModeRef));
+  Object.assign(
+    env,
+    workspacePinEnv(ctx.workspacePin, inheritable),
+    // The MCP pin through the builder `childEnv` uses, narrowed to the servers this child's grant names.
+    mcpPinEnv(ctx.childMcp?.pin, inheritable),
+    autoModeEnv(ctx.autoModeRef),
+  );
   // Composition-supplied per-child environment (the activity timeline's observation identity today).
   // Never process-global grant state: a key in the governance namespace is a programming error in the
   // caller, refused loudly rather than letting a product widen what the child inherits.
@@ -544,6 +601,7 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
     ...(parentTools.length > 0
       ? { parentTools: parentTools.map((tool) => tool.name), parentToolModel: parentToolFacts.childModel }
       : {}),
+    ...(mcpTools.length > 0 ? { mcpTools: mcpTools.map((ref) => `mcp:${ref.server}/${ref.tool}`) } : {}),
     childId: ctx.childSpawnId,
     executionId: ctx.childExecutionId,
     taskDigest,

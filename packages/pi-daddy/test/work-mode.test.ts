@@ -238,8 +238,6 @@ test("parent guidance is per run and explicit Standard restores the original unm
 test("Standard cold review dispatches only to an available model distinct from the active model", async (t) => {
   const cwd = await tempDir("standard-review-");
   execFileSync("git", ["init", "--quiet"], { cwd });
-  await writeFile(join(cwd, "one.txt"), "first");
-  await writeFile(join(cwd, "two.txt"), "second");
   const f = await fixture();
   t.after(f.close);
   const previous = { ...process.env };
@@ -268,6 +266,9 @@ test("Standard cold review dispatches only to an available model distinct from t
   for (const spec of ["fixture/missing", "session,fixture/strong", "fixture/active", "fixture/strong"]) {
     process.env.PI_ECO_MODEL_STRONG = spec;
     f.hooks.get("before_agent_start")!({ prompt: "Review this change", systemPromptOptions: {} }, ctx);
+    // Changed during the request: the cold review diffs against the working copy the request started from.
+    await writeFile(join(cwd, "one.txt"), `first ${spec}`);
+    await writeFile(join(cwd, "two.txt"), `second ${spec}`);
     await f.hooks.get("agent_before_settle")!({}, ctx);
   }
   assert.deepEqual(calls, ["strong"]);

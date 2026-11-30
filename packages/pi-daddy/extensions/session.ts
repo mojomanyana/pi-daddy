@@ -72,6 +72,9 @@ import { createHandoffStager, type ParentSession } from "./context-staging.ts";
 import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { readBoundedTextSync } from "../src/kernel/bounded-read-sync.ts";
+import { ENV_CHILD_MCP } from "../src/kernel/env-names.ts";
+import { childMcpSwitch } from "../src/kernel/mcp.ts";
+import { childMcpFacts, settleMcpPin } from "./child-mcp-host.ts";
 import { agentDir, projectSettingsPath } from "../src/kernel/project-paths.ts";
 import { ENV_ALLOW_UNRESOLVED_MODELS } from "../src/kernel/model-preflight.ts";
 import { beginExtensionLifecycle, rememberChildPublication, type ReloadLifecycle } from "./reload-environment.ts";
@@ -261,6 +264,15 @@ export interface GrantsSession extends NativeSessionHost {
   workspacePin?: WorkspacePins;
   /** Whether this session has already settled its pin. Minting twice is how a reload laundered a tamper. */
   pinSettled: boolean;
+  /**
+   * This session's OWN MCP identity pin (decision of 2026-11-30), in memory for the workspace pin's reason:
+   * `publishChildEnv` writes the child's narrowed pin into the process environment. Absent means none was
+   * established for this session, and every MCP server then refuses. Lifecycle: `child-mcp-host.ts`.
+   */
+  mcpPin?: import("../src/kernel/mcp-pin.ts").McpPins;
+  mcpPinSettled: boolean;
+  /** Servers a root did not pin, and why; reported at session start. */
+  mcpSkips: string[];
   /** Registered workspaces this session could not pin, and why — reported at session start (rule 8). */
   workspaceSkips: string[];
   /** Which registry ids this machine has accepted, and which it has not. Reported, and drives `/grants`. */
@@ -530,6 +542,8 @@ async function loadProjectDiscovery(
   selected?: readonly SelectedCommand[],
 ): Promise<void> {
   await establishRootPin(session, lifecycle);
+  // The MCP pin settles in the same place and under the same owner: once, before anything can delegate.
+  settleMcpPin(session, lifecycle, cwd);
   const skips: string[] = [];
   assertDiscoveryHealthy(session, lifecycle);
   const snapshot =
@@ -615,6 +629,9 @@ export function createGrantsSession(
     definitionSkips: [],
     workspacePin: undefined,
     pinSettled: false,
+    mcpPin: undefined,
+    mcpPinSettled: false,
+    mcpSkips: [],
     workspaceSkips: [],
     workspaceAcceptance: undefined,
     // ADR-0012: `bash` is gated by DEFAULT — but only in a governed session. An ungoverned one
@@ -622,7 +639,10 @@ export function createGrantsSession(
     // did. Inside a session the operator already chose to govern, handing a child `bash` hands it an
     // ungoverned-descendant escape hatch, and doing that silently is what changes here.
     // `PI_DADDY_GATED=""` turns the default off; absent and empty are deliberately distinguishable.
-    gated: governed ? gatedFromEnv(environment[ENV_GATED]) : parseList(environment[ENV_GATED]),
+    // With the MCP switch on, the default list also carries the marker `mcp:*` (decision of 2026-11-30).
+    gated: governed
+      ? gatedFromEnv(environment[ENV_GATED], childMcpSwitch(environment[ENV_CHILD_MCP]).enabled)
+      : parseList(environment[ENV_GATED]),
     // Presence wins, including an explicitly empty value for a one-run opt-out. The store is eligible only
     // when ENV_GRANT was absent above, preserving the environment as the child's single authority channel.
     ledgerPath: ledgerRaw !== undefined ? ledgerRaw : storedLedger,
@@ -673,6 +693,7 @@ export function createGrantsSession(
     catalogReady: Promise.resolve(emptyCatalog),
     delegationContext: async (approved?: InheritableApproval[]) => {
       if (session.autoModeFailure) throw new Error(session.autoModeFailure);
+      const childMcp = childMcpFacts(session);
       return {
         autoModeRef: session.autoMode?.reference,
         ownGrant: session.ownGrant,
@@ -691,6 +712,9 @@ export function createGrantsSession(
         // one through the same builder `publishChildEnv` uses. Read here rather than in the kernel so there is
         // one place that knows the environment is where a session's own pin lives.
         ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
+        // MCP tools (2026-11-30): present only where the switch and governance leave the path open; it carries
+        // this session's pin and the configuration files as they are for this decision.
+        ...(childMcp ? { childMcp } : {}),
         // Context is staged only after its capability survives the ceiling, grant and gate.
         stageHandoff: (granted, options) =>
           createHandoffStager({
@@ -742,6 +766,10 @@ export function createGrantsSession(
       if (session.reloadLifecycle !== lifecycle) {
         session.pinSettled = false;
         session.workspacePin = undefined;
+        // The MCP pin goes with the old owner too; the new one settles from its own root.
+        session.mcpPinSettled = false;
+        session.mcpPin = undefined;
+        session.mcpSkips = [];
         session.discoveryCleanupFailure = lifecycle.discoveryCleanupFailure;
       }
       reconcileSessionEnvironment(session, environment, lifecycle);
@@ -764,6 +792,7 @@ export function createGrantsSession(
         // ADR-0042. The pin this session holds, which `childEnv` narrows to what the child's grant names. A
         // session with no pin passes none, and its children can route nowhere — the fail-closed direction.
         ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
+        ...(session.mcpPin ? { mcpPin: session.mcpPin } : {}),
         // G7 / B-I8: an ungoverned session publishes nothing, so "governance is opt-in" holds for
         // descendants too. Previously it exported its own observed tool surface as their grant.
         governed: session.governed,

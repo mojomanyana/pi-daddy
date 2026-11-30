@@ -1,0 +1,1 @@
+Add a --json flag to count.cjs: `node count.cjs --json notes.txt` should print just {"lines":3,"words":8,"chars":36} instead of the usual three lines. The flag should work before or after the file name, and without it the output stays exactly as it is.

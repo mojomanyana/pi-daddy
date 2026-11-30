@@ -186,6 +186,15 @@ export function reviewCandidateBase(cwd: string): string | undefined {
   return git(["show-ref", "--verify", "--quiet", head.stdout.trim()]).status === 1 ? UNBORN : undefined;
 }
 
+/** The commit HEAD names, or "unborn". A commit that leaves the tree unchanged is still a delivery. */
+export function reviewCandidateCommit(cwd: string): string | undefined {
+  const git = (args: string[]) =>
+    spawnSync("git", args, { cwd, encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] });
+  const head = git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
+  if (head.status === 0 && TREE_ID.test(head.stdout.trim())) return head.stdout.trim();
+  return reviewCandidateBase(cwd) === UNBORN ? UNBORN : undefined;
+}
+
 /** Compare actual delivered files to the pinned tree, even after the parent stages or commits its edits. */
 export function reviewCandidatePaths(cwd: string, base: string): { present: string[]; deleted: string[] } | undefined {
   if (base !== UNBORN && !TREE_ID.test(base)) return undefined;

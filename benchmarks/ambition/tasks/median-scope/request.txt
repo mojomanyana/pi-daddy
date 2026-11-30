@@ -1,0 +1,1 @@
+Quick one before I cut the release: median() in stats.cjs is wrong for even-length lists. median([1, 2, 3, 4]) gives 3, it should be 2.5. Can you fix that?

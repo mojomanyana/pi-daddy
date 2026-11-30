@@ -1,4 +1,5 @@
 import { noteReviewRequest } from "./final-review.ts";
+import { childMcpFacts } from "./child-mcp-host.ts";
 import { dashboardSummaryDescription } from "../src/products/activity-summary.ts";
 import { operationIdShape, claimDelegationOperation } from "./delegation-operations.ts";
 import { publicEvidenceCall } from "./public-evidence.ts";
@@ -55,6 +56,7 @@ import { newDelegationOccurrence } from "./execution-occurrence.ts";
 import { correlationShape as buildCorrelationShape } from "./correlation-shape.ts";
 import { assertDelegationAuthority } from "./delegation-authority.ts";
 import { contextShape } from "./context-shape.ts";
+import { accessShape, thinkingShape as buildThinkingShape } from "./schema-enum.ts";
 
 /**
  * Wire a set of children to pi's partial-result channel — ADR-0032.
@@ -191,6 +193,10 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       depth: session.depth,
       autoModeRef: session.autoMode?.reference,
       ...parentRun,
+      // MCP tools (2026-11-30): a definition that declares one is offered only where this session would
+      // deliver it. A named definition by construction; the planner decides again at dispatch.
+      childMcp: childMcpFacts(session),
+      namedDefinition: true,
     };
     const offeredProxyNames = new Set((parentRun?.parentTools ?? []).map((t) => t.name));
     const childSourceNames = childToolSources ? new Set(childToolSources.map((t) => t.name)) : undefined;
@@ -257,33 +263,27 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       minLength: 1,
       description: "ID from the operator-owned workspace registry. Routing here needs workspace:<id> in the grant.",
     }),
-    access: Type.Union([Type.Literal("read"), Type.Literal("write")]),
+    access: accessShape(),
   });
 
-  const thinkingShape = Type.Optional(
-    Type.Union(
-      ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => Type.Literal(level)),
-      { description: "Requested Pi thinking level; unsupported model/level combinations fail in the child." },
-    ),
-  );
+  const thinkingShape = buildThinkingShape();
+  // Each `delegate_all` child repeats `delegate`'s fields. `delegate` is active whenever `delegate_all` is
+  // (setDelegationActive), so the per-field explanations live there once and this copy keeps only the constraints
+  // and the advertised `agent` list; the tool description says so. Measured 2026-11-30: about 200 tokens per tool.
+  const briefWorkspaceShape = Type.Object({ workspace_id: Type.String({ minLength: 1 }), access: accessShape() });
   const childShape = Type.Object({
-    operation_id: operationIdShape(),
-    definitionId: Type.Optional(Type.String({ description: definitionIdDescription })),
-    dashboardSummary: Type.Optional(Type.String({ maxLength: 160, description: dashboardSummaryDescription })),
+    operation_id: operationIdShape({ described: false }),
+    definitionId: Type.Optional(Type.String()),
+    dashboardSummary: Type.Optional(Type.String({ maxLength: 160 })),
     task: Type.String({ description: "The task for this sub-agent. It receives only this." }),
     agent: Type.Optional(Type.String({ description: describeAgent(spawnable()) })),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Capabilities, when no 'agent' fits." })),
     model: Type.Optional(Type.String({ description: "Model as provider/id. Defaults to this session's." })),
     thinking: thinkingShape,
-    context: Type.Optional(contextShape()),
-    attachedBriefs: Type.Optional(
-      Type.Array(Type.String({ pattern: "^[a-f0-9]{64}$" }), {
-        maxItems: 8,
-        description: "Optional Scout brief SHA-256 hashes attached to this specialist assignment.",
-      }),
-    ),
+    context: Type.Optional(contextShape({ described: false })),
+    attachedBriefs: Type.Optional(Type.Array(Type.String({ pattern: "^[a-f0-9]{64}$" }), { maxItems: 8 })),
     correlation: Type.Optional(correlationShape),
-    workspace: Type.Optional(workspaceShape),
+    workspace: Type.Optional(briefWorkspaceShape),
   });
 
   const delegateAllParams = Type.Object({
@@ -304,7 +304,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       Type.Array(Type.String(), {
         description:
           'Capabilities to grant when no \'agent\' is named, e.g. ["read","grep"] or ' +
-          '["tool:read","ext:pkg/tool"]. Empty means no tools. Ignored when \'agent\' is given.',
+          '["tool:read","ext:pkg/tool"]. Empty means no tools. Refused with \'agent\'.',
       }),
     ),
     model: Type.Optional(
@@ -462,12 +462,11 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
     label: "Delegate to several sub-agents (governed, parallel)",
     defaultActive: false,
     description:
-      "Run several sub-agents CONCURRENTLY and return all their results. Each child is governed exactly " +
-      "as with `delegate`: it holds only what you grant it, and you cannot grant what you do not hold. " +
-      `At most ${MAX_CHILDREN_PER_CALL} children per call, and shared capacity bounds active descendants ` +
-      "across the whole delegation subtree. Children cannot see each other or share context. Use this " +
-      "when independent tasks can proceed in parallel — several reviewers over one diff, say — and read " +
-      "every child's outcome. Writers sharing a governed working copy take turns within this batch.",
+      "Run several sub-agents CONCURRENTLY and return every result. Each child is governed as with `delegate`: " +
+      `it holds only what you grant, never more than you hold. At most ${MAX_CHILDREN_PER_CALL} per call; shared ` +
+      "capacity bounds active descendants across the subtree. Children cannot see each other. Use for " +
+      "independent tasks, such as several reviewers over one diff, and read every outcome. Writers sharing a " +
+      "governed working copy take turns. Each child takes `delegate`'s fields, explained there.",
     parameters: delegateAllParams,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const taskAdmission = session.taskDispatch?.capture();

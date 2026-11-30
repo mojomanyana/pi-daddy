@@ -1,0 +1,333 @@
+#!/usr/bin/env node
+/**
+ * Matched benchmark for the optional Ambitious work mode: the same tasks, model, thinking level, starting files
+ * and time limit in every arm; frozen verifiers; verdicts written under random identifiers.
+ *
+ * The default is a dry run with a scripted stand-in for Pi. `--live` runs real sessions. See README.md.
+ */
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ECOSYSTEM_SETTINGS, selectArms, sessionSeed } from "./arms.mjs";
+import { FAKE_SUBJECT, defaultBehaviour, fakeScript } from "./dry-run.mjs";
+import { classifyClaim, judge } from "./judge.mjs";
+import {
+  UNSCORED_OUTCOMES,
+  createEventReader,
+  readLedger,
+  readSession,
+  sessionOutcome,
+  sessionUsage,
+} from "./observe.mjs";
+import {
+  ecosystemPackages,
+  launchPlan,
+  profileSettings,
+  readOperatorAuth,
+  resolvePiCli,
+  runProcess,
+  selectProviderCredential,
+  sessionEnvironment,
+  splitModel,
+  writeProfile,
+  operatorAuthPath,
+} from "./pi-session.mjs";
+import { SessionCapError, USAGE, parseArguments, planRun } from "./plan.mjs";
+import { writeReport } from "./report.mjs";
+import { createResults, randomIdentifier, updateManifest, writeBlinded, writeSealed } from "./results.mjs";
+import { REPOSITORY_ROOT, TASK_TIERS, loadTasks, prepareWorkspace, taskDigest, tasksDigest } from "./tasks.mjs";
+
+function harnessVersion() {
+  const git = (args) =>
+    execFileSync("git", args, { cwd: REPOSITORY_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  try {
+    return { commit: git(["rev-parse", "HEAD"]), dirty: git(["status", "--porcelain"]) !== "" };
+  } catch {
+    return { commit: "unknown", dirty: false };
+  }
+}
+
+export function selectTasks(ids, tiers = null, tasks = loadTasks()) {
+  const unknown = (ids ?? []).filter((id) => !tasks.some((task) => task.id === id));
+  if (unknown.length)
+    throw new Error(`Unknown task: ${unknown.join(", ")}. Tasks: ${tasks.map((task) => task.id).join(", ")}`);
+  const unknownTiers = (tiers ?? []).filter((tier) => !TASK_TIERS.includes(tier));
+  if (unknownTiers.length) throw new Error(`Unknown tier: ${unknownTiers.join(", ")}. Tiers: ${TASK_TIERS.join(", ")}`);
+  // Both filters apply together: --tasks a,b --tiers simple runs those of a and b that are simple.
+  return tasks.filter((task) => (!ids || ids.includes(task.id)) && (!tiers || tiers.includes(task.tier)));
+}
+
+/** Everything a live run needs from outside, read once and only after the plan has been announced. */
+function prepareLive(options, arms, deps) {
+  const packages = ecosystemPackages(options.ecosystem, { env: deps.env });
+  if (arms.some((arm) => arm.ecosystem)) {
+    const missing = packages.filter((path) => !existsSync(path));
+    if (missing.length) {
+      throw new Error(
+        `Ecosystem package not found: ${missing.join(", ")}. Set PI_ECOSYSTEM_REPOS to the folder holding the sibling ` +
+          "checkouts, or pass --ecosystem released to use the packages Pi installed in your profile.",
+      );
+    }
+  }
+  const { provider } = splitModel(options.model);
+  const selected = selectProviderCredential(deps.readOperatorAuth(), provider, {
+    allowOauthCopy: options.allowOauthCopy,
+    linkOauth: options.linkOauth,
+  });
+  const pi = deps.resolvePi(deps.env);
+  const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
+  if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
+  return { packages, pi, piVersion: version.stdout.trim(), ...selected, linkAuth: options.linkOauth ? deps.authPath ?? operatorAuthPath() : undefined };
+}
+
+function removeCredentialCopies(scratch) {
+  if (!existsSync(scratch)) return;
+  for (const session of readdirSync(scratch)) rmSync(join(scratch, session, "profile", "auth.json"), { force: true });
+}
+
+async function runCell(cell, context) {
+  const { options, deps, out, scratch, live } = context;
+  const { task, arm } = cell;
+  const id = randomIdentifier();
+  const root = join(scratch, id);
+  mkdirSync(join(root, "workspace"), { recursive: true });
+  // Pi reports the real path as its working directory; the session header has to name the same one.
+  const workspace = realpathSync(join(root, "workspace"));
+  const profileDir = join(root, "profile");
+  const sessionFile = join(root, "session", "session.jsonl");
+  const ledgerPath = join(root, "ledger", "grants.jsonl");
+  const eventsPath = join(root, "events.jsonl");
+  mkdirSync(join(root, "session"));
+  mkdirSync(join(root, "ledger"));
+
+  prepareWorkspace(task, workspace);
+  writeProfile(profileDir, {
+    settings: profileSettings({ arm, model: options.model, thinking: options.thinking, packages: context.packages }),
+    ecosystemSettings: arm.ecosystem ? ECOSYSTEM_SETTINGS : undefined,
+    credential: context.credential,
+    linkAuth: context.linkAuth,
+  });
+  writeFileSync(sessionFile, sessionSeed(arm, workspace));
+  const extra = {};
+  if (!live) {
+    extra.AMBITION_BENCH_FAKE_SCRIPT = join(root, "fake-script.json");
+    writeFileSync(
+      extra.AMBITION_BENCH_FAKE_SCRIPT,
+      JSON.stringify(fakeScript(task, deps.behaviour(cell, options.seed))),
+    );
+  }
+  const plan = launchPlan({
+    pi: context.pi,
+    cwd: workspace,
+    env: sessionEnvironment({
+      baseEnv: deps.env,
+      profileDir,
+      arm,
+      ledgerPath,
+      keep: context.keep,
+      extra,
+      cwd: workspace,
+    }),
+    sessionFile,
+    model: options.model,
+    thinking: options.thinking,
+    request: task.request,
+  });
+  deps.onPlan?.(plan, cell);
+
+  const startedAt = new Date().toISOString();
+  const reader = createEventReader();
+  const process = await deps.launch(plan, { timeoutMs: options.timeoutSec * 1000, onLine: reader.line, eventsPath });
+  const events = reader.result();
+  const session = readSession(sessionFile);
+  const outcome = sessionOutcome({ process, events });
+  const finalMessage = events.finalText || session.finalText;
+  // The judge is handed the task, the workspace and the final message. It is not handed the cell.
+  const judgement = UNSCORED_OUTCOMES.includes(outcome)
+    ? {
+        task: task.id,
+        verifier: { status: "not-run", checks: [], error: outcome },
+        claim: classifyClaim(finalMessage),
+      }
+    : await deps.judge({ task, workspace, finalMessage });
+  writeBlinded(out, id, { task, finalMessage, judgement, workspace });
+  writeSealed(out, id, {
+    cell,
+    telemetry: {
+      id,
+      order: cell.order,
+      startedAt,
+      outcome,
+      exitCode: process.exitCode,
+      signal: process.signal,
+      spawnError: process.spawnError,
+      wallMs: process.wallMs,
+      assistantMessages: events.assistantMessages,
+      settled: events.settled,
+      providerError: events.lastError,
+      finalMessageFrom: events.finalText ? "event stream" : session.finalText ? "session file" : "none",
+      finalReviewPassed: session.finalReviewPassed,
+      finalReviewBlocked: session.finalReviewBlocked,
+      tools: events.tools,
+      usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem }),
+      eventsTruncated: process.eventsTruncated,
+      stderrTail: process.stderrTail,
+    },
+    files: { "session.jsonl": sessionFile, "events.jsonl": eventsPath, "ledger.jsonl": ledgerPath },
+  });
+  // The copied credential goes whether or not the rest of the scratch folder is kept.
+  rmSync(join(profileDir, "auth.json"), { force: true });
+  if (!options.keepScratch) rmSync(root, { recursive: true, force: true });
+  const why = process.spawnError || events.lastError || process.stderrTail.trim().split("\n").at(-1) || "";
+  return {
+    id,
+    outcome,
+    verifier: judgement.verifier.status,
+    wallMs: process.wallMs,
+    why: UNSCORED_OUTCOMES.includes(outcome) ? why : "",
+  };
+}
+
+/**
+ * `deps` exists so the tests can run the whole thing with a recording launcher and no credentials. A real run
+ * passes none.
+ */
+export async function runBenchmark(options, overrides = {}) {
+  const deps = {
+    log: (line) => console.error(line),
+    env: process.env,
+    readOperatorAuth,
+    resolvePi: resolvePiCli,
+    launch: runProcess,
+    judge,
+    behaviour: defaultBehaviour,
+    ...overrides,
+  };
+  const live = options.live === true;
+  const tasks = selectTasks(options.tasks, options.tiers);
+  const arms = selectArms(options.arms);
+  const plan = planRun({
+    tasks,
+    arms,
+    reps: options.reps,
+    maxSessions: options.maxSessions,
+    live,
+    baseline: options.baseline,
+  });
+
+  // Said before any session is started and before any credential is read.
+  deps.log(
+    live
+      ? `LIVE RUN: about to start ${plan.sessions} Pi sessions (${plan.shape}) on ${options.model}, thinking ${options.thinking}, ` +
+          `up to ${options.timeoutSec} s each. This spends tokens.`
+      : `Dry run: ${plan.sessions} scripted sessions (${plan.shape}). No model is called and no credential is read.`,
+  );
+  if (options.planOnly) {
+    for (const cell of plan.cells)
+      deps.log(`  ${String(cell.order).padStart(3)}  ${cell.task.id}  ${cell.arm.id}  repetition ${cell.rep}`);
+    return { plan, started: 0 };
+  }
+
+  const prepared = live
+    ? prepareLive(options, arms, deps)
+    : {
+        packages: ecosystemPackages(options.ecosystem, { env: deps.env }),
+        pi: { cmd: process.execPath, prefix: [FAKE_SUBJECT] },
+        keep: [],
+      };
+  const out = options.out ? resolve(options.out) : mkdtempSync(join(tmpdir(), "ambition-benchmark-"));
+  createResults(out, {
+    kind: "ambition-matched-benchmark-run",
+    mode: live ? "live" : "dry-run",
+    synthetic: !live,
+    status: "running",
+    startedAt: new Date().toISOString(),
+    model: options.model,
+    thinking: options.thinking,
+    timeoutSec: options.timeoutSec,
+    reps: options.reps,
+    seed: live ? null : options.seed,
+    baseline: options.baseline,
+    ecosystem: options.ecosystem,
+    tasks: tasks.map((task) => ({
+      id: task.id,
+      set: task.set,
+      tier: task.tier,
+      checks: task.checks,
+      digest: taskDigest(task),
+    })),
+    tasksDigest: tasksDigest(tasks),
+    arms: arms.map((arm) => arm.id),
+    planned: plan.sessions,
+    harness: { ...harnessVersion(), node: process.version, platform: process.platform },
+    pi: live ? { version: prepared.piVersion } : null,
+  });
+  deps.log(`Results: ${out}`);
+  // Each session's workspace, profile and seeded session file live here, apart from the results. The folder
+  // name is what a subject sees in its own working directory, so it says nothing about a benchmark or a mode.
+  const scratch = mkdtempSync(join(tmpdir(), "pi-sessions-"));
+
+  const context = { options, deps, out, scratch, live, ...prepared };
+  // Also on Ctrl-C, which ends the process without unwinding: no copied credential outlives the run.
+  const removeScratch = () => rmSync(scratch, { recursive: true, force: true });
+  const onExit = options.keepScratch ? () => removeCredentialCopies(scratch) : removeScratch;
+  process.once("exit", onExit);
+  let started = 0;
+  let unscoredInARow = 0;
+  let stoppedBecause = null;
+  try {
+    for (const cell of plan.cells) {
+      started++;
+      const result = await runCell(cell, context);
+      const seconds = (result.wallMs / 1000).toFixed(1);
+      deps.log(
+        `  ${String(cell.order).padStart(3)}/${plan.sessions}  ${result.id}  ${result.outcome}, verifier ${result.verifier}, ${seconds} s` +
+          (result.why ? `  (${result.why.slice(0, 200)})` : ""),
+      );
+      unscoredInARow = UNSCORED_OUTCOMES.includes(result.outcome) ? unscoredInARow + 1 : 0;
+      // A live run that cannot start Pi, or that twice running gets no usable answer, would only fail the same way again.
+      if (live && result.outcome === "launch-failed")
+        stoppedBecause = "Pi could not be started; no further session was attempted.";
+      else if (live && unscoredInARow >= 2) {
+        stoppedBecause = `Two sessions in a row ended without a usable model answer (${result.outcome}); no further session was started.`;
+      }
+      if (stoppedBecause) break;
+    }
+  } catch (error) {
+    // A fault in the runner itself. The sessions already written stay readable and the run is marked as cut short.
+    stoppedBecause = `The runner failed: ${error.message}`;
+    throw error;
+  } finally {
+    process.off("exit", onExit);
+    onExit();
+    updateManifest(out, {
+      status: stoppedBecause ? "stopped" : "finished",
+      stoppedBecause,
+      finishedAt: new Date().toISOString(),
+    });
+  }
+  if (options.keepScratch) deps.log(`Scratch kept: ${scratch}`);
+  const { report, markdown } = writeReport(out, options.baseline);
+  return { plan, started, out, report, markdown, stoppedBecause };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const options = parseArguments(process.argv.slice(2), process.env);
+    if (options.help) {
+      console.log(USAGE);
+    } else {
+      const result = await runBenchmark(options);
+      if (result.markdown) {
+        console.log(result.markdown);
+        console.error(`Wrote ${join(result.out, "report.json")} and ${join(result.out, "report.md")}`);
+        if (result.report.status !== "complete") process.exitCode = 1;
+      }
+    }
+  } catch (error) {
+    console.error(error instanceof SessionCapError ? error.message : `ambition benchmark: ${error.message}`);
+    process.exitCode = 2;
+  }
+}

@@ -52,6 +52,10 @@ export function isLiveByDefault(capability: Capability): boolean {
   // declaration — ADR-0028's whole position. Enumerated ids are unbounded, so this is a namespace test and
   // not a list membership.
   if (capability.startsWith("workspace:")) return false;
+  // Nor is any `mcp:<server>/<tool>` (2026-11-30). An MCP server is a program Daddy does not observe, so its
+  // tools count as able to change the machine, and which of the operator's servers a child may start is the
+  // operator's choice. A namespace test for the reason above: the ids are unbounded.
+  if (capability.startsWith("mcp:")) return false;
   return !WITHHELD_BY_DEFAULT.includes(capability);
 }
 

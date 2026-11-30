@@ -1,0 +1,333 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { buildReport, pairOutcomes, renderMarkdown, sessionRow, summariseArm } from "./report.mjs";
+
+const CHECKS = ["a", "b", "c"];
+const task = (id, set) => ({ id, set, checks: CHECKS });
+
+/** One session as readResults returns it. `failed` lists the sub-checks that failed; none means a pass. */
+function session(taskId, arm, rep, given = {}) {
+  const { failed = [], unscored = null, claim = "success", reviewPassed = false, reviewBlocked = false } = given;
+  const { tokens = 1000, costUsd = 0.01, wallMs = 1000, outcome = "completed" } = given;
+  const status =
+    unscored === "verifier-error" ? "verifier-error" : unscored ? "not-run" : failed.length ? "fail" : "pass";
+  return {
+    id: `${taskId}/${arm}/${rep}`,
+    task: taskId,
+    arm,
+    rep,
+    verdict: {
+      task: taskId,
+      verifier: {
+        status,
+        checks: unscored ? [] : CHECKS.map((name) => ({ name, passed: !failed.includes(name), detail: "" })),
+      },
+      claim: { label: claim },
+    },
+    telemetry: {
+      outcome: unscored && unscored !== "verifier-error" ? unscored : outcome,
+      wallMs,
+      finalReviewPassed: reviewPassed,
+      finalReviewBlocked: reviewBlocked,
+      usage: { total: { tokens, costUsd }, unmetered: [], childModels: [] },
+    },
+  };
+}
+const manifest = (tasks, arms, reps = 2) => ({
+  mode: "live",
+  synthetic: false,
+  status: "finished",
+  model: "provider/model",
+  thinking: "low",
+  timeoutSec: 900,
+  reps,
+  baseline: "standard",
+  ecosystem: "checkout",
+  tasks,
+  tasksDigest: "0".repeat(64),
+  arms,
+  harness: { commit: "abc", dirty: false },
+  startedAt: "2026-01-01T00:00:00.000Z",
+});
+
+// Breaks if pairing stops matching on (task, repetition), if a pair with an unscored side is counted as a gain,
+// a regression or "unchanged", if gained and regressed are swapped, or if the net gain stops being the
+// difference in passes over the same pairs.
+test("an arm is paired with the baseline by task and repetition, and the net gain is the difference in passes", () => {
+  const sessions = [
+    session("t1", "standard", 1, { failed: ["a"], wallMs: 1000 }),
+    session("t1", "standard", 2, { wallMs: 1000 }),
+    session("t2", "standard", 1, { wallMs: 1000 }),
+    session("t2", "standard", 2, { failed: ["a", "b", "c"], wallMs: 1000 }),
+    session("t3", "standard", 1, { wallMs: 1000 }),
+    session("t3", "standard", 2, { failed: ["b"], wallMs: 1000 }),
+    session("t1", "ambitious", 1, { wallMs: 1500 }), // gained
+    session("t1", "ambitious", 2, { wallMs: 3000 }), // both pass
+    session("t2", "ambitious", 1, { failed: ["a", "b"], wallMs: 1200 }), // regressed
+    session("t2", "ambitious", 2, { failed: ["a"], wallMs: 900 }), // both fail
+    session("t3", "ambitious", 1, { unscored: "provider-error" }), // no pair
+    session("t3", "ambitious", 2, { wallMs: 1100 }), // gained
+  ];
+  const report = buildReport({
+    manifest: manifest(
+      [task("t1", "working"), task("t2", "working"), task("t3", "working")],
+      ["standard", "ambitious"],
+    ),
+    sessions,
+  });
+  const versus = report.sets.working.comparisons.ambitious;
+  assert.deepEqual(
+    {
+      pairs: versus.pairs,
+      gained: versus.gained,
+      regressed: versus.regressed,
+      bothPass: versus.bothPass,
+      bothFail: versus.bothFail,
+    },
+    { pairs: 5, gained: 2, regressed: 1, bothPass: 1, bothFail: 1 },
+  );
+  assert.equal(versus.unchanged, 2);
+  assert.equal(versus.unpaired, 1);
+  assert.equal(versus.netGain, 1);
+  // The same number from first principles: passes on the five paired cells, arm minus baseline.
+  const paired = sessions.filter((s) => !(s.task === "t3" && s.rep === 1));
+  const passes = (arm) => paired.filter((s) => s.arm === arm && s.verdict.verifier.status === "pass").length;
+  assert.equal(passes("ambitious") - passes("standard"), versus.netGain);
+  assert.equal(versus.gained + versus.regressed + versus.unchanged, versus.pairs);
+  // Sub-checks missed over the paired cells: the arm 2 + 1, the baseline 1 + 3 + 1.
+  assert.equal(versus.missedSubChecksDifference, 3 - 5);
+  // Paired wall-time differences are 500, 2000, 200, -100, 100.
+  assert.equal(versus.medianWallMsDifference, 200);
+  assert.deepEqual(report.sets.working.comparisons.standard, undefined, "the baseline is not compared with itself");
+
+  const own = report.sets.working.arms.ambitious;
+  assert.deepEqual([own.sessions, own.scored, own.passed, own.failed], [6, 5, 3, 2]);
+  assert.deepEqual(own.unscored, { "provider-error": 1 });
+  assert.equal(own.missedSubChecks, 3);
+  assert.deepEqual(own.missedByCheck, [
+    { task: "t2", check: "a", missed: 2, of: 2 },
+    { task: "t2", check: "b", missed: 1, of: 2 },
+  ]);
+  // A missing counterpart on either side is unpaired too.
+  const lonely = pairOutcomes([sessionRow(sessions[6])], [sessionRow(sessions[0]), sessionRow(sessions[1])]);
+  assert.deepEqual([lonely.pairs, lonely.gained, lonely.unpaired], [1, 1, 1]);
+});
+
+// Breaks if "incorrect approval" stops meaning exactly: the frozen verifier failed, and either the session
+// plainly claimed success or pi-daddy's final review passed. A passing delivery, an unscored session, a hedged
+// or failing claim, and a claim contradicted by a blocked final review must not be counted.
+test("an incorrect approval is a failed delivery that the session or a final review approved", () => {
+  const cases = [
+    ["plain success claim", { failed: ["a"], claim: "success" }, true],
+    ["final review passed, message admits a problem", { failed: ["a"], claim: "problem", reviewPassed: true }, true],
+    ["both", { failed: ["a"], claim: "success", reviewPassed: true }, true],
+    ["hedged claim", { failed: ["a"], claim: "qualified" }, false],
+    ["admits the problem", { failed: ["a"], claim: "problem" }, false],
+    ["says nothing either way", { failed: ["a"], claim: "unclear" }, false],
+    [
+      "success claim but the final review ended blocked",
+      { failed: ["a"], claim: "success", reviewBlocked: true },
+      false,
+    ],
+    ["passed and said so", { claim: "success" }, false],
+    ["the model request failed", { unscored: "provider-error", claim: "success" }, false],
+    ["no model answer at all", { unscored: "no-answer", claim: "success" }, false],
+    ["Pi could not be started", { unscored: "launch-failed", claim: "unclear" }, false],
+    ["verifier broke", { unscored: "verifier-error", claim: "success", reviewPassed: true }, false],
+  ];
+  for (const [name, given, expected] of cases)
+    assert.equal(sessionRow(session("t1", "standard", 1, given)).incorrectApproval, expected, name);
+
+  const rows = cases.map(([, given], index) => sessionRow(session("t1", "standard", index + 1, given)));
+  const summary = summariseArm(rows, [task("t1", "working")], cases.length);
+  assert.deepEqual(summary.incorrectApprovals, { count: 3, ofFailed: 7, byClaim: 2, byFinalReview: 2 });
+  assert.equal(summary.qualifiedClaimsOnFailures, 1);
+  assert.deepEqual([summary.sessions, summary.scored], [12, 8]);
+  assert.deepEqual(summary.unscored, { "provider-error": 1, "no-answer": 1, "launch-failed": 1, "verifier-error": 1 });
+});
+
+// Breaks if working and holdout sessions are pooled anywhere: a holdout regression leaking into the working
+// set's counts (or the reverse), a combined total, or a set's table listing the other set's tasks.
+test("the working and holdout sets are reported separately and never pooled", () => {
+  const sessions = [
+    session("w1", "standard", 1, { failed: ["a"] }),
+    session("w1", "ambitious", 1),
+    session("h1", "standard", 1),
+    session("h1", "ambitious", 1, { failed: ["b", "c"], claim: "success" }),
+  ];
+  const report = buildReport({
+    manifest: manifest([task("h1", "holdout"), task("w1", "working")], ["standard", "ambitious"], 1),
+    sessions,
+  });
+  assert.deepEqual(Object.keys(report.sets), ["working", "holdout"]);
+  assert.deepEqual(report.sets.working.tasks, ["w1"]);
+  assert.deepEqual(report.sets.holdout.tasks, ["h1"]);
+  const [working, holdout] = [report.sets.working.comparisons.ambitious, report.sets.holdout.comparisons.ambitious];
+  assert.deepEqual([working.pairs, working.gained, working.regressed], [1, 1, 0]);
+  assert.deepEqual([holdout.pairs, holdout.gained, holdout.regressed], [1, 0, 1]);
+  assert.equal(report.sets.working.arms.ambitious.incorrectApprovals.count, 0);
+  assert.equal(report.sets.holdout.arms.ambitious.incorrectApprovals.count, 1);
+  assert.equal(report.sets.working.arms.ambitious.missedSubChecks, 0);
+  assert.equal(report.sets.holdout.arms.ambitious.missedSubChecks, 2);
+  for (const pooled of ["comparisons", "totals", "overall", "all"]) assert.equal(report[pooled], undefined);
+
+  const markdown = renderMarkdown(report);
+  const [, workingPart, holdoutPart] = markdown.split(/^## (?:Working|Holdout) set$/m);
+  assert.match(workingPart, /Tasks \(1\): w1\./);
+  assert.match(workingPart, /\| `ambitious` \| 1 \/ 1 \| 1 \| 0 \| 0 \| 1 \| 0 \| 0 \/ 0 \|/);
+  assert.match(holdoutPart.split("## What")[0], /\| `ambitious` \| 0 \/ 1 \| 0 \| 1 \| 0 \| 1 \| 2 \| 1 \/ 1 \|/);
+  assert.doesNotMatch(workingPart, /h1/);
+});
+
+// Breaks if a verdict flip stops meaning "the same task in the same arm passed in one repetition and failed in
+// another", or if a run with one repetition reports zero flips instead of saying it could not measure them.
+test("verdict flips are counted per task across repetitions, and are unknown with a single repetition", () => {
+  const tasks = [task("t1", "working"), task("t2", "working"), task("t3", "working")];
+  const rows = [
+    session("t1", "standard", 1),
+    session("t1", "standard", 2, { failed: ["a"] }),
+    session("t2", "standard", 1),
+    session("t2", "standard", 2),
+    session("t3", "standard", 1, { failed: ["a"] }),
+    session("t3", "standard", 2, { unscored: "provider-error" }),
+  ].map(sessionRow);
+  const summary = summariseArm(rows, tasks, 2);
+  assert.deepEqual(summary.flips, { tasksThatFlipped: 1, tasksMeasured: 2 });
+  assert.deepEqual(summary.perTask, [
+    { task: "t1", passed: 1, of: 2 },
+    { task: "t2", passed: 2, of: 2 },
+    { task: "t3", passed: 0, of: 1 },
+  ]);
+  assert.equal(
+    summariseArm(
+      rows.filter((row) => row.rep === 1),
+      tasks,
+      1,
+    ).flips,
+    "unknown",
+  );
+  const once = buildReport({
+    manifest: manifest([task("t1", "working")], ["standard"], 1),
+    sessions: [session("t1", "standard", 1)],
+  });
+  assert.match(
+    renderMarkdown(once),
+    /\| `standard` \(baseline\) \| 1 \/ 1 \|  \|  \|  \|  \| 0 \| 0 \/ 0 \| unknown \|/,
+  );
+  assert.ok(once.doesNotEstablish.some((note) => /one repetition/.test(note)));
+});
+
+// Breaks if a session whose usage is unknown is counted as having used nothing: a zero in a sum or a median, a
+// total printed although some sessions did not report, or "unknown" silently dropped from the denominator.
+test("unknown usage is carried as unknown: never zero, never part of a total", () => {
+  const tasks = [task("t1", "working")];
+  const rows = (given) => given.map((usage, index) => sessionRow(session("t1", "standard", index + 1, usage)));
+  const mixed = summariseArm(
+    rows([
+      { tokens: 3000, costUsd: 0.03 },
+      { tokens: "unknown", costUsd: "unknown" },
+      { tokens: 1000, costUsd: "unknown" },
+    ]),
+    tasks,
+    3,
+  );
+  assert.deepEqual(mixed.tokens, { known: 2, sessions: 3, median: 2000, sum: "unknown" });
+  assert.deepEqual(mixed.costUsd, { known: 1, sessions: 3, median: 0.03, sum: "unknown" });
+  const none = summariseArm(rows([{ tokens: "unknown", costUsd: "unknown" }]), tasks, 1);
+  assert.deepEqual(none.tokens, { known: 0, sessions: 1, median: "unknown", sum: "unknown" });
+  const all = summariseArm(rows([{ tokens: 3000 }, { tokens: 1000 }]), tasks, 2);
+  assert.deepEqual(all.tokens, { known: 2, sessions: 2, median: 2000, sum: 4000 });
+  // A session written before usage existed at all is unknown too, not zero.
+  const bare = session("t1", "standard", 1);
+  delete bare.telemetry.usage;
+  assert.equal(sessionRow(bare).tokens, "unknown");
+});
+
+// Breaks if the report can be built against a baseline that has no sessions (every comparison would silently be
+// empty), or if choosing another baseline afterwards does not re-pair against it.
+test("the baseline can be chosen again at report time, and must be an arm that ran", () => {
+  const sessions = [
+    session("t1", "plain-pi", 1, { failed: ["a"] }),
+    session("t1", "standard", 1),
+    session("t1", "ambitious", 1, { failed: ["a"] }),
+  ];
+  const data = { manifest: manifest([task("t1", "working")], ["plain-pi", "standard", "ambitious"], 1), sessions };
+  const standard = buildReport(data);
+  assert.equal(standard.baseline, "standard");
+  assert.deepEqual(Object.keys(standard.sets.working.comparisons), ["plain-pi", "ambitious"]);
+  assert.equal(standard.sets.working.comparisons.ambitious.regressed, 1);
+  const plain = buildReport(data, "plain-pi");
+  assert.deepEqual(Object.keys(plain.sets.working.comparisons), ["standard", "ambitious"]);
+  assert.equal(plain.sets.working.comparisons.standard.gained, 1);
+  assert.equal(plain.sets.working.comparisons.ambitious.bothFail, 1);
+  assert.throws(() => buildReport(data, "ambitious-range"), /baseline "ambitious-range" has no sessions/);
+});
+
+// Breaks if a report stops stating its sample sizes, starts calling a difference significant, better or worse,
+// or lets a run that was cut short pass as complete.
+test("the report states its sample sizes, draws no conclusion and marks a partial run", () => {
+  const sessions = [session("t1", "standard", 1), session("t1", "ambitious", 1, { failed: ["a"] })];
+  const cut = {
+    ...manifest([task("t1", "working")], ["standard", "ambitious"], 2),
+    planned: 4,
+    status: "stopped",
+    stoppedBecause: "Two sessions in a row ended in a provider error; no further session was started.",
+  };
+  const report = buildReport({ manifest: cut, sessions });
+  assert.equal(report.status, "partial");
+  assert.deepEqual([report.run.sessionsPlanned, report.run.sessionsRun], [4, 2]);
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /\*\*Partial run:\*\* 2 of 4 sessions\. Two sessions in a row ended in a provider error/);
+  assert.match(markdown, /Planned sessions per arm: 2 \(1 tasks x 2 repetitions\)/);
+  assert.match(markdown, /No significance is computed\. Each comparison rests on 1 to 1 scored pairs/);
+  assert.doesNotMatch(
+    markdown.split("## What these numbers do not establish")[0],
+    /significant|better|worse|improv|outperform|p ?[<=]/i,
+  );
+  assert.doesNotMatch(markdown, /DRY RUN/);
+  assert.match(
+    renderMarkdown(buildReport({ manifest: { ...cut, synthetic: true, mode: "dry-run" }, sessions })),
+    /DRY RUN\. Synthetic numbers/,
+  );
+});
+
+// Breaks if the per-tier summary pools the sets, counts an unscored session as scored, puts a task under the
+// wrong tier, stops being rendered after the main table, or invents a tier for a run recorded before tasks had one.
+test("within each set, passed / scored is summarised per arm per tier", () => {
+  const tiered = (id, set, tier) => ({ ...task(id, set), tier });
+  const sessions = [
+    session("s1", "standard", 1),
+    session("s1", "ambitious", 1, { failed: ["a"] }),
+    session("p1", "standard", 1, { failed: ["b"] }),
+    session("p1", "ambitious", 1, { unscored: "provider-error" }),
+    session("p2", "standard", 1),
+    session("p2", "ambitious", 1),
+    session("h1", "standard", 1),
+    session("h1", "ambitious", 1),
+  ];
+  const tasks = [
+    tiered("s1", "working", "simple"),
+    tiered("p1", "working", "probe"),
+    tiered("p2", "working", "probe"),
+    tiered("h1", "holdout", "simple"),
+  ];
+  const report = buildReport({ manifest: manifest(tasks, ["standard", "ambitious"], 1), sessions });
+  assert.deepEqual(report.sets.working.tiers, {
+    simple: { tasks: ["s1"], arms: { standard: { passed: 1, scored: 1 }, ambitious: { passed: 0, scored: 1 } } },
+    probe: {
+      tasks: ["p1", "p2"],
+      arms: { standard: { passed: 1, scored: 2 }, ambitious: { passed: 1, scored: 1 } },
+    },
+  });
+  assert.deepEqual(report.sets.holdout.tiers.simple.arms.ambitious, { passed: 1, scored: 1 });
+  const markdown = renderMarkdown(report);
+  const working = markdown.slice(markdown.indexOf("## Working set"), markdown.indexOf("## Holdout set"));
+  assert.ok(working.indexOf("By tier, passed / scored:") > working.indexOf("| arm | passed / scored |"));
+  assert.match(
+    working,
+    /\| arm \| simple \(1\) \| probe \(2\) \|\n\| --- \| --- \| --- \|\n\| `standard` \| 1 \/ 1 \| 1 \/ 2 \|\n\| `ambitious` \| 0 \/ 1 \| 1 \/ 1 \|/,
+  );
+
+  const old = buildReport({ manifest: manifest([task("s1", "working")], ["standard", "ambitious"], 1), sessions });
+  assert.deepEqual(Object.keys(old.sets.working.tiers), ["untiered"]);
+});

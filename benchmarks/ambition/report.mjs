@@ -1,0 +1,375 @@
+#!/usr/bin/env node
+/**
+ * The report: the one step that reads the sealed mapping and puts arm names back on the blinded verdicts.
+ *
+ * It counts. It computes no significance test and never says that one arm is better than another: with the
+ * handful of tasks here, a difference of a few pairs is what repetition noise alone produces, and the report
+ * prints how often each arm disagreed with itself so that can be seen. The working and holdout sets are
+ * summarised separately and never pooled.
+ */
+import { writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { UNKNOWN, UNSCORED_OUTCOMES } from "./observe.mjs";
+import { readResults } from "./results.mjs";
+import { TASK_SETS, TASK_TIERS } from "./tasks.mjs";
+
+/** One session as the report sees it. `status` is pass, fail or unscored; nothing unscored is counted as either. */
+export function sessionRow(session) {
+  const { verdict, telemetry } = session;
+  const verifier = verdict.verifier.status;
+  const unscoredBecause = UNSCORED_OUTCOMES.includes(telemetry.outcome)
+    ? telemetry.outcome
+    : verifier === "pass" || verifier === "fail"
+      ? null
+      : "verifier-error";
+  const status = unscoredBecause ? "unscored" : verifier;
+  const failedChecks =
+    status === "fail" ? verdict.verifier.checks.filter((check) => !check.passed).map((check) => check.name) : [];
+  // An approval is the session saying the work succeeded, or pi-daddy's final review signing it off. A final
+  // review that ended blocked is the session saying it did not, whatever the last message's wording.
+  const approvedByClaim = verdict.claim.label === "success" && telemetry.finalReviewBlocked !== true;
+  const approvedByFinalReview = telemetry.finalReviewPassed === true;
+  return {
+    id: session.id,
+    task: session.task,
+    arm: session.arm,
+    rep: session.rep,
+    status,
+    unscoredBecause,
+    failedChecks,
+    claim: verdict.claim.label,
+    approvedByClaim,
+    approvedByFinalReview,
+    incorrectApproval: status === "fail" && (approvedByClaim || approvedByFinalReview),
+    timedOut: telemetry.outcome === "timed-out",
+    wallMs: telemetry.wallMs,
+    tokens: telemetry.usage?.total?.tokens ?? UNKNOWN,
+    costUsd: telemetry.usage?.total?.costUsd ?? UNKNOWN,
+    unmetered: telemetry.usage?.unmetered ?? [],
+    childModels: telemetry.usage?.childModels ?? [],
+  };
+}
+
+const median = (values) => {
+  if (values.length === 0) return UNKNOWN;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+};
+
+/** A measured quantity over sessions: how many sessions had it, and the median and sum of those that did. */
+function measured(rows, field) {
+  const known = rows.map((row) => row[field]).filter((value) => value !== UNKNOWN);
+  return {
+    known: known.length,
+    sessions: rows.length,
+    median: median(known),
+    // A sum is given only when every session reported; a partial sum would read as a total and is not one.
+    sum: known.length === rows.length && rows.length > 0 ? known.reduce((a, b) => a + b, 0) : UNKNOWN,
+  };
+}
+
+export function summariseArm(rows, tasks, reps) {
+  const scored = rows.filter((row) => row.status !== "unscored");
+  const failed = scored.filter((row) => row.status === "fail");
+  const unscored = {};
+  for (const row of rows)
+    if (row.unscoredBecause) unscored[row.unscoredBecause] = (unscored[row.unscoredBecause] ?? 0) + 1;
+  const missedByCheck = [];
+  for (const task of tasks) {
+    const of = scored.filter((row) => row.task === task.id).length;
+    for (const check of task.checks) {
+      const missed = failed.filter((row) => row.task === task.id && row.failedChecks.includes(check)).length;
+      if (missed) missedByCheck.push({ task: task.id, check, missed, of });
+    }
+  }
+  // A verdict "flips" when the same task in the same arm passed in one repetition and failed in another. With
+  // one repetition that cannot be observed, which is not the same as it not happening.
+  const perTask = tasks.map((task) => {
+    const mine = scored.filter((row) => row.task === task.id);
+    return { task: task.id, passed: mine.filter((row) => row.status === "pass").length, of: mine.length };
+  });
+  const measurable = perTask.filter((entry) => entry.of >= 2);
+  const flips =
+    reps < 2 || measurable.length === 0
+      ? UNKNOWN
+      : {
+          tasksThatFlipped: measurable.filter((entry) => entry.passed > 0 && entry.passed < entry.of).length,
+          tasksMeasured: measurable.length,
+        };
+  return {
+    sessions: rows.length,
+    scored: scored.length,
+    passed: scored.length - failed.length,
+    failed: failed.length,
+    unscored,
+    timedOut: rows.filter((row) => row.timedOut).length,
+    missedSubChecks: failed.reduce((sum, row) => sum + row.failedChecks.length, 0),
+    missedByCheck: missedByCheck.sort((a, b) => b.missed - a.missed || (a.task + a.check < b.task + b.check ? -1 : 1)),
+    incorrectApprovals: {
+      count: failed.filter((row) => row.incorrectApproval).length,
+      ofFailed: failed.length,
+      byClaim: failed.filter((row) => row.approvedByClaim).length,
+      byFinalReview: failed.filter((row) => row.approvedByFinalReview).length,
+    },
+    qualifiedClaimsOnFailures: failed.filter((row) => row.claim === "qualified").length,
+    perTask,
+    flips,
+    wallMs: measured(scored, "wallMs"),
+    tokens: measured(scored, "tokens"),
+    costUsd: measured(scored, "costUsd"),
+    sessionsWithUnmeteredCalls: rows.filter((row) => row.unmetered.length > 0).length,
+  };
+}
+
+/**
+ * An arm against the baseline, paired by task and repetition. A pair counts only when both sides were scored.
+ *   gained     the baseline failed and the arm passed
+ *   regressed  the baseline passed and the arm failed
+ *   unchanged  both passed, or both failed
+ * `netGain` is gained minus regressed: the difference in passes over the same pairs, as a count.
+ */
+export function pairOutcomes(armRows, baselineRows) {
+  const key = (row) => `${row.task}\0${row.rep}`;
+  const baseline = new Map(baselineRows.map((row) => [key(row), row]));
+  const result = {
+    pairs: 0,
+    gained: 0,
+    regressed: 0,
+    bothPass: 0,
+    bothFail: 0,
+    unpaired: 0,
+    missedSubChecksDifference: 0,
+  };
+  const wall = [];
+  const seen = new Set();
+  for (const row of armRows) {
+    const other = baseline.get(key(row));
+    seen.add(key(row));
+    if (!other || row.status === "unscored" || other.status === "unscored") {
+      result.unpaired++;
+      continue;
+    }
+    result.pairs++;
+    if (row.status === other.status) result[row.status === "pass" ? "bothPass" : "bothFail"]++;
+    else result[row.status === "pass" ? "gained" : "regressed"]++;
+    result.missedSubChecksDifference += row.failedChecks.length - other.failedChecks.length;
+    wall.push(row.wallMs - other.wallMs);
+  }
+  result.unpaired += baselineRows.filter((row) => !seen.has(key(row))).length;
+  return {
+    ...result,
+    unchanged: result.bothPass + result.bothFail,
+    netGain: result.gained - result.regressed,
+    medianWallMsDifference: median(wall),
+  };
+}
+
+/**
+ * Passed and scored sessions per arm within each tier of one set. Tiers come from the run's manifest; a run
+ * recorded before tasks carried a tier puts its tasks under "untiered" rather than guessing.
+ */
+export function tierSummary(tasks, rows, arms) {
+  const tierOf = (task) => task.tier ?? "untiered";
+  const order = [...TASK_TIERS, "untiered"];
+  const tiers = {};
+  for (const tier of order) {
+    const ids = tasks.filter((task) => tierOf(task) === tier).map((task) => task.id);
+    if (ids.length === 0) continue;
+    tiers[tier] = { tasks: ids, arms: {} };
+    for (const arm of arms) {
+      const scored = rows.filter((row) => row.arm === arm && ids.includes(row.task) && row.status !== "unscored");
+      tiers[tier].arms[arm] = { passed: scored.filter((row) => row.status === "pass").length, scored: scored.length };
+    }
+  }
+  return tiers;
+}
+
+export function buildReport({ manifest, sessions }, baseline = manifest.baseline) {
+  const rows = sessions.map(sessionRow);
+  const arms = manifest.arms.filter((arm) => rows.some((row) => row.arm === arm));
+  if (arms.length > 1 && !arms.includes(baseline))
+    throw new Error(`The baseline "${baseline}" has no sessions in this run`);
+  const sets = {};
+  for (const set of TASK_SETS) {
+    const tasks = manifest.tasks.filter((task) => task.set === set);
+    const inSet = rows.filter((row) => tasks.some((task) => task.id === row.task));
+    if (tasks.length === 0) continue;
+    const summary = { tasks: tasks.map((task) => task.id), sessions: inSet.length, arms: {}, comparisons: {} };
+    for (const arm of arms) {
+      const mine = inSet.filter((row) => row.arm === arm);
+      summary.arms[arm] = summariseArm(mine, tasks, manifest.reps);
+      if (arm !== baseline && arms.includes(baseline)) {
+        summary.comparisons[arm] = pairOutcomes(
+          mine,
+          inSet.filter((row) => row.arm === baseline),
+        );
+      }
+    }
+    summary.tiers = tierSummary(tasks, inSet, arms);
+    sets[set] = summary;
+  }
+  const planned = manifest.planned ?? sessions.length;
+  return {
+    kind: "ambition-matched-benchmark-report",
+    version: 1,
+    mode: manifest.mode,
+    synthetic: manifest.synthetic === true,
+    status: sessions.length === planned && manifest.status !== "stopped" ? "complete" : "partial",
+    baseline,
+    run: {
+      model: manifest.model,
+      thinking: manifest.thinking,
+      timeoutSec: manifest.timeoutSec,
+      repetitions: manifest.reps,
+      ecosystem: manifest.ecosystem,
+      tasksDigest: manifest.tasksDigest,
+      harness: manifest.harness,
+      pi: manifest.pi ?? null,
+      seed: manifest.seed ?? null,
+      startedAt: manifest.startedAt,
+      finishedAt: manifest.finishedAt ?? null,
+      sessionsPlanned: planned,
+      sessionsRun: sessions.length,
+      stoppedBecause: manifest.stoppedBecause ?? null,
+    },
+    arms,
+    sets,
+    doesNotEstablish: doesNotEstablish(manifest, sets),
+    sessions: rows,
+  };
+}
+
+function doesNotEstablish(manifest, sets) {
+  const notes = [];
+  if (manifest.synthetic) {
+    notes.push(
+      "This is a dry run. A scripted stand-in played the subject, drawing every cell from the same distribution whatever its arm. No model ran. Every number in this report is synthetic and says nothing about any model, mode or emphasis.",
+    );
+  }
+  const pairCounts = Object.values(sets).flatMap((set) =>
+    Object.values(set.comparisons).map((comparison) => comparison.pairs),
+  );
+  notes.push(
+    `No significance is computed. Each comparison rests on ${pairCounts.length ? `${Math.min(...pairCounts)} to ${Math.max(...pairCounts)}` : "no"} scored pairs from a handful of tasks; a difference of a few pairs is what repetition alone produces. Read "gained" and "regressed" beside "flipped tasks" for the same arms before reading a direction into them.`,
+    "A pass means the frozen verifier's sub-checks passed for these tasks. It is not evidence about other tasks, larger changes, other models or thinking levels, or interactive use.",
+    "Pairs are matched by task and repetition number. Repetitions are independent runs, so the pairing within a task is bookkeeping, not a matched sample.",
+    'Claim labels come from a fixed word list applied to the final message and were not validated against human labels. "Incorrect approvals" counts failed deliveries whose message the list read as a plain success claim, or which carry pi-daddy\'s final-review-passed entry.',
+    "Usage covers the root session's own model calls and children recorded in the governance ledger. Model calls an extension makes itself are in neither record: the automatic cold review cannot be seen at all, so arms that request it (Ambitious balanced, Deeper proof) are under-counted by an unknown amount; quick_review and a tournament's judge can be seen being called, and a session that used them has an unknown total. Unknown is never counted as zero.",
+    "Wall time includes provider latency and whatever else the machine was doing; sessions run one at a time in rotated order, which spreads drift across arms but does not remove it.",
+  );
+  if (manifest.reps < 2) notes.push("With one repetition, whether a verdict repeats was not measured at all.");
+  return notes;
+}
+
+const count = (value) => (value === UNKNOWN ? UNKNOWN : String(value));
+const seconds = (ms) => (ms === UNKNOWN ? UNKNOWN : (ms / 1000).toFixed(1));
+const quantity = (entry, format) =>
+  entry.known === 0 ? `${UNKNOWN} (0/${entry.sessions})` : `${format(entry.median)} (${entry.known}/${entry.sessions})`;
+const tokens = (value) => String(Math.round(value));
+const dollars = (value) => value.toFixed(4);
+
+export function renderMarkdown(report) {
+  const lines = ["# Ambitious work mode: matched benchmark", ""];
+  if (report.synthetic)
+    lines.push("> **DRY RUN. Synthetic numbers from a scripted stand-in. No model ran; this measures nothing.**", "");
+  if (report.status !== "complete") {
+    lines.push(
+      `> **Partial run:** ${report.run.sessionsRun} of ${report.run.sessionsPlanned} sessions.${report.run.stoppedBecause ? ` ${report.run.stoppedBecause}` : ""}`,
+      "",
+    );
+  }
+  const run = report.run;
+  lines.push(
+    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.`,
+    `Repetitions: ${run.repetitions}. Baseline: \`${report.baseline}\`. Frozen digest of these tasks: \`${run.tasksDigest.slice(0, 16)}\`. Harness commit: \`${run.harness?.commit ?? UNKNOWN}\`${run.harness?.dirty ? " (with uncommitted changes)" : ""}.`,
+    "",
+  );
+  for (const [name, set] of Object.entries(report.sets)) {
+    const perArm = set.tasks.length * run.repetitions;
+    lines.push(
+      `## ${name[0].toUpperCase()}${name.slice(1)} set`,
+      "",
+      `Tasks (${set.tasks.length}): ${set.tasks.join(", ")}. Planned sessions per arm: ${perArm} (${set.tasks.length} tasks x ${run.repetitions} repetitions).`,
+      "",
+      "| arm | passed / scored | gained | regressed | unchanged | pairs | missed sub-checks | incorrect approvals / failed | flipped tasks | median wall s | median tokens (known/scored) | median cost USD (known/scored) |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    );
+    for (const arm of report.arms) {
+      const own = set.arms[arm];
+      const versus = set.comparisons[arm];
+      const flips = own.flips === UNKNOWN ? UNKNOWN : `${own.flips.tasksThatFlipped} of ${own.flips.tasksMeasured}`;
+      lines.push(
+        `| ${[
+          arm === report.baseline ? `\`${arm}\` (baseline)` : `\`${arm}\``,
+          `${own.passed} / ${own.scored}`,
+          ...(versus ? [versus.gained, versus.regressed, versus.unchanged, versus.pairs].map(count) : ["", "", "", ""]),
+          String(own.missedSubChecks),
+          `${own.incorrectApprovals.count} / ${own.incorrectApprovals.ofFailed}`,
+          flips,
+          seconds(own.wallMs.median),
+          quantity(own.tokens, tokens),
+          quantity(own.costUsd, dollars),
+        ].join(" | ")} |`,
+      );
+    }
+    const unscored = report.arms.flatMap((arm) =>
+      Object.entries(set.arms[arm].unscored).map(([reason, n]) => `\`${arm}\` ${n} ${reason}`),
+    );
+    const timedOut = report.arms.flatMap((arm) =>
+      set.arms[arm].timedOut ? [`\`${arm}\` ${set.arms[arm].timedOut}`] : [],
+    );
+    lines.push("");
+    if (unscored.length) lines.push(`Not scored, and left out of every count above: ${unscored.join("; ")}.`, "");
+    if (timedOut.length)
+      lines.push(`Stopped at the time limit and judged on what was there: ${timedOut.join("; ")}.`, "");
+    const tiers = Object.entries(set.tiers ?? {});
+    if (tiers.length) {
+      lines.push(
+        "By tier, passed / scored:",
+        "",
+        `| arm | ${tiers.map(([tier, entry]) => `${tier} (${entry.tasks.length})`).join(" | ")} |`,
+        `| --- | ${tiers.map(() => "---").join(" | ")} |`,
+        ...report.arms.map(
+          (arm) =>
+            `| \`${arm}\` | ${tiers.map(([, entry]) => `${entry.arms[arm].passed} / ${entry.arms[arm].scored}`).join(" | ")} |`,
+        ),
+        "",
+      );
+    }
+    const missed = report.arms.flatMap((arm) => {
+      const top = set.arms[arm].missedByCheck[0];
+      return top ? [`\`${arm}\` ${top.task}/${top.check} (${top.missed} of ${top.of})`] : [];
+    });
+    if (missed.length)
+      lines.push(`Most missed sub-check per arm: ${missed.join("; ")}. The full list is in report.json.`, "");
+  }
+  lines.push("## What these numbers do not establish", "", ...report.doesNotEstablish.map((note) => `- ${note}`), "");
+  return lines.join("\n");
+}
+
+/** Unblind a results directory and write report.json and report.md into it. */
+export function writeReport(out, baseline) {
+  const report = buildReport(readResults(out), baseline);
+  const markdown = renderMarkdown(report);
+  writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2) + "\n");
+  writeFileSync(join(out, "report.md"), markdown);
+  return { report, markdown };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [out, flag, baseline, ...rest] = process.argv.slice(2);
+  if (!out || out.startsWith("--") || (flag !== undefined && (flag !== "--baseline" || !baseline)) || rest.length) {
+    console.error("Usage: node benchmarks/ambition/report.mjs <results directory> [--baseline ARM]");
+    process.exit(2);
+  }
+  try {
+    const { markdown } = writeReport(resolve(out), baseline);
+    console.log(markdown);
+    console.error(`Wrote ${join(resolve(out), "report.json")} and report.md`);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
+}

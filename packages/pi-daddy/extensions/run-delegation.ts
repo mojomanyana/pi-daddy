@@ -1,4 +1,4 @@
-import { FINAL_REVIEW_ASSIGNMENT, finalReviewAssignment, startIndependentReview } from "./final-review.ts";
+import { finalReviewAssignment, finalReviewTask, startIndependentReview } from "./final-review.ts";
 import {
   claimDelegationOperation,
   existingOperationOutcome,
@@ -737,10 +737,7 @@ export async function runOneDelegation(
   if (assignment)
     args[1] = spec = {
       ...spec,
-      task:
-        spec.task +
-        FINAL_REVIEW_ASSIGNMENT +
-        (assignment.files?.material ?? "File coverage could not be verified. Return VERDICT: UNVERIFIED."),
+      task: spec.task + finalReviewTask(assignment),
     };
   let review: ReturnType<typeof startIndependentReview>;
   const workMode = capturedWorkMode(session);

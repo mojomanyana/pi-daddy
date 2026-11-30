@@ -1,15 +1,10 @@
 import { noteReviewRequest } from "./final-review.ts";
-import { dashboardSummaryDescription } from "../src/products/activity-summary.ts";
 import { operationIdShape, claimDelegationOperation, existingOperationOutcome } from "./delegation-operations.ts";
 import { publicEvidenceCall } from "./public-evidence.ts";
 import { executionEvidenceContent } from "./execution-evidence.ts";
 import { delegationUsage } from "../src/executors/child-usage.ts";
 import { childUsageReport } from "./child-usage-report.ts";
-import {
-  assertDefinitionInputsBeforeAdmission,
-  bindDescribedDefinitions,
-  definitionIdDescription,
-} from "./definition-describe.ts";
+import { assertDefinitionInputsBeforeAdmission, bindDescribedDefinitions } from "./definition-describe.ts";
 /**
  * `delegate_chain` — a governed sequential pipeline, planned and gated as one unit (ADR-0033).
  *
@@ -60,6 +55,7 @@ import {
 import { newExecutionId } from "../src/kernel/execution-id.ts";
 import { planChain, type GateRequest } from "./chain-plan.ts";
 import { contextShape } from "./context-shape.ts";
+import { accessShape, thinkingShape } from "./schema-enum.ts";
 import { preflightModel, runtimePairUnavailable } from "../src/kernel/model-preflight.ts";
 import { resolveDefinitionRuntime } from "./definition-runtime.ts";
 import { assertDelegationAuthority } from "./delegation-authority.ts";
@@ -88,10 +84,12 @@ function mergeGateOutcomes(outcomes: readonly ApprovalOutcome[]): ApprovalOutcom
 }
 
 export function registerChainTool(pi: ExtensionAPI, session: GrantsSession): void {
+  // Each step repeats `delegate`'s fields; `delegate` is active whenever this tool is, so the per-field
+  // explanations live there once (measured 2026-11-30). `task` and `agent` stay described: they differ here.
   const stepShape = Type.Object({
-    operation_id: operationIdShape(),
-    definitionId: Type.Optional(Type.String({ description: definitionIdDescription })),
-    dashboardSummary: Type.Optional(Type.String({ maxLength: 160, description: dashboardSummaryDescription })),
+    operation_id: operationIdShape({ described: false }),
+    definitionId: Type.Optional(Type.String()),
+    dashboardSummary: Type.Optional(Type.String({ maxLength: 160 })),
     task: Type.String({
       description:
         `What this step should do. Write ${PLACEHOLDER} where the previous step's output belongs; if you omit it, ` +
@@ -102,18 +100,13 @@ export function registerChainTool(pi: ExtensionAPI, session: GrantsSession): voi
     ),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Capabilities, when no 'agent' fits." })),
     model: Type.Optional(Type.String({ description: "Model as provider/id. Defaults to this session's." })),
-    thinking: Type.Optional(
-      Type.Union(
-        ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((level) => Type.Literal(level)),
-        { description: "Requested Pi thinking level; unsupported model/level combinations fail in the child." },
-      ),
-    ),
-    context: Type.Optional(contextShape()),
+    thinking: thinkingShape(),
+    context: Type.Optional(contextShape({ described: false })),
     correlation: Type.Optional(correlationShape()),
     workspace: Type.Optional(
       Type.Object({
         workspace_id: Type.String(),
-        access: Type.Union([Type.Literal("read"), Type.Literal("write")]),
+        access: accessShape(),
       }),
     ),
   });
@@ -131,12 +124,11 @@ export function registerChainTool(pi: ExtensionAPI, session: GrantsSession): voi
     label: "Delegate a chain of sub-agents (governed, sequential)",
     defaultActive: false,
     description:
-      "Run sub-agents ONE AFTER ANOTHER, each receiving the previous one's output. Use this when a step needs " +
-      "what an earlier step produced — a decision feeding a design feeding an implementation. Use `delegate_all` " +
-      "instead when the tasks are independent and can run at the same time, and `delegate` for a single child. " +
-      `At most ${MAX_CHAIN_STEPS} steps, each spending one unit of the session's fan-out budget. Every step is ` +
-      "governed exactly as a single `delegate` is: it holds only what you grant it, and you cannot grant what you " +
-      "do not hold. A failed step ABORTS the rest, and you still receive everything that completed.",
+      "Run sub-agents ONE AFTER ANOTHER, each receiving the previous one's output, when a step needs what an " +
+      "earlier one produced (decision, then design, then implementation). Use `delegate_all` for independent " +
+      `tasks and \`delegate\` for one child. At most ${MAX_CHAIN_STEPS} steps, each spending one fan-out unit. ` +
+      "Each step is governed as a single `delegate` is and takes its fields, explained there. A failed step ABORTS " +
+      "the rest; you still receive what completed.",
     parameters: params,
     async execute(_toolCallId, args, signal, onUpdate, ctx) {
       // A step that throws stops the chain; the steps that ran are reported through Pi's tool_result hook.

@@ -7,6 +7,7 @@
  * guard exists to defend — every wiring bug this package has had lived in that file.
  */
 
+import { ENV_CHILD_MCP } from "../src/kernel/env-names.ts";
 import { discoverSkillPackages } from "../src/kernel/skill-packages.ts";
 import { applyInit, GITIGNORE_REINCLUDE_LINES, planInit, settingsIgnoredByGit } from "../src/governance/init.ts";
 import { PI_PROJECT_DIR } from "../src/kernel/project-paths.ts";
@@ -198,6 +199,16 @@ async function runOwnedInit(
       `  ROUTABLE WORKSPACES, listed and NOT granted: ${plan.routableWorkspaces.join(", ")}`,
       `    routing a child to one needs its id in the grant (ADR-0035); add the ones this project may use to ` +
         `${plan.settingsPath}. Which worktree a child starts in is not something a package can declare for you.`,
+    );
+  }
+  // MCP tools are listed and never granted either (2026-11-30): which of the operator's own servers a
+  // sub-agent may start is not something a definition can decide by declaring it.
+  const declaredMcp = [...new Set(plan.skills.flatMap((s) => s.ceiling.filter((c) => c.startsWith("mcp:"))))].sort();
+  if (declaredMcp.length > 0) {
+    lines.push(
+      `  MCP TOOLS, listed and NOT granted: ${declaredMcp.join(", ")}`,
+      `    a sub-agent is given one only when its id and the definition's agent: id are in the grant and ` +
+        `${ENV_CHILD_MCP}=1; add the ones this project may use to ${plan.settingsPath} yourself.`,
     );
   }
   const settingsIgnored = await settingsIgnoredByGit(plan.settingsPath);

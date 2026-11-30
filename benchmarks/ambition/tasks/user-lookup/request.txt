@@ -1,0 +1,1 @@
+findUsers in users.cjs takes forever on real data (about 50k users and 50k ids). Make it fast, well under a second at that size. Other modules import from users.cjs, so don't break them.

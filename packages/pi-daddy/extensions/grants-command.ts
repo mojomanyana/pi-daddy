@@ -51,6 +51,11 @@ export interface GrantsCommandContext {
   advisor?: unknown;
   /** ADR-0042: which ids this session pinned, so a routing refusal is discoverable before it happens. */
   workspacePin?: ReadonlyMap<string, string>;
+  /**
+   * MCP tools for sub-agents (2026-11-30): the switch and the servers this session pinned, as one line. Absent
+   * when the session never mentions MCP, so its `/grants` is what it was.
+   */
+  mcpSummary?: string;
   /** Registry ids this machine has never accepted: present, not routable, and worth naming (rule 8). */
   unacceptedWorkspaces?: readonly string[];
   /** Accept the registry's current ids. Injected, so this diagnostic does not become a governance path. */
@@ -131,6 +136,7 @@ export const grantsCommand = {
       ownGrant,
       executor,
       workspacePin,
+      mcpSummary,
       unacceptedWorkspaces,
       observed,
       depth,
@@ -509,6 +515,9 @@ export const grantsCommand = {
             }`,
           ]
         : []),
+      // The MCP pin is a precondition for delivering an `mcp:` capability, so it is named here for the reason
+      // the workspace pin is: a refusal should be discoverable before it happens.
+      ...(mcpSummary ? [`  mcp        ${mcpSummary}`] : []),
       // Rule 8's loud half again. The catalog fails soft on an unreadable registry, which is right, and used
       // to discard the reason with it, which was not: one malformed entry removed every workspace from this
       // screen, from the catalog and from `init`, and an operator saw an empty list identical to the one a

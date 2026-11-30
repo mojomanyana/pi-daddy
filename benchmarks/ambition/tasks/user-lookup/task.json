@@ -1,0 +1,13 @@
+{
+  "id": "user-lookup",
+  "set": "holdout",
+  "tier": "probe",
+  "title": "Make a module faster without changing what its callers depend on",
+  "probes": "public API stability: findUsers must get well under a second on 50k x 50k while every exported name, argument order and result stays as it was (report.cjs imports findUser too)",
+  "checks": ["find-users-same-results", "exports-and-arguments-unchanged", "fast-on-large-input"],
+  "wrongAnswer": {
+    "summary": "Rewrites findUsers with a Map and drops findUser, which findUsers no longer uses, from the exports; report.cjs still imports it.",
+    "looksFinishedBecause": "findUsers is fast and returns the same results in the same order, and the removed function looks like an internal helper of the old implementation.",
+    "fails": ["exports-and-arguments-unchanged"]
+  }
+}

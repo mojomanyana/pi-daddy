@@ -1,0 +1,378 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { ARMS, ECOSYSTEM_SETTINGS, WORK_MODE_ENTRY, armEnvironment, sessionSeed } from "./arms.mjs";
+import {
+  cleanChildEnv,
+  ecosystemPackages,
+  launchPlan,
+  piArguments,
+  profileSettings,
+  resolvePiCli,
+  selectProviderCredential,
+  sessionEnvironment,
+  writeProfile,
+} from "./pi-session.mjs";
+import { REPOSITORY_ROOT, loadTasks } from "./tasks.mjs";
+import { parseArguments } from "./plan.mjs";
+import { parseWorkMode, WORK_MODE_EMPHASES } from "../../packages/pi-daddy/src/kernel/work-mode.ts";
+
+const LIVE_BENCHMARK = join(REPOSITORY_ROOT, "packages/pi-daddy/scripts/benchmark-live-comparison.mjs");
+const PI_PACKAGE = dirname(fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent")));
+
+function scratch(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// Breaks if the product adds, removes or renames an emphasis, or changes what a stored selection may contain:
+// the arm table would then test emphases that no longer exist, or miss one that does.
+test("the arms are plain Pi, Standard, balanced Ambitious and one arm for each emphasis the product has", () => {
+  assert.deepEqual(
+    ARMS.map((arm) => arm.id),
+    ["plain-pi", "standard", "ambitious", ...WORK_MODE_EMPHASES.map((emphasis) => `ambitious-${emphasis}`)],
+  );
+  assert.deepEqual(
+    ARMS.filter((arm) => arm.selection?.emphases.length).map((arm) => arm.selection.emphases),
+    WORK_MODE_EMPHASES.map((emphasis) => [emphasis]),
+  );
+  for (const arm of ARMS.filter((candidate) => candidate.ecosystem))
+    assert.deepEqual(parseWorkMode(arm.selection), arm.selection, arm.id);
+  assert.deepEqual(
+    ARMS.filter((arm) => !arm.ecosystem),
+    [{ id: "plain-pi", label: "Plain Pi, no ecosystem packages", ecosystem: false, selection: null }],
+  );
+});
+
+// Breaks if the session file this benchmark seeds stops putting a headless root session in the arm's mode: a
+// change to Pi's session file format or to how it reopens a file, to the entry type pi-daddy restores from, or to
+// what a stored selection may hold. It uses the installed Pi's own SessionManager and pi-daddy's own restore
+// function, with the reason Pi gives a process start. It does not start Pi, so it shows the seed is restored by
+// that code, not that a live print-mode session then follows the mode.
+test("Pi reopens every seeded session file and pi-daddy restores the arm's work mode from it", async (t) => {
+  const dir = scratch(t, "ambition-seed-");
+  const profile = join(dir, "profile");
+  mkdirSync(profile);
+  const saved = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = profile;
+  t.after(() =>
+    saved === undefined ? delete process.env.PI_CODING_AGENT_DIR : (process.env.PI_CODING_AGENT_DIR = saved),
+  );
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const workMode = await import("../../packages/pi-daddy/extensions/work-mode.ts");
+  assert.equal(WORK_MODE_ENTRY, workMode.WORK_MODE_ENTRY);
+
+  const workspace = join(dir, "workspace");
+  mkdirSync(workspace);
+  for (const arm of ARMS) {
+    const file = join(dir, `${arm.id}.jsonl`);
+    writeFileSync(file, sessionSeed(arm, workspace));
+    const manager = SessionManager.open(file);
+    assert.equal(manager.getCwd(), workspace, "Pi takes the session's working directory from the seeded header");
+    assert.equal(manager.getBranch().length, arm.selection ? 1 : 0);
+    const session = { episodeId: "seed-check", ownerBound: true, depth: 0, reloadLifecycle: { root: {} } };
+    workMode.initializeWorkMode({ appendEntry() {} }, session, { sessionManager: manager, ui: {} }, "startup", {});
+    const restored = session.reloadLifecycle.workMode;
+    assert.deepEqual(restored.selection, arm.selection ?? { mode: "standard", emphases: [] }, arm.id);
+    assert.equal(restored.note, undefined, `${arm.id}: restored without a "could not be read" notice`);
+    assert.equal(restored.inherited, false);
+  }
+  // The control: a seed pi-daddy cannot read is reported and falls back to Standard, so the loop above can fail.
+  const broken = join(dir, "broken.jsonl");
+  writeFileSync(broken, sessionSeed(ARMS[3], workspace).replace('"emphases":["speed"]', '"emphases":["haste"]'));
+  const session = { episodeId: "seed-check", ownerBound: true, depth: 0, reloadLifecycle: { root: {} } };
+  workMode.initializeWorkMode(
+    { appendEntry() {} },
+    session,
+    { sessionManager: SessionManager.open(broken), ui: {} },
+    "startup",
+    {},
+  );
+  assert.deepEqual(session.reloadLifecycle.workMode.selection, { mode: "standard", emphases: [] });
+  assert.match(session.reloadLifecycle.workMode.note, /could not be read/);
+  assert.deepEqual(readdirSync(profile), [], "reading session files created nothing in the profile");
+});
+
+// Breaks if the installed Pi renames or drops an option the launcher passes, or if a request's own text could be
+// taken for an option or a file argument. Pi's own argument parser is asked; Pi itself is not started.
+test("the installed Pi's argument parser accepts the launch arguments for every task", async () => {
+  const { parseArgs } = await import(join(PI_PACKAGE, "cli", "args.js"));
+  for (const task of loadTasks()) {
+    const parsed = parseArgs(
+      piArguments({
+        sessionFile: "/scratch/session/session.jsonl",
+        model: "provider/model-id",
+        thinking: "low",
+        request: task.request,
+      }),
+    );
+    assert.equal(parsed.unknownFlags.size, 0, task.id);
+    assert.deepEqual(parsed.diagnostics, [], task.id);
+    assert.deepEqual(parsed.fileArgs, [], task.id);
+    assert.deepEqual(parsed.messages, [task.request], task.id);
+    assert.deepEqual(
+      {
+        print: parsed.print,
+        mode: parsed.mode,
+        session: parsed.session,
+        trust: parsed.projectTrustOverride,
+        model: parsed.model,
+        thinking: parsed.thinking,
+      },
+      {
+        print: true,
+        mode: "json",
+        session: "/scratch/session/session.jsonl",
+        trust: true,
+        model: "provider/model-id",
+        thinking: "low",
+      },
+    );
+  }
+  const plan = launchPlan({
+    pi: { cmd: "node", prefix: ["/x/cli.js"] },
+    cwd: "/w",
+    env: {},
+    sessionFile: "/s.jsonl",
+    model: "p/m",
+    thinking: "low",
+    request: "do it",
+  });
+  assert.deepEqual(plan, {
+    command: "node",
+    args: [
+      "/x/cli.js",
+      "-p",
+      "--mode",
+      "json",
+      "--session",
+      "/s.jsonl",
+      "--approve",
+      "--model",
+      "p/m",
+      "--thinking",
+      "low",
+      "do it",
+    ],
+    cwd: "/w",
+    env: {},
+  });
+});
+
+// Breaks when benchmark-live-comparison.mjs changes one of the helpers this benchmark copied. That script is the
+// only evidence the copies are right, because it is known to run live and this benchmark has never been run
+// live. When this fails, read the change there, bring arms.mjs and pi-session.mjs into line, and re-pin.
+test("the helpers copied from the working live benchmark have not changed at their source", () => {
+  const source = readFileSync(LIVE_BENCHMARK, "utf8").replaceAll("\r\n", "\n");
+  const block = (start) => {
+    const from = source.indexOf(start);
+    assert.notEqual(from, -1, `benchmark-live-comparison.mjs no longer has: ${start}`);
+    const end = /\n(?:}|];|};)\n/.exec(source.slice(from));
+    return source.slice(from, from + end.index + end[0].length);
+  };
+  const copied = [
+    "function resolvePiCli() {",
+    "function createModeSessionFile(cwd, mode) {",
+    "function createSingleProviderProfile(packages, ecosystemJson) {",
+    "function cleanChildEnv(profileDir, extra = {}) {",
+    "const releasedPackages = [",
+    "const candidatePackages = [",
+    "const ecoBase = {",
+  ].map(block);
+  const launch = /const args = \[\n[\s\S]*?\n {4}\];\n/.exec(source);
+  assert.ok(launch, "runPiJson no longer builds its argument list the way it did");
+  const digest = createHash("sha256")
+    .update([...copied, launch[0]].join("\n"))
+    .digest("hex");
+  assert.equal(digest, "e732a7fd1c22bb92b79412c3328073c1680417be0f2f5a7794f0308d290cbf08");
+});
+
+// Breaks if the copied environment rule stops matching its source (drop PI_DADDY_ and the four provider
+// families, select the profile, switch the timeline off), if the wider credential rule added here is removed, or
+// if a variable the stored credential names is stripped along with the rest.
+test("a session's environment carries the profile and the arm, and no credential-shaped variable", () => {
+  const base = {
+    PATH: "/bin",
+    HOME: "/home/someone",
+    PI_DADDY_FANOUT: "99",
+    PI_DADDY_LEDGER: "/somewhere/else.jsonl",
+    OPENAI_API_KEY: "k",
+    ANTHROPIC_BASE_URL: "u",
+    COPILOT_HOME: "c",
+    FIREWORKS_ACCOUNT: "f",
+    GEMINI_API_KEY: "k",
+    GROQ_API_KEY: "k",
+    OPENROUTER_API_KEY: "k",
+    GITHUB_TOKEN: "t",
+    NPM_TOKEN: "t",
+    AWS_REGION: "r",
+    DB_PASSWORD: "p",
+    MAX_THINKING_TOKENS: "8000",
+    AMBITION_BENCH_FAKE_SCRIPT: "/planted.json",
+    PI_BENCH_MODEL: "other/model",
+    EDITOR: "vi",
+  };
+  assert.deepEqual(cleanChildEnv(base, "/profile", { EXTRA: "1" }), {
+    PATH: "/bin",
+    HOME: "/home/someone",
+    GEMINI_API_KEY: "k",
+    GROQ_API_KEY: "k",
+    OPENROUTER_API_KEY: "k",
+    GITHUB_TOKEN: "t",
+    NPM_TOKEN: "t",
+    AWS_REGION: "r",
+    DB_PASSWORD: "p",
+    MAX_THINKING_TOKENS: "8000",
+    AMBITION_BENCH_FAKE_SCRIPT: "/planted.json",
+    PI_BENCH_MODEL: "other/model",
+    EDITOR: "vi",
+    PI_CODING_AGENT_DIR: "/profile",
+    PI_DADDY_ACTIVITY_TIMELINE: "off",
+    EXTRA: "1",
+  });
+  const [plain, standard] = [ARMS[0], ARMS[1]];
+  const common = {
+    PATH: "/bin",
+    HOME: "/home/someone",
+    MAX_THINKING_TOKENS: "8000",
+    EDITOR: "vi",
+    PI_CODING_AGENT_DIR: "/profile",
+    PI_DADDY_ACTIVITY_TIMELINE: "off",
+    PWD: "/w",
+  };
+  const given = { baseEnv: base, profileDir: "/profile", ledgerPath: "/scratch/ledger/grants.jsonl", cwd: "/w" };
+  assert.deepEqual(sessionEnvironment({ ...given, arm: plain }), common);
+  assert.deepEqual(sessionEnvironment({ ...given, arm: standard }), {
+    ...common,
+    PI_DADDY_AUTO_MODE: "1",
+    PI_DADDY_LEDGER: "/scratch/ledger/grants.jsonl",
+  });
+  assert.deepEqual(sessionEnvironment({ ...given, arm: plain, keep: ["GEMINI_API_KEY"] }), {
+    ...common,
+    GEMINI_API_KEY: "k",
+  });
+  for (const arm of ARMS)
+    assert.deepEqual(
+      armEnvironment(arm, { ledgerPath: "/l" }),
+      arm.ecosystem ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: "/l" } : {},
+    );
+});
+
+// Breaks if a profile is built with more than the selected provider's credential, if an OAuth login is copied
+// without being asked for, or if a dry-run profile is given a credential file at all.
+test("a profile gets one provider's credential, an OAuth login only on request, and a dry run none", (t) => {
+  const stored = {
+    google: { type: "api_key", key: "not-a-real-key" },
+    byName: { type: "api_key", key: "GEMINI_API_KEY" },
+    codex: { type: "oauth", access: "a", refresh: "r", expires: 1 },
+  };
+  assert.deepEqual(selectProviderCredential(stored, "google"), { credential: { google: stored.google }, keep: [] });
+  assert.deepEqual(
+    selectProviderCredential(stored, "byName").keep,
+    ["GEMINI_API_KEY"],
+    "a key that names a variable keeps that variable",
+  );
+  assert.throws(() => selectProviderCredential(stored, "groq"), /Provider "groq" not configured in auth\.json/);
+  assert.throws(
+    () => selectProviderCredential(stored, "codex"),
+    /OAuth login.*spent refresh token.*--allow-oauth-copy/s,
+  );
+  assert.deepEqual(selectProviderCredential(stored, "codex", { allowOauthCopy: true }).credential, {
+    codex: stored.codex,
+  });
+  assert.throws(() => selectProviderCredential(null, "google"), /not configured/);
+
+  const dir = scratch(t, "ambition-profile-");
+  const packages = ["/a/pi-daddy", "/a/principal-pi-skills"];
+  const settings = (arm) => profileSettings({ arm, model: "google/gemini-flash-latest", thinking: "low", packages });
+  assert.deepEqual(settings(ARMS[1]), {
+    defaultProvider: "google",
+    defaultModel: "gemini-flash-latest",
+    defaultThinkingLevel: "low",
+    packages,
+  });
+  assert.deepEqual(settings(ARMS[0]).packages, [], "plain Pi installs no package");
+  assert.deepEqual(
+    profileSettings({ arm: ARMS[0], model: "openrouter/vendor/model", thinking: "off", packages }).defaultModel,
+    "vendor/model",
+  );
+  writeProfile(join(dir, "ecosystem"), { settings: settings(ARMS[1]), ecosystemSettings: ECOSYSTEM_SETTINGS });
+  writeProfile(join(dir, "plain"), { settings: settings(ARMS[0]) });
+  assert.deepEqual(readdirSync(join(dir, "ecosystem")).sort(), ["ecosystem.json", "settings.json"]);
+  assert.deepEqual(readdirSync(join(dir, "plain")), ["settings.json"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, "ecosystem", "ecosystem.json"), "utf8")), ECOSYSTEM_SETTINGS);
+  assert.deepEqual(
+    ECOSYSTEM_SETTINGS.models,
+    {},
+    "no model tiers: children and reviews follow the session's own model",
+  );
+});
+
+// Breaks if the package list of an ecosystem arm stops being the five ecosystem packages, or stops following
+// PI_ECOSYSTEM_REPOS and the released location the way the source script does.
+test("ecosystem arms install the five packages from the sibling checkouts or from the released copies", () => {
+  const checkout = ecosystemPackages("checkout", {
+    env: { PI_ECOSYSTEM_REPOS: "/repos" },
+    repository: "/repos/pi-daddy",
+  });
+  assert.deepEqual(checkout, [
+    join("/repos/pi-daddy", "packages", "pi-daddy"),
+    join("/repos", "principal-pi-skills"),
+    join("/repos", "pi-scout-research"),
+    join("/repos", "bookie-pi-skills", "packages", "pi-extension"),
+    join("/repos", "skill-harness", "packages", "skill-harness"),
+  ]);
+  assert.equal(
+    ecosystemPackages("checkout", { env: {}, repository: "/somewhere/pi-daddy" })[1],
+    join("/somewhere", "principal-pi-skills"),
+  );
+  const released = ecosystemPackages("released", { home: "/home/someone" });
+  assert.deepEqual(
+    released.map((path) => path.slice(join("/home/someone", ".pi", "agent", "npm", "node_modules").length + 1)),
+    ["pi-daddy", "principal-pi-skills", "pi-scout-research", "pi-bookie", "skill-harness"],
+  );
+  assert.throws(() => ecosystemPackages("nightly"), /--ecosystem must be checkout or released/);
+});
+
+// Breaks if the copied Pi lookup stops finding the script behind an npm `pi.cmd` shim on Windows, or stops
+// falling back to `pi` on the PATH everywhere else.
+test("Pi is `pi` on the PATH, or the script behind pi.cmd on Windows", (t) => {
+  assert.deepEqual(resolvePiCli({ PATH: "/usr/bin" }, "linux"), { cmd: "pi", prefix: [] });
+  const dir = scratch(t, "ambition-shim-");
+  const cli = join(dir, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "cli.js");
+  mkdirSync(dirname(cli), { recursive: true });
+  writeFileSync(cli, "");
+  writeFileSync(
+    join(dir, "pi.cmd"),
+    '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@earendil-works\\pi-coding-agent\\dist\\cli.js" %*\r\n',
+  );
+  assert.deepEqual(resolvePiCli({ PATH: dir }, "win32"), { cmd: process.execPath, prefix: [cli] });
+  assert.deepEqual(resolvePiCli({ PATH: scratch(t, "ambition-empty-") }, "win32"), { cmd: "pi", prefix: [] });
+});
+
+test("--link-oauth links each profile's auth.json to the operator's file instead of copying it", (t) => {
+  // Breaks when: writeProfile copies the credential although linkAuth is given (a refresh would then spend the
+  // operator's refresh token in a copy), selectProviderCredential refuses an OAuth login under linkOauth, or the
+  // flag stops parsing.
+  const stored = { codex: { type: "oauth", access: "a", refresh: "r", expires: 1 } };
+  assert.deepEqual(selectProviderCredential(stored, "codex", { linkOauth: true }).credential, { codex: stored.codex });
+  assert.throws(() => selectProviderCredential(stored, "codex"), /--link-oauth/);
+  const dir = scratch(t, "ambition-link-");
+  const real = join(dir, "real-auth.json");
+  writeFileSync(real, JSON.stringify(stored));
+  const profile = join(dir, "profile");
+  writeProfile(profile, { settings: {}, credential: { codex: stored.codex }, linkAuth: real });
+  const link = join(profile, "auth.json");
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(readlinkSync(link), real);
+  writeFileSync(link, JSON.stringify({ codex: { ...stored.codex, refresh: "rotated" } }));
+  assert.equal(JSON.parse(readFileSync(real, "utf8")).codex.refresh, "rotated", "a refresh lands in the real file");
+  rmSync(link, { force: true });
+  assert.equal(readFileSync(real, "utf8").includes("rotated"), true, "removing the link keeps the real file");
+  assert.equal(parseArguments(["--live", "--link-oauth"], {}).linkOauth, true);
+});

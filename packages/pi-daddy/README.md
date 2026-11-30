@@ -15,7 +15,7 @@ This file is the product description, present tense. If code and this file disag
 - **One-command setup & diagnostics:** `npx --yes pi-daddy@latest setup --preset auto` installs updateable Pi sources and writes `~/.pi/agent/ecosystem.json`. Use `pi update --extensions` for later updates and `npx --yes pi-daddy@latest doctor` to check runtime requirements and package pins. Install Daddy on its own with `pi install npm:pi-daddy`.
 - **5-Tab Terminal & Web Side-Panel Dashboard:** `/dashboard split` launches the CLI bundled with the loaded extension. Use `/dashboard open` for the browser view or `/dashboard` for the URL and the command for a second terminal.
 - **Cross-OS `delegate` (`portable-child.ts` + `inprocess-readonly.ts`):** native sub-agent execution on macOS, Windows, and Linux x64, plus sub-150ms in-process `quick_review`.
-- **Parallel Worktree Tournaments (`delegate_tournament`), Smart Auto-Escalation & 2-Stage Classifier Auto-Harvesting:** parallel isolated git-worktree candidates with cold-judge selection, 1-shot strong-model rescue on `principal:thrash-detected:v1` or manual `[x]`, and fail-closed 2-stage fast-LLM session harvesting into `~/.pi/agent/pi-daddy/harvested-evals/<repo>/` (`[h]` hotkey).
+- **Parallel Worktree Tournaments (`delegate_tournament`), Smart Auto-Escalation & 2-Stage Classifier Auto-Harvesting:** parallel isolated git-worktree candidates with cold-judge selection or, given a `score` command, selection by the best measured score that beats the starting state, or with `explore` no selection at all: up to six directions the caller names, none applied, a patch preserved per candidate for a person to choose from (see [Bounds and configuration](#bounds-and-configuration)), 1-shot strong-model rescue on `principal:thrash-detected:v1` or manual `[x]`, and fail-closed 2-stage fast-LLM session harvesting into `~/.pi/agent/pi-daddy/harvested-evals/<repo>/` (`[h]` hotkey).
 - **`principal-pi-skills@6.x` binding:** validates both v6 3-phase (`build`, `review`, `debug`) and legacy v5 manifests in `principal-agents.json`.
 
 ## Work mode
@@ -24,11 +24,15 @@ This file is the product description, present tense. If code and this file disag
 
 On a root request, **Balanced Ambitious** can temporarily expose `delegate_tournament` when the session may delegate, and `quick_review`. With specific emphases, **Broader approaches** can expose the tournament and **Better outcome** or **Deeper proof** can expose quick review. Daddy restores the operator’s previous tool selection when the request settles. `delegate_all` and `delegate_chain` follow the operator’s selection throughout the request. If switched off, they stay off.
 
-An automatic cold review can make a separate provider call before the request settles. Balanced Ambitious and **Deeper proof** request that review. In Standard, automatic review depends on the configured review model and the size of the change.
+In Ambitious, the root request is asked to state its size on its own line (`Size: small`, `Size: medium` or `Size: large`), and delegation follows it. At small, `delegate`, `delegate_all`, `delegate_chain` and `quick_review` are refused. Medium, or a request with no stated size, allows two delegated children per request. `delegate_tournament` needs `Size: large`. A refusal names the limit and how to restate the size, and the operator's prompt may state it too. A `delegate` to `review` that a pending final sign-off asks for is always allowed and not counted. Standard and child sessions are not bounded this way. Session fanout is unchanged.
 
-An independent file review in the root checkout also activates final sign-off for that user request and its automatic continuations. The triggers are a governed `review`, `review-perf` or `review-security` assignment, a `quick_review` of workspace files in the review role, or a cold review of a nonempty diff in that checkout. A separate user request starts with its own review state.
+In both Standard and Ambitious, a root request allows two review rounds. A round is one call that starts review work: a `delegate`, `delegate_all` or `delegate_chain` naming `review`, `review-perf` or `review-security`, a `quick_review` in the review role, or the automatic cold review. Parallel reviewers in one call are one round. A third is refused with a request to fix only the verified blockers, rerun the tests and report the remaining findings, and the automatic cold review does not run after two rounds. The sign-off review is not a round; it has its own limit below.
 
-At settlement, Daddy asks for one fresh, read-only `delegate` with `agent: "review"` in the current checkout. The parent supplies the applicable requirements or their authoritative workspace references. The reviewer receives the changed paths relative to the Git tree at request start, including new tests and changes committed during the request, plus bounded pre-images of deleted text files. A pass requires successful native file reads covering every changed present file and an affirmative final from the completed child. Read long files in successive chunks. Use `./@name` or `./~name` for literal filenames beginning with these characters. Each credited read range must match the delivered file text. A change during the review invalidates that attempt. Later changes to delivered contents or modes require another sign-off.
+An automatic cold review can make a separate provider call before the request settles. **Deeper proof** requests that review for every change. Balanced Ambitious requests it when the change touches two or more files or 60 or more diff lines. In Standard, automatic review depends on the configured review model and the same size threshold. The review sees only what changed since the request began: at request start Daddy writes a Git tree of the working copy (tracked and non-ignored untracked files) through a temporary copy of the index, leaving the user's index, files and refs untouched. The reviewer is told which paths already held uncommitted changes, that they are the user's work in progress and out of scope, and which of their lines are now missing. Without a snapshot (no Git, or more than 4,096 or 64 MiB of untracked files) the review diffs against `HEAD` as before.
+
+An independent file review in the root checkout also activates final sign-off for that user request and its automatic continuations. The triggers are a governed `review`, `review-perf` or `review-security` assignment, a `quick_review` of workspace files in the review role, or a cold review of a nonempty diff in that checkout. A separate user request starts with its own review state. Sign-off gates a delivery only. When, at settlement, no file is new, deleted, or different in content or mode from the Git tree at request start, and `HEAD` still names the request-start commit, the request settles without a sign-off hold and any review that ran is simply its answer. Changes are measured from the working copy as the request found it, so uncommitted work present before the request is not a delivery. When no snapshot could be taken, the Git tree of `HEAD` is the start and such changes count as delivered; a checkout Daddy cannot pin or compare is treated as a delivery.
+
+At settlement, Daddy asks for one fresh, read-only `delegate` with `agent: "review"` in the current checkout. The parent supplies the applicable requirements or their authoritative workspace references. The reviewer receives the paths changed since the working copy at request start, including new tests and changes committed during the request, plus bounded pre-images of deleted text files. A pass requires successful native file reads covering every changed present file and an affirmative final from the completed child. Read long files in successive chunks. Use `./@name` or `./~name` for literal filenames beginning with these characters. Each credited read range must match the delivered file text. A change during the review invalidates that attempt. Later changes to delivered contents or modes require another sign-off. At most two sign-off reviews with a verdict run per request: when a complete one reports blockers, the next is a fix check that covers only the files changed since and is asked only whether those blockers are resolved; after two, the request settles blocked. The assignment names the paths that held uncommitted work before the request and asks the reviewer to treat any removal of it as a blocker unless the request asked for it.
 
 The native session records `pi-daddy-final-review-passed` with the candidate digest and child identity. Missing coverage, unavailable authorization, an unsupported checkout or an exhausted three-continuation budget can leave a visible `pi-daddy-final-review-blocked` result. In plain print mode a blocked request also writes the reason to standard error and sets a nonzero process exit status. RPC and JSON consumers can use the typed boundary entries. The checkout observation is bounded at 32,768 files and 256 MiB. Full-text coverage is bounded at 8 MiB per reviewed file and 32,000 bytes for the changed-path list and deleted pre-images. An exact reviewed delivery can settle without rerunning earlier specialists.
 
@@ -294,6 +298,10 @@ separate worktrees can run concurrently.
 fenced, labelled, nonce-delimited block. A required final exceeding the 32 KiB handoff bound stops dependent steps;
 the complete result remains available to the caller. The chain is planned and gated before any step runs. A child may itself hold `delegate` and spawn further, with the
 same tools, one level deeper, under the same rules.
+
+A child names either `agent` or `tools`, never both. The definition's `allowed-tools` is the whole grant, so a
+`tools` list beside `agent` is refused before launch (`NARROWING_VIOLATED`) and the refusal names what the ceiling
+lacks; it is not ignored and not read as a narrowing.
 
 ## What a child receives
 
@@ -573,13 +581,23 @@ configuration where both exist.
 | Area                     | Variables                                                                                                                                                                                                               |
 | :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Governance               | `PI_DADDY_GOVERNANCE`, `PI_DADDY_GRANT`, `PI_DADDY_GATED`, `PI_DADDY_MAX_DEPTH`, `PI_DADDY_FANOUT`, `PI_DADDY_LEDGER`, `PI_DADDY_APPROVAL_TIMEOUT`, `PI_DADDY_AUTO_MODE`                                                |
-| Child execution          | `PI_DADDY_CHILD_IDLE_TIMEOUT`, `PI_DADDY_CHILD_TIMEOUT`, `PI_DADDY_ALLOW_UNRESOLVED_MODELS`, `PI_DADDY_PARENT_TOOLS`, `PI_DADDY_REPLAY_RETRY` |
+| Child execution          | `PI_DADDY_CHILD_IDLE_TIMEOUT`, `PI_DADDY_CHILD_TIMEOUT`, `PI_DADDY_ALLOW_UNRESOLVED_MODELS`, `PI_DADDY_PARENT_TOOLS`, `PI_DADDY_CHILD_MCP`, `PI_DADDY_REPLAY_RETRY` |
 | Workspaces and retention | `PI_DADDY_WORKSPACE_REGISTRY`, `PI_DADDY_WORKSPACE_LEASE_DIR`, `PI_DADDY_EXECUTION_ARCHIVE`, `PI_DADDY_RETAIN_NATIVE_SESSIONS`, `PI_DADDY_NATIVE_SESSION_ROOT`                                                          |
 | Activity                 | `PI_DADDY_ACTIVITY_TIMELINE`, `PI_DADDY_ACTIVITY_CONTENT`                                                                                                                                                               |
 
 `PI_DADDY_FANOUT` limits concurrently active governed delegates. The default is 8 in Standard and 24 in Ambitious. An explicit value pins the budget across modes. Zero exhausts it, and malformed values refuse delegation. A reservation covers the child and its descendant allowance, so a subtree may hold slots it is not currently using. Settled work returns capacity. Unconfirmed cleanup retains the reservation. Depth and per-call limits apply independently.
 
-`delegate_tournament` uses a separate runner. Each tournament launches two or three candidate processes in isolated Git worktrees (two by default). Those candidates run outside the governed-delegate budget.
+`delegate_tournament` uses a separate runner. Each tournament launches one candidate process per approach, two or three, in isolated Git worktrees. The caller must give `approaches`: a different method for this task each, not a code style. There are no built-in approaches, and a call without them is refused before any worktree is created. An explore run may be given up to six candidates and still runs at most three at once. Those candidates run outside the governed-delegate budget.
+
+With `score`, a tournament picks its winner by measurement. `score.command` runs in a worktree and its last non-empty stdout line must be one finite decimal number. `score.better` is `higher` or `lower`. `score.protect` lists the files or directories that make up the measurement itself, such as a benchmark script and its data, and is empty only when no file in the repository is part of it. All three are required together, and a malformed request is refused before any candidate starts. After every candidate has finished, Daddy measures the starting state once in a fresh worktree, then each candidate that passed `verifyCommand` (or, when none is given, finished with changes), one at a time, under the verifier's time and output limits and platform rules. Only a score strictly better than that baseline is eligible. The best eligible score wins, an exact tie goes to the cold judge among the tied candidates, and nothing is applied when no candidate is eligible. A failing exit, a last line that is not one number, too much output or an expired limit makes that candidate ineligible, and the result says why. When the starting state cannot be measured, the result says so and candidates are ranked without the baseline check. An optional `score.target` is reported as met or not met. A winner that improves on the baseline is applied under the usual Auto rule even when it misses the target, so repeated calls can climb towards it.
+
+Protected paths are returned to their starting contents after each candidate finishes, before verification, and again before scoring. Edits and deletions are undone and files added under a protected directory are removed. The result names the protected paths each candidate changed. A score is only as trustworthy as its command: a file the measurement reads that is not listed can be changed by a candidate, one measurement per state does not average out a noisy benchmark, and candidates hold a shell, so this is not containment. Without `score`, a tournament restores only test and verifier files that are uncommitted in the checkout, so list committed tests under `score.protect` when they must not change.
+
+With `explore: true`, a tournament builds several different directions for the same request and applies none of them. A person chooses. The caller must give `approaches`: two to six directions, each a different way of meeting the request and not a code style. A missing, blank or repeated approach is refused before any candidate starts, and so is `applyWinner: true`. At most three candidates run at once, the same as a normal tournament, so six run in two rounds. No judge is consulted, no winner is named and nothing is written to the checkout, whatever Auto says. `verifyCommand` and `score` work as in a normal tournament, including the baseline check and the protected paths, and are reported for each candidate. Cross-candidate test runs are skipped, because they only inform the choice of a winner.
+
+Every explore candidate with changes is preserved. The result lists each candidate's approach, summary, changed files, verification result, score when `score` was given, and `patch`: the path of a complete patch against the checkout the run started from. To take a candidate, run `git apply <patch>` from the repository root. Daddy has no command that applies a preserved patch, so the person does this, or the coordinating model does it with its own shell once the person has chosen. A patch holds the files the tournament reports as changed. As in any tournament, that leaves out new untracked files whose path begins with a dot or ends in `.log`, and looks at no more than the first 24 untracked files. A candidate whose patch cannot be built, or is larger than 8 MiB, has a `patchProblem` in place of a `patch`. Preserved files stay in the system temporary directory until it is cleaned.
+
+For more variations of one candidate, call again with `explore: true` and `moreLike` set to that candidate's `patch`. The new candidates start from the checkout plus that patch. Their own patches are stated against the checkout, so each one applies on its own, and the baseline score and the protected paths stay those of the checkout. A `moreLike` value that is not a complete patch from an explore run, or whose patch no longer applies to the checkout, is refused before any candidate starts.
 
 The retired `PI_DADDY_EPISODE_COST_CEILING`, `PI_DADDY_ADVISOR`, `PI_DADDY_ADVISOR_KEY`,
 `PI_DADDY_ADVISOR_MODEL` and `PI_DADDY_ADVISOR_TASK_EGRESS` inputs are inert compatibility inputs.
@@ -820,7 +838,8 @@ load additional runtime skills, grant tools, or attest the contents or availabil
 A tool visible to the parent is not necessarily deliverable to a child. Daddy checks the current public
 Pi tool origins before asking for permissions. Native Pi tools and Daddy's explicitly loaded governance
 tools are supported; granting a Daddy tool also requires the existing `tool:delegate` capability and its
-entrypoint. External extension, MCP and SDK-only tools currently refuse with `child tool unavailable`.
+entrypoint. External extension, MCP and SDK-only tools currently refuse with `child tool unavailable`; for MCP
+tools that is the default, and the second exception below is how an operator changes it.
 Keep that work in the parent or select a definition using supported child tools; permission alone cannot
 install a child provider. Ambient extensions stay disabled and `--tools` remains exact. A refused fan-out
 child does not prevent an independent valid sibling from running; a chain refuses before any step starts.
@@ -862,6 +881,56 @@ turns the path off and restores the refusal above; any value other than `1` or `
 reported at startup. Bookie recall tools are deliberately not on the allowlist: Bookie authorizes disclosure for
 the model of the session that runs its tool, which here would be the root's while the text reaches the child's
 model, and the same-model rule compares provider and id only, not the endpoint Bookie's approval binds.
+
+A second exception is also a new path for authority, and it is off unless `PI_DADDY_CHILD_MCP` is exactly `1`. A
+governed child can be given one tool of one MCP server from the operator's user-level `mcp.json`. Unset or `0` is
+off; any other value is off and reported when the root session starts. With the switch off, and in a session with
+governance off, the refusal above is unchanged.
+
+- **Capability.** `mcp:<server>/<tool>` names one tool of one server. Names use letters, digits and single `-`
+  or `_` separators; a tool name may also contain single dots; the tool's Pi name `mcp__<server>__<tool>` may not
+  exceed 64 characters. There is no whole-server id and no wildcard. A session holds an id only when its grant
+  names it exactly: `tool:*` does not cover it, and observing a tool adds none. `init` never grants one.
+- **Definition.** Only a named definition whose `allowed-tools` lists the id can deliver it. A `tools:` list is
+  refused.
+- **Servers.** Stdio entries only. HTTP entries, disabled entries, entries Pi's own rules would refuse, entries
+  with a field this version does not know, two names that differ only in `-` and `_`, and names the project's
+  `.pi/mcp.json` also defines are not delivered; the root reports each at start.
+- **Identity.** When the root session starts it records a SHA-256 digest of each usable entry (the pin). The pin
+  is taken once: a reload keeps it, and a session below the root never takes one. A child inherits only the
+  entries its grant names, in `PI_DADDY_MCP_PIN`. Before launch the planner compares the file as it is with the
+  pin, and the child's entrypoint compares again while Pi loads it. Any difference refuses; restore the entry or
+  start a new root session.
+- **Gate.** With the switch on and `PI_DADDY_GATED` unset, the default gate list also contains `mcp:*`, which
+  gates every `mcp:` id. An explicit `PI_DADDY_GATED` without `mcp:*` leaves them ungated, which the root
+  reports. Auto answers this gate as it answers the `bash` gate. An approval lasts for one delegation or the
+  session; it is never stored.
+- **In the child.** Daddy's `extensions/child-mcp.ts` builds Pi's MCP integration through `createMcpExtension`
+  with only the granted servers, each hidden, and exactly the granted tools declared. It reads no project file
+  and saves no configuration. If the running Pi does not provide `createMcpExtension`, delegation is refused.
+- **No run without the tool.** A child whose binding does not match does not start. A child whose granted tool
+  is not registered when its first prompt begins (the server did not start, did not connect within Pi's 10
+  seconds, or does not offer the tool under that name) is stopped with exit status 70 before its model is asked,
+  and the parent is told why.
+- **Refusals.** The existing code `UNKNOWN_TOOL`, with `details.kind` `child-mcp-unavailable` and a
+  `details.reason` of `definition-required`, `host-unsupported`, `not-pinned`, `changed`, `unreadable` or
+  `project-defined`. Each names the correction. They are decided before any approval is asked for.
+- **Record and visibility.** The ledger records the ids like any capability. The writer puts an `mcp:` id in a
+  ledger only when the switch is `1`: with it off, an append that would carry one is refused and that
+  delegation is denied, so a ledger written with default settings stays readable by a consumer pinned to the
+  earlier contract (see `contracts/ledger-record/v1/README.md`). `/grants` shows the held ids, the pinned
+  servers and the planner's answer per definition; `delegate_describe` adds `mcpTools` for a definition that
+  declares any.
+
+Not established. Daddy sees nothing a server does: a server that can write or execute is as strong as `bash`,
+and a child holding one counts as write-capable (no `codemode` beside it, a writer lease when routed, never
+retried automatically). Tool descriptions and results reach the child's model without a fence. Relative paths,
+`~`, `${VAR}` and `!command` values in an entry are resolved in the child, in its working directory and
+environment. The pin lasts one root session: a child that can write files can change what the next session
+pins, and Pi itself starts whatever the file names. Each child starts its own server process. A server that
+connected and later dies is reconnected by Pi from the entry the child read; a call that then fails is an error
+result the child's model sees, and the child continues. A server that ignores a closed stdin may outlive a
+child that was killed. Only Pi 1.6.1 was run.
 
 ### Optional retained-result consumers
 

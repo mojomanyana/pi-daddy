@@ -33,6 +33,8 @@ import type { RuntimeLedgerEvent } from "./ledger-events.ts";
 import { assertExecutionId } from "../kernel/execution-id.ts";
 import { assertEpisodeId } from "../kernel/episode-id.ts";
 import { assertLedgerV3Wire } from "./ledger-v3-validation.ts";
+import { ENV_CHILD_MCP } from "../kernel/env-names.ts";
+import { childMcpSwitch, isMcpCapability } from "../kernel/mcp.ts";
 
 export const LEDGER_VERSION = 3 as const;
 export const LEDGER_EVENT_KINDS = [
@@ -368,14 +370,54 @@ export function recordKindForEvent(event: { event?: string }): RecordKind {
   }
 }
 
+/** The fields of a capability decision that hold capability ids, as lists or as the keys of a map. */
+const CAPABILITY_LISTS = ["requested", "parentGrant", "effective", "denied", "clipped", "gatedBlocked", "approved"];
+const CAPABILITY_MAPS = ["approvalSources", "approvalScopes", "approvalExpiresAt", "approvalUses"];
+
+/** Every `mcp:` id an event would put into a capability field. */
+export function mcpIdsInLedgerEvent(event: object): string[] {
+  const record = event as Record<string, unknown>;
+  const found = new Set<string>();
+  const add = (value: unknown) => {
+    if (typeof value === "string" && isMcpCapability(value)) found.add(value);
+  };
+  for (const field of CAPABILITY_LISTS) if (Array.isArray(record[field])) (record[field] as unknown[]).forEach(add);
+  for (const field of CAPABILITY_MAPS)
+    if (record[field] && typeof record[field] === "object") Object.keys(record[field] as object).forEach(add);
+  return [...found].sort();
+}
+
+/**
+ * No `mcp:` id is written to a ledger unless the operator opened the MCP path (decision of 2026-11-30).
+ *
+ * The published contract's capability pattern gained `mcp:` with this change, and a reader pinned to the earlier
+ * contract rejects a ledger that holds such an id. A request can spell one in any session: a definition's
+ * `allowed-tools`, a grant, or a model-supplied `tools:` entry, which is recorded as requested and denied. So
+ * "off by default" would not keep the ids out of a default ledger on its own. This does: with the switch off
+ * the append is refused, and a strict append that is refused denies the delegation, as an id outside the
+ * pattern always has.
+ */
+function assertMcpIdsMayBeRecorded(event: object, env: NodeJS.ProcessEnv): void {
+  if (childMcpSwitch(env[ENV_CHILD_MCP]).enabled) return;
+  const ids = mcpIdsInLedgerEvent(event);
+  if (ids.length === 0) return;
+  throw new Error(
+    `${ENV_CHILD_MCP} is not 1, so ${ids.join(", ")} is not written to the ledger: a reader pinned to the ` +
+      "earlier ledger contract would reject the file. Remove the id from the grant, definition or request, or " +
+      `set ${ENV_CHILD_MCP}=1 once every reader of this ledger accepts the mcp: namespace`,
+  );
+}
+
 export async function appendLedgerEvent(
   options: LedgerOptions,
   event: RuntimeLedgerEvent | GrantRecord,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   // Serialise first: a value JSON cannot represent is a caller TypeError before any filesystem effect, exactly
   // as the pre-envelope writer behaved (a directory or lock must not appear for an event that cannot be written).
   JSON.stringify(event);
   try {
+    assertMcpIdsMayBeRecorded(event, env);
     // ADR-0076 PR 3d: every event rides in the shared record envelope; the event stays the body unchanged.
     // The envelope `at` is the writer's clock; the body keeps its own `ts`. An event with a malformed `ts` is a
     // corrupt BODY the report names, not a damaged envelope that stops the read.
@@ -392,8 +434,12 @@ export async function appendLedgerEvent(
   }
 }
 
-export async function appendRecord(options: LedgerOptions, record: GrantRecord): Promise<void> {
-  return appendLedgerEvent(options, record);
+export async function appendRecord(
+  options: LedgerOptions,
+  record: GrantRecord,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+  return appendLedgerEvent(options, record, env);
 }
 
 /** True when this record shows an agent asking for more than it holds. */

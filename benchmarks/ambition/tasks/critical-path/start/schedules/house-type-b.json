@@ -1,0 +1,28 @@
+{
+  "name": "House type B, slab on grade",
+  "activities": [
+    { "id": "permit", "days": 10, "after": [] },
+    { "id": "site-prep", "days": 3, "after": ["permit"] },
+    { "id": "footings", "days": 4, "after": ["site-prep"] },
+    { "id": "under-slab-plumbing", "days": 2, "after": ["footings"] },
+    { "id": "slab", "days": 2, "after": ["under-slab-plumbing"] },
+    { "id": "order-trusses", "days": 15, "after": ["permit"] },
+    { "id": "framing", "days": 12, "after": ["slab"] },
+    { "id": "trusses", "days": 3, "after": ["framing", "order-trusses"] },
+    { "id": "roofing", "days": 4, "after": ["trusses"] },
+    { "id": "windows", "days": 2, "after": ["framing"] },
+    { "id": "rough-plumbing", "days": 4, "after": ["trusses"] },
+    { "id": "rough-electrical", "days": 5, "after": ["trusses"] },
+    { "id": "hvac", "days": 4, "after": ["trusses"] },
+    { "id": "rough-inspection", "days": 1, "after": ["rough-plumbing", "rough-electrical", "hvac", "roofing", "windows"] },
+    { "id": "insulation", "days": 2, "after": ["rough-inspection"] },
+    { "id": "drywall", "days": 8, "after": ["insulation"] },
+    { "id": "siding", "days": 6, "after": ["roofing", "windows"] },
+    { "id": "paint", "days": 5, "after": ["drywall"] },
+    { "id": "cabinets", "days": 3, "after": ["paint"] },
+    { "id": "flooring", "days": 4, "after": ["paint"] },
+    { "id": "finish-trades", "days": 4, "after": ["cabinets", "flooring"] },
+    { "id": "landscaping", "days": 5, "after": ["siding"] },
+    { "id": "final-inspection", "days": 1, "after": ["finish-trades", "landscaping"] }
+  ]
+}

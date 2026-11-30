@@ -268,7 +268,7 @@ export function createApprovalGate(
         return { scope: null, kind: "error", reason: `Auto permission policy unavailable, denying (${String(error)})` };
       }
     }
-    const scopes = offeredScopes(request.path);
+    const scopes = offeredScopes(request.path, request.capabilities ?? [request.capability]);
 
     let chosen: string | undefined | PromptOutcome;
     try {

@@ -1,5 +1,29 @@
 # Changelog — pi-daddy
 
+## 1.4.0 - 2026-11-30
+
+- `delegate_tournament` can select by a measured number. Pass `score` with a command, a direction and the protected paths; Daddy measures the starting state and each verified candidate one at a time, restores protected paths after each, and lets only a strictly better score win. The result carries the baseline, each candidate's score and the target status. A score run whose cleanup cannot be confirmed stops the tournament.
+
+- `delegate_tournament` gains `explore`: two to six caller-given directions, at most three at a time, no judge and nothing applied, with a complete patch per candidate that `git apply` accepts. `moreLike` starts a further run from one preserved candidate. A patch over the size limit is reported per candidate.
+
+- Every tournament now requires `approaches`. A missing or empty list is refused before any worktree exists; write two or three different methods for the task. The built-in default briefs and the `candidates` parameter are removed.
+
+- Governed children can use MCP tools. With `PI_DADDY_CHILD_MCP=1`, an `mcp:<server>/<tool>` grant on a named definition delivers exactly that tool from a stdio server in the user-level `mcp.json`, pinned by digest at root start and gated by default. The switch is off by default; with it off, a ledgered delegation whose grant names an `mcp:` id is denied. The ledger contract's capability pattern gains `mcp:`. Upgrade any reader pinned to the ledger contract (skill-harness 1.2.0 or later) before turning the switch on. `/grants`, the startup summary, `delegate_describe` (`mcpTools`) and `init` show MCP delivery.
+
+- `delegate`, `delegate_all` and `delegate_chain` refuse a `tools` list given beside a named `agent` with `NARROWING_VIOLATED`, instead of silently running the definition's grant. Drop `tools`, or omit `agent` to request a tools-only child.
+
+- Final sign-off is required only when the request delivered a change. Daddy's own delegation tools are recognised before the first provider request, so `/grants` no longer lists the Principal orchestrator as BLOCK in a session that registered them.
+
+- Reviews measure what changed since the request began. At the start of each request Daddy records a Git tree of the working copy without touching the index, files or refs; the cold review and sign-off diff against it, and reviewers are told which uncommitted work predates the request and report its removal as a blocker.
+
+- A Standard or Ambitious root request allows two review rounds (a review delegation, a review-role `quick_review` or the automatic cold review). A third is refused with a request to fix only the blockers. After a sign-off review reports blockers, the next one checks only the files changed since against those blockers, and two verdicts without a pass settle the request BLOCKED.
+
+- Ambitious requests state `Size: small|medium|large`: no children at small, two child units at medium or when unsized, `delegate_tournament` only at large. A pending final sign-off review is always allowed. Balanced Ambitious skips the cold review for a diff under two files and 60 lines, as Standard does.
+
+- Delegation tool text is shorter: `correlation` is one opaque object, string unions are enums, and `delegate_all`/`delegate_chain` entries point at `delegate` for explanations. The first request's Daddy tool text drops from 18,266 to 10,898 bytes; no parameter was removed.
+
+- Concurrent tournament candidates no longer lose a worktree to a racing `git worktree add`.
+
 ## 1.3.1 - 2026-11-28
 
 - Reviewed requests now require a final independent read-only specialist on the exact delivered checkout. Daddy checks native read coverage of changed files, including new tests, and records the candidate digest and reviewer identity. A failed review, unavailable permission or changed candidate keeps the request open for bounded rework and surfaces a blocked result when acceptance cannot be established.

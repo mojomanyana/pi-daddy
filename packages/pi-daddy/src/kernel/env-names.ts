@@ -57,6 +57,19 @@ export const ENV_WORKSPACE_PIN = "PI_DADDY_WORKSPACE_PIN";
 export const ENV_PARENT_TOOLS = "PI_DADDY_PARENT_TOOLS";
 export const ENV_PROXIED_TOOLS = "PI_DADDY_PROXIED_TOOLS";
 export const ENV_PROXIED_TOOLS_KEY = "PI_DADDY_PROXIED_TOOLS_KEY";
+/**
+ * MCP tools for governed children (decision of 2026-11-30). Two variables, two owners.
+ *
+ * `ENV_CHILD_MCP` is the operator's switch, and it is off unless it is exactly `1`: unset or literal `0` is off,
+ * and any other value is malformed, also off, and reported at root start. It is an operator preference a child
+ * inherits unchanged, like `ENV_PARENT_TOOLS`, so a delegating child applies the same answer as its root.
+ *
+ * `ENV_MCP_PIN` is authority, not metadata: what each usable server entry of the user-level `mcp.json` WAS when
+ * the root session started, as `server:digest` pairs. Only a root mints it, a child inherits only the entries its
+ * grant names, and it is in `GRANT_ENV_KEYS` so a child never keeps its parent's unnarrowed value.
+ */
+export const ENV_CHILD_MCP = "PI_DADDY_CHILD_MCP";
+export const ENV_MCP_PIN = "PI_DADDY_MCP_PIN";
 /** Explicit operator-only local public-response capture; never inherited by a captured child. */
 export const ENV_PUBLIC_EVIDENCE_DIR = "PI_DADDY_PUBLIC_EVIDENCE_DIR";
 export const ENV_EXECUTION_ARCHIVE = "PI_DADDY_EXECUTION_ARCHIVE";
@@ -123,6 +136,8 @@ export const GOVERNANCE_ENV_KEYS: readonly string[] = Object.freeze([
   ENV_PARENT_TOOLS,
   ENV_PROXIED_TOOLS,
   ENV_PROXIED_TOOLS_KEY,
+  ENV_CHILD_MCP,
+  ENV_MCP_PIN,
   ENV_PUBLIC_EVIDENCE_DIR,
   ENV_EXECUTION_ARCHIVE,
   ENV_NATIVE_SESSION_ROOT,

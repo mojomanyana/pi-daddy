@@ -6,7 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { runVerifyCommand } from "../src/executors/worktree-tournament.ts";
+import { runScoreCommand, runVerifyCommand } from "../src/executors/worktree-tournament.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -123,6 +123,38 @@ test(
       assert.equal(check.passed, false, stream);
       assert.match(check.output, /output limit/i);
       assert.ok(check.output.length <= 4000);
+    }
+  },
+);
+
+test(
+  "a timed-out score command reaps its detached grandchild and is no score, like a verifier",
+  {
+    skip: process.platform !== "linux" || process.arch !== "x64",
+    timeout: 25_000,
+  },
+  async () => {
+    // Breaks when: score commands run outside the owned runner on Linux x64. Their descendants would then
+    // outlive the measurement, and the shell's zero exit after TERM would be read as a clean run with a score.
+    const root = await tempDir("tournament-score-tree-");
+    await writeFile(join(root, "tree.mjs"), fixture);
+    const command = `trap 'echo 7; exit 0' TERM; node tree.mjs worker | node tree.mjs pipe & wait`;
+    const result = runScoreCommand(root, command, undefined, 5000);
+    try {
+      const deadline = Date.now() + 4500;
+      while (identities(root).length < 3 && Date.now() < deadline) await delay(20);
+      const ids = identities(root);
+      assert.deepEqual(ids.map((id) => id.role).sort(), ["grandchild", "pipe", "worker"]);
+      const measured = await result;
+      assert.deepEqual(
+        { value: measured.value, error: measured.error, survivors: ids.filter(stillPresent) },
+        { value: null, error: "Score command timed out after 5000 ms.", survivors: [] },
+      );
+    } finally {
+      await writeFile(join(root, "release"), "");
+      await result;
+      const deadline = Date.now() + 2000;
+      while (identities(root).some(stillPresent) && Date.now() < deadline) await delay(20);
     }
   },
 );

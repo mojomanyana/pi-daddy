@@ -218,6 +218,354 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — Automatic reviews start from the working copy the request found
+
+The rule: at the start of each request (`before_agent_start`), `extensions/request-snapshot.ts` writes a Git tree of
+the working copy, tracked and non-ignored untracked files, through a temporary copy of the index; the user's index,
+files and refs are not touched (only unreferenced objects are added, as `git stash create` does). The automatic cold
+review diffs against that tree, and final sign-off measures the delivery (its read list, its deleted pre-images and
+whether anything was delivered at all) against it instead of `HEAD`'s tree. Both reviewers are told which paths held
+uncommitted changes before the request, that those are the user's work in progress and out of scope, and which lines
+the user had added are now missing, to be reported as the blocker "pre-existing work removed" unless the request asked
+for it. Daddy does not block that removal itself: free-text requests may ask for it, and the reviewer has the request.
+The parent's hold and blocker messages ask it to keep that work. With no snapshot (no Git, unborn without a tree, more
+than 4,096 or 64 MiB of untracked files, or any Git failure) both fall back to `HEAD` as before. What forces it: the
+2026-11-30 benchmark task `keep-wip`, where the cold review diffed against `HEAD`, called a colleague's uncommitted
+`farewell` an unrelated export to remove, the Ambitious model deleted it, and sign-off then passed; plain Pi kept it.
+Pinned by `test/preexisting-work.test.ts` with the task's own files. It does not establish that models keep the work
+(no live run), it compares lines after trimming (moved or re-indented work is not removal; an edited line is), the
+snapshot covers the repository containing `cwd` only (other roots of a multi-repo review still diff against `HEAD`),
+and `quick_review` is unchanged because it reads named files, not a diff. This also retires the "already dirty
+checkout counts as a delivery" gap of the 2026-11-30 sign-off entry below whenever a snapshot exists.
+
+### 2026-11-30 — Two review rounds per request, and sign-off re-checks only the fix
+
+The rule: in Standard and Ambitious, an owning parent's root request allows two review rounds
+(`src/kernel/work-mode.ts`). A round is one call that starts review work: `delegate`, `delegate_all` or
+`delegate_chain` naming `review`, `review-perf` or `review-security`, or `quick_review` in the review role; parallel
+reviewers in one call are one round; the automatic cold review is a round and does not run once two have. The
+`tool_call` hook in `extensions/work-mode.ts` refuses a third with a reason asking to fix only verified blockers, rerun
+the tests and report the rest. The Ambitious size bound applies as well (small: none; medium: two children in all).
+Final sign-off is not a round and keeps its own bound, two verdicts per request
+(`extensions/final-review.ts`): when a complete, fully read sign-off review returns `VERDICT: FAIL`, Daddy keeps the
+tree it reviewed and its findings, and the next assignment is a fix check over the files changed since, told not to
+raise findings about unchanged code. After two verdicts without a current pass, a review `delegate` is refused and the
+request settles BLOCKED instead of holding again. Failed, partial or unverifiable review attempts do not count, and the
+three-continuation limit still bounds holds. Governance stays fail-closed: nothing is accepted without a passing
+verdict on the current candidate. What forces it: five 2026-11-30 benchmark sessions (critical-path, fair-limiter, floor-area
+twice, wall-area; two Standard, three Ambitious) passed every hidden check but hit the 900 s limit in review, fix and
+review cycles of 3 to 6 review delegates or 2 to 3 `quick_review`s with one sign-off hold each, every review finding
+something new after the previous fix. Nothing bounded those rounds: the sign-off asked for a complete review again
+after every change, and voluntary reviews were bounded only by the Ambitious size (not at large, not in Standard). Pinned by `test/work-mode-effort.test.ts` and `test/final-review.test.ts`.
+Not established: that the sessions now finish inside the limit or keep their quality (no live run, and the run's logs
+were not available here); a sign-off whose fix check still fails now ends BLOCKED where a third full review might have
+passed; the fix check trusts that the complete review listed every blocker it saw; children's own reviews are not
+counted.
+
+### 2026-11-30 — Delegation tool text is measured from the captured request and kept under ceilings
+
+The rule: the per-item copies of `delegate`'s fields in `delegate_all` children and `delegate_chain` steps carry the
+constraints but not the explanations, and both descriptions say the fields are explained on `delegate`, which is active
+whenever they are; the `agent` list stays on every copy (ADR-0017). `correlation` is one opaque object in all three
+schemas: `normaliseCorrelation`, reached through `planDelegation` from every path, stays the authority and refuses an
+undeclared field, another schema_version, a wrong type or an open scope as a recorded decision instead of a schema
+error. String unions become `enum` (`extensions/schema-enum.ts`), the shape Pi's validator already checks. No parameter
+was removed. What forces it: a captured first request of Pi 1.6.1 with the five ecosystem packages carried 18,266 bytes
+of Daddy tool text (about 4,300 o200k tokens, the largest single package share) on every call; after, 10,898 bytes
+(about 2,600). `test/tool-text-budget.test.ts` pins per-tool ceilings, field parity and the planner's refusals. It does
+not establish how a given model's call quality changes with shorter per-item text (no live model call was made), nor
+the provider tokenizer's count (o200k_base is a proxy). Turn-1 exposure of all six tools is unchanged, as is
+the lean Turn-1 opt-in in `extensions/delegation-activation.ts`.
+
+### 2026-11-30 — Ambitious effort follows the stated task size
+
+The rule: an Ambitious root request is asked to state `Size: small|medium|large` before choosing a workflow (small: one
+or two files, behaviour fixed by the request or an existing test, no contract, schema, security or public API change;
+medium: several files, or behaviour no test pins yet, inside existing contracts; large: a new module or contract, a
+shared boundary, or depth the user asked for; the same three definitions as Principal's `bootstrap/BOOTSTRAP.md`). A
+`tool_call` hook in `extensions/work-mode.ts` reads the last size the prompt or the model stated and refuses delegation
+beyond it: no children at small, two child units per request at medium or when unsized, `delegate_tournament` only at
+large. `delegate_all` and `delegate_chain` count their children; `quick_review` counts as one. The `delegate` to
+`review` that a pending final sign-off asks for is exempt and uncounted; without that, a sign-off hold after an
+exhausted budget would ask for a call the bound refuses until the request is BLOCKED. The model may restate the size;
+the refusal says how. The automatic cold review in balanced Ambitious now skips a diff under two files and 60 lines, as
+Standard already did; an explicit Deeper proof emphasis still reviews every diff. The parent guidance drops the
+24-descendant figure and puts second reviewers and tournaments behind large size. What forces it: the 2026-11-30
+benchmark (Pi 1.6.1, one repetition, all 12 sessions passed) cost a one-line fix 5 turns and $0.016 in plain Pi, 10 and
+$0.060 in Standard and 13 and $0.119 in Ambitious, which read two skill files and delegated a review; a complex task
+cost $0.849 and 8 children in Ambitious against $0.216 in Standard. Unsized requests are medium, not small, so
+forgetting the line never removes delegation and no compulsory stage is added. Standard behaviour, session fanout (24 in
+Ambitious) and child sessions are unchanged; fanout bounds concurrent descendants, not total spend, which is why the
+bound is per request. Pinned in `test/work-mode-effort.test.ts`. It does not establish that sized work costs less or
+keeps quality on real models; a model can state a larger size to lift the bound, and nested delegation by children is
+not counted. The ambition benchmark can measure it.
+
+### 2026-11-30 — Every tournament needs the caller's approaches; there are no defaults
+
+The rule: `delegate_tournament` without `explore` refuses a call with no or an empty `approaches` list before any
+worktree exists, telling the caller to write 2 or 3 different methods for this task (not code styles). The built-in
+list (state machine, defensive boundaries, functional decomposition) is deleted, and `candidates`, which only chose how
+many defaults to use, is removed from the schema and refused if sent. What forces it: a recorded word-counter
+tournament without approaches briefed every candidate with a code style unrelated to the task; explore already
+required caller-written directions for the same reason. Tool text stays measured: 1,587 bytes for the description and
+parameters before, 1,584 after, pinned in `test/tournament-explore.test.ts`. It does not establish that caller-written
+approaches differ in substance (nothing checks that), and it does not change what an executor caller of
+`runWorktreeTournament` must pass, which was already a list.
+
+### 2026-11-30 — `tools` beside a named `agent` is refused, not ignored
+
+The rule: a `delegate`, `delegate_all` child or `delegate_chain` step that names `agent` and also passes `tools` (any
+list, empty or inside the ceiling) is refused in `planDelegation` before launch with `NARROWING_VIOLATED`, and the
+reason names the definition's ceiling, any requested tool outside it, and the two corrections (drop `tools`, or name a
+definition whose `allowed-tools` has what the task needs). What forces it: a recorded demo asked for `review` with
+`["read","bash"]`; the list was dropped silently, the child ran read-only, and the model explained the gap to its
+user from inference. ADR-0016 says the model chooses which definition and never its tools, so honouring the list as a
+narrowing was rejected as a new grant form; no new refusal code was added because the code list is the published
+ledger contract, and `NARROWING_VIOLATED` already means "the record would state a request the child does not
+receive" (as for `workspace:*`). Pinned by `test/delegate.test.ts` and `test/delegate-chain-wiring.test.ts`. It does
+not establish that models stop sending both, nor change the `tools:`-only path.
+
+### 2026-11-30 — Daddy's registered delegation tools exist for the planner before they are observed
+
+The unknown-capability check in `planDelegation` reads the session catalog plus Daddy's governed tools
+(`delegate`, `delegate_all`, `delegate_chain`, `delegate_describe`, `quick_review`, `delegate_tournament`) that
+the live tool inventory shows registered, once each, from this session's own `extensionPath`
+(`withGovernedTools` in `src/kernel/child-tools.ts`). What forces it: the session catalog learns extension tools
+only from a provider request, and a lean Turn-1 surface never shows the inactive ones, so the demo's `/grants`
+printed `BLOCK orchestrator — unknown capabilities: tool:delegate, … (typo, or an uninstalled package?)` for
+principal-pi-skills' coordinator in a session that had registered every one of them. The evidence is the one
+`childToolDeliveryRefusal` already requires to deliver those tools. It does not establish authority: the grant
+(child ⊆ parent), depth, gate, fanout and delivery checks decide as before, so a parent whose grant lacks
+`tool:delegate_all` is refused `CAPABILITY_ESCALATION`. A name registered from another path, a duplicate, a plan
+with no inventory or no entrypoint, and every third-party tool stay unknown. The session catalog itself, its
+`/grants` counts and the provider observation are unchanged. Not established: that a child at the last allowed
+depth is refused a delegation tool it cannot use (it is granted and its own calls refuse, as before), and no model
+was run. Forced by `test/governed-tool-catalog.test.ts`.
+
+### 2026-11-30 — Final sign-off gates a delivery, not a review
+
+**Rule.** At settlement, an armed final sign-off is not required, and starts no continuation, when the request
+delivered nothing: the request-start tree and commit were both pinned, `HEAD` still names that commit, and no file is
+new, deleted, or different in content or mode from the start tree. The request then settles as if sign-off had never
+been armed, including beside a terminal Skill Harness blocker. Every other case keeps the 2026-11-28 behaviour
+unchanged.
+
+**What forces it.** The recorded 2026-11-30 governance demo: a question about permissions ran a read-only `review`
+in the root checkout, which armed sign-off; the untouched checkout then got a final review, a `VERDICT: FAIL` on a
+pre-existing bug, and a continuation that edited `wordfreq.mjs`. A question became an unrequested code change.
+`test/final-review.test.ts` "sign-off gates only a delivery" forces the unchanged case and each delivery kind (edited,
+new, deleted, re-moded file, empty commit, committed edit) plus the unpinnable checkout.
+
+**What it does not establish.** Changes are measured against the start tree, not the start working copy, so a checkout
+that was already dirty still counts as a delivery. A change made and fully reverted within the request counts as no
+delivery. A sign-off `VERDICT: FAIL` on a real delivery still pushes a continuation even when its findings concern code
+outside the change: findings are free text Daddy cannot attribute to paths, and a delivery can break through code it
+did not touch, so narrowing that would weaken the gate. Arming itself is unchanged.
+
+2026-11-30, later: whenever a request snapshot exists, changes are measured against the start working copy, not the
+start tree, so an already dirty checkout no longer counts as a delivery by itself ("Automatic reviews start from the
+working copy the request found").
+
+### 2026-11-30 — A governed child can be given one tool of one MCP server, behind a switch
+
+**This is a new path for authority.** A governed child otherwise loads native Pi tools and Daddy's own entrypoints.
+With `PI_DADDY_CHILD_MCP=1` it can start a program from the operator's user-level `mcp.json` and call one of its
+tools. The owner decided the shape on 2026-11-30. Every bound below is forced by a test, and the last section says
+what is not established.
+
+The owner's decisions. The capability is `mcp:<server>/<tool>`, one tool of one server; there is no whole-server id
+and no `mcp:*` capability. Delivery needs a named definition whose ceiling names the id; a `tools:` list is refused.
+Stdio servers only. The user-level `mcp.json` only, and a name the project's `.pi/mcp.json` also defines is
+refused. Auto answers the MCP gate the same way it answers the `bash` gate: the owner said yes to this explicitly
+on 2026-11-30. An approval for an `mcp:` id lasts one delegation or one session and is never stored. Refusals
+reuse `UNKNOWN_TOOL` with `details.kind = "child-mcp-unavailable"` and a stable `details.reason`; no refusal code
+was added. A child whose granted tool cannot be delivered does not run without it. With governance off the path
+is closed. Only the literal `1` turns the switch on; unset or `0` is off, anything else is off and reported at root
+start, and with it off the 2026-11-13 refusal is unchanged in code and words.
+
+What the code does with them:
+
+- **Attenuation.** `resolve` covers an `mcp:` id only when the grant holds that exact id. `tool:*` does not cover
+  it, nothing subsumes it, and no observation adds one (`deriveOwnGrant` still turns an observed `mcp__…` tool
+  name into a `tool:` id, which is never delivered). `init` never grants one and its dialog is never asked to.
+- **Naming.** Names are letters and digits joined by single `-` or `_` (a tool name also by single dots), and the
+  Pi name `mcp__<server>__<tool>` may not exceed 64 characters, so it parses back to one server and one tool. A
+  malformed id is an unknown capability with a sentence about the grammar.
+- **Conservative defaults.** `gatedFromEnv` adds the marker `mcp:*` to the default gate list when the switch is
+  on; the default list constant is unchanged, because the gate list is part of every stable operation's request
+  digest. An explicit `PI_DADDY_GATED` without the marker leaves MCP ungated and the root says so. An `mcp:`
+  capability counts as write-capable: no `codemode` beside it, a writer lease when routed, never replay-safe.
+- **Identity.** A governed root with the switch on reads the user-level file once at session start and records a
+  SHA-256 digest of each usable entry's whole canonical JSON. The lifecycle copies ADR-0042's: settled once per
+  owner and kept on the reload lifecycle, an inherited value kept as it arrived, a descendant and a malformed
+  value never mint, and a child inherits only the entries its grant names (`PI_DADDY_MCP_PIN`, in
+  `GRANT_ENV_KEYS`). Not pinned, each reported: HTTP and disabled entries, entries Pi's stdio rules refuse, an
+  entry with a field `mcp-pin.ts` does not know, names that differ only in `-` and `_`, and project-defined
+  names. Each planning pass reads the file again and compares; the child's entrypoint compares once more.
+- **Delivery.** `extensions/child-mcp.ts` wraps Pi's `createMcpExtension` with a configuration of its own: only
+  the granted servers, each hidden, exactly the granted tools direct, no project file, no server another
+  extension registered, no configuration write. A Pi without that export is refused (`host-unsupported`).
+- **No run without the tool.** Measured on Pi 1.6.1: a throw while Pi loads an `-e` extension stops the process
+  with status 1 before any server starts, so every binding failure throws there. A throw from
+  `before_agent_start` is swallowed (read in Pi's runner), so after Pi's own wait for servers the entrypoint
+  checks that every granted tool is registered direct and active and otherwise ends the process with status 70;
+  measured, the child's model is never asked and the parent reports the reason in fixed words.
+- **Record.** The ledger contract's capability pattern gains `mcp:` as its LAST namespace
+  (`^(?:tool:|ext:|skill:|agent:|workspace:|context:|mcp:)…`), regenerated from the kernel list; every published
+  fixture still validates. **Pinned readers (skill-harness vendors this contract) must accept the wider pattern
+  before any ledger holds an `mcp:` id, and the feature stays off by default for that reason too.** Off by default
+  was not enough on its own: a request can spell an `mcp:` id in any session, including a model's `tools:` entry,
+  and the decision record carries it as requested and denied. So the ledger writer refuses to append an `mcp:` id
+  unless the switch is `1`, and a refused strict append denies that delegation, which is what an id outside the
+  pattern always did. A grant that names an `mcp:` id with the switch off therefore denies every ledgered
+  delegation; the root says so at start.
+- **Visibility.** `/grants` shows the held ids, a line with the switch and the pinned servers, and the real
+  planner's allow or BLOCK per definition. The startup summary, the `agent` parameter's list and
+  `delegate_describe` (`mcpTools`) are driven by the same delivery rule.
+
+What forces it: `test/mcp-capability.test.ts`, `test/mcp-pin.test.ts`, `test/mcp-session.test.ts`,
+`test/mcp-ledger.test.ts`, `test/mcp-child-entrypoint.test.ts`, `test/mcp-visibility.test.ts`, and
+`test-integration/pi-sdk/child-mcp.it.ts`, which starts a real Pi root, child and grandchild with the scripted
+provider and a two-server stdio fixture. Each case names the production change that breaks it. On 2026-11-30, on
+Linux x64 with Pi 1.6.1, thirty-five such changes were applied one at a time and each failed a unit case, and five
+were applied against the integration file and each failed a case there.
+
+What it does not establish. No model was run. Daddy sees nothing a server does: a server that can write or execute
+is as strong as `bash`, and the gate is the only question a person is asked. Tool descriptions and results reach
+the child's model without a fence. Relative paths, `~`, `${VAR}` and `!command` values resolve in the child. The
+pin lasts one root session: a child that can write files can change what the NEXT session pins, and Pi itself
+starts whatever the file names. **A server that connects and later dies is not covered by the stop rule**: Pi's
+documentation says it reconnects on the next call, from the entry the child read at load; a call that fails is an
+error result and the child continues. That was read, not run. A server slower than Pi's wait (10 seconds by
+default, read) is stopped as undelivered; the slow case was not run. A server that ignores a closed stdin may
+outlive a child that was killed; the fixture exits and nothing else was tried. Each child starts its own server
+process. Whether `createMcpExtension` exists on the other Pi versions this file names was not checked; a Pi
+without it refuses. macOS and native Windows were not run. Status 70 is taken to mean an undelivered tool only for
+a child whose plan carried an MCP tool; another cause of that status in such a child would be reported in the same
+words.
+
+Rejected: `tool:mcp__server__tool` ids, which need special cases in wildcard enumeration, wildcard coverage, the
+observation filter, lowercasing and the server boundary; a whole-server id, whose contents the server chooses
+after approval; the project file and HTTP entries, which put a repository's choice or the operator's tokens in a
+headless child; a stored approval, which would outlive the pin it was given under; a new refusal code, a second
+contract change; letting `mcp:` ids into a default ledger and relying on documentation; ignoring unknown entry
+fields, which could drop a restriction a later Pi adds; and a throw from `before_agent_start`, which Pi swallows.
+
+### 2026-11-29 — Worktree registry commands take turns per repository
+
+`git worktree add`, `remove` and `prune` read and write the repository's `.git/worktrees`. Two of them at once can
+meet a half-written entry: `git worktree add` then fails with "failed to read .git/worktrees/wt1/commondir", that
+candidate reports no result, and its temporary directory stays behind. Measured on git 2.43.0 with candidates that
+finish at once: 3 of 30 six-candidate explore runs lost a candidate, and the explore test file failed in 6 of 25
+runs. An ordinary three-candidate tournament showed none in 80 runs, before or after explore, because its three adds
+start together and no add meets a removal or a later add. `createDetachedWorktree` and `removeDetachedWorktree` now
+run their git commands through `inWorktreeRegistry`, one at a time per repository root in this process; candidates
+themselves still run concurrently. A worktree that cannot be added removes its temporary directory before the error
+is returned. After the change the same measurement showed 0 of 60 runs losing a candidate.
+`test/worktree-registry.test.ts` forces the turn (an add and a removal do not proceed while the turn is held), its
+order, that a failed command does not block the next, that separate repositories do not wait for each other, and the
+directory cleanup.
+
+Not established: exclusion of anything outside this process. Another Pi session, an IDE or the operator running
+`git worktree` in the same repository can still meet the same race, and git offers no lock for it.
+
+### 2026-11-29 — A tournament can explore directions and apply none
+
+`delegate_tournament` takes `explore: true`. An explore run builds the caller's `approaches` as different directions
+for one request, and a person chooses. It names no winner, consults no judge and writes nothing to the checkout,
+whatever Auto says; `applyWinner: true` with it is refused. The approaches are required: two to six, each written out,
+no two the same once case and spacing are ignored. The built-in approaches are code styles and are never used, and a
+longer list is refused, not cut. (2026-11-30: there are no built-in approaches any more; see that date's entry.) Six is two rounds at the existing concurrency: room for "five more of this one", and
+at most twice the candidate time and spend of a full normal tournament. Candidates run outside the governed-delegate
+budget, so the number running at once stays at three, the most a normal tournament starts, and one constant now bounds
+both. A candidate's timeout, the retry of a timed-out candidate, verifier ownership and worktree cleanup are
+unchanged. `verifyCommand` and `score` run as in a normal tournament, including the baseline check and the protected
+paths, and are reported per candidate. Cross-candidate test runs are skipped, because they only inform the choice of a
+winner.
+
+Every candidate with changes is preserved through `preserveCompletedCandidates`, once, after verification and scoring.
+The file is a complete patch against the state the candidates started from. It is the difference of two trees built in
+a private index and object store, so the repository gains no objects, and it holds exactly the files the tournament
+reports as changed. The result gives its path as `patch` and says to apply a chosen candidate with `git apply`. There
+was no code that applies a preserved patch after the operator decides, and this adds none. The shortened diff a normal
+tournament preserves is clipped and shows new files as excerpts, so it is for reading and is not accepted here. A
+candidate whose patch cannot be built, or is larger than 8 MiB, carries `patchProblem` and no `patch`.
+
+`moreLike` names one such patch. The new candidates start from the checkout plus that patch, and their own patches are
+again stated against the checkout, so each applies on its own. The baseline and the protected paths stay the
+checkout's, so a liked candidate cannot carry a changed measurement into the next run. A reference that is not a
+complete patch from an explore run (the evidence file beside it says which), or that `git apply --check` rejects in
+the starting state, is refused before any candidate starts. `moreLike` without `explore` is refused. Without `explore`
+a tournament behaves as before, with two changes in how the tool gets there: its schema now admits six approaches, so
+the tool itself refuses more than three, and it passes `applyWinner` on as given, which the executor already read as
+apply unless false. A test holds the schema text of the two new parameters under a byte ceiling, because tool text is
+sent on every turn the tool is active.
+
+What forces it: `test/tournament-explore.test.ts`. Each case names the production change that breaks it, and on
+2026-11-29, for every case, at least one change it names was applied on Linux x64 and seen to fail that case.
+
+What it does not establish. No model was run. Whether a coordinating model writes directions and not styles, shows the
+candidates to the person, or waits for a choice before it runs `git apply`, is not established; the result only tells
+it to. Nothing checks that two approaches differ in substance; only repeats are refused. Applying is `git apply` by
+whoever holds a shell, outside any Daddy rule, and was exercised only on the checkout the run started from. A patch
+has the limits of what a tournament counts as changed, measured the same day: of new untracked files only the first 24
+are looked at, and those whose path begins with a dot or ends in `.log` are left out. Uncommitted deletions and files
+over 512 KiB in the checkout are not carried into worktrees (read from the code, not exercised), so a patch that
+touches them may not apply. Candidates hold a shell and are not confined (ADR-0012), and preserved patches sit in the
+system temporary directory, where a candidate could rewrite one; the evidence mark is a statement, not a seal. Daddy
+never removes that directory. The retry rule is the normal one, so a timed-out direction is retried only when no
+candidate passed. A repository whose object store uses a relative alternates file was not tried. Native Windows and
+macOS were not run.
+
+Rejected: a nested `explore` object carrying `moreLike`, which costs more schema text on every turn to state a rule
+one refusal states; more candidates on a normal tournament, which puts more unconfined processes to work for one
+applied result; applying a chosen candidate from the tool, which needs its own answer for a checkout that has moved
+and for Auto; making every preserved patch complete, which changes what a normal tournament writes; a baseline
+measured in the seeded state, which hides whether a variation beats the code it would be applied to; and building
+patches in the repository's own index or object store.
+
+### 2026-11-29 — A tournament can choose its winner by a measured score
+
+`delegate_tournament` takes an optional `score`: a command, a direction and a protected list, with an optional target.
+The command is the judge. It runs through the verifier's runner, so the two tournament decisions of 2026-11-28 apply
+to it unchanged: owned descendants and a settlement receipt on Linux x64, pipefail on POSIX, no top-level pipeline on
+native Windows, the verifier's time and output limits, and a stop before any winner is chosen when cleanup cannot be
+confirmed. The score is the last non-empty stdout line, read as one finite decimal number. Any other outcome of a
+settled run makes that candidate ineligible with a stated reason and does not end the tournament. The starting state
+is measured once, in a fresh worktree of the commit and uncommitted files the candidates started from. Measurements
+run one at a time after every candidate has finished. A candidate is eligible only if it passed verification (without
+a verifier: finished with changes) and its score is strictly better than that baseline. The best eligible score wins,
+an exact tie goes to the existing judge among the tied candidates only, and nothing is applied when none is eligible.
+An unmeasurable baseline is reported and the guard is skipped; no baseline is assumed. A target is reported as met or
+not met and never gates an improving winner, so repeated calls can climb. Paths under `protect` are read from a
+pristine worktree before any candidate exists and returned to that state after each candidate, before verification and
+again before scoring; the result names what each candidate changed there. The direction and the protected list are
+required with a score and nothing is defaulted. A malformed request, or a protected path that is absent, absolute or
+outside the repository, is refused before any candidate starts, naming the field to correct. Apply, Auto, the retry of
+a timed-out candidate and the comparative-evidence rule are unchanged; with a score, that rule counts measured
+candidates.
+
+What forces it: `test/worktree-tournament.test.ts`, `test/tournament-score.test.ts` and
+`test/tournament-verifier-cleanup.test.ts`. Each case names the production change that breaks it, and on 2026-11-29,
+for every case, at least one change it names was applied on Linux x64 and seen to fail that case.
+
+What it does not establish. A score is only as trustworthy as what its command measures. Nothing checks that the
+number means what the task wants. A file the measurement reads that is not listed can be changed by a candidate, and
+an empty list is accepted and leaves the measurement open; one test shows a rewritten script changing the score when
+it is not listed. One measurement per state does not average out a noisy benchmark, so a small difference can pass
+the guard by chance. Candidates hold a shell and are not confined (ADR-0012): this resists a candidate editing its
+own worktree, not one that reaches outside it. The score command has the verifier's default time limit, which the
+tool does not expose. No model was run, so how a coordinating model uses `score` is not established. Native Windows
+and macOS were not run: the portable runner's handling of a score command was exercised on Linux by reporting
+another architecture, and of the Windows rules only the pipeline refusal was exercised. Measured the same day and not
+changed by this decision: without `score`, the existing restoration covers only test and verifier files that are
+uncommitted in the checkout. A candidate that rewrote a committed verifier passed verification and won.
+
+Rejected: inferring the protected paths from the command text, which would freeze the very file being optimised
+whenever the command names it; an optional protected list, because an unstated list reads as protection; a default
+direction; a target that gates application; and measuring each candidate inside its own run, where a timing score
+depends on what the other candidates are doing.
+
 ### 2026-11-28 — Tournament verifiers own their descendants on Linux x64
 
 Run tournament and cross-candidate verification through the native subreaper on Linux x64. A passing verdict requires a normal zero exit and a matching settlement receipt after the verifier's descendants have been reaped. An expired deadline or cancellation fails verification even when a shell trap exits zero. If settlement cannot be confirmed, retain the affected worktree and private ownership records, and stop the tournament before choosing a winner.
@@ -1293,6 +1641,17 @@ What remains of ADR-0076's sequence after this cleanup, one line each with what 
 
 Kept features only. Numbers are dropped except the two that code and rules cite.
 
+- **A JSON-mode `pi` outlived its settled request by 12+ minutes after a network failure (2026-11-30, not
+  reproduced).** One Ambitious benchmark session lost DNS (`getaddrinfo EAI_AGAIN`), settled with
+  `pi-daddy-final-review-blocked`, printed `agent_settled`, and was killed at the 900 s limit. The same path with
+  the scripted provider (cold review and sign-off continuation failing, retries exhausted), with pi-daddy alone or all
+  five ecosystem packages, exits within about 20 ms; `test-integration/pi-sdk/settle-exit.it.ts` pins that and fails
+  when anything pi-daddy holds a handle after settlement. Unverified hypotheses, all outside pi-daddy: Pi's print-mode
+  `dispose()` awaits `settleCredentialWrites()` (an OAuth refresh in flight on a dead network has no timeout here),
+  and a provider WebSocket closed on a dead link waits for the TCP retransmission timeout (about 15 minutes on Linux).
+  The benchmark harness waits for the process's pipes to close, so a descendant holding them would look the same.
+  A forced exit after shutdown was rejected: it could discard a rotated OAuth token. The session's own event and
+  stderr logs are needed to decide.
 - **`tool:write` is much closer to `tool:bash` than this package has been treating it, and every operator-state
   file is writable by a child that holds it.** Measured 2026-09-22 using pi's OWN `write` tool from a real
   depth-1 governed child: `write` resolves a path against the cwd and writes it with no check that the result

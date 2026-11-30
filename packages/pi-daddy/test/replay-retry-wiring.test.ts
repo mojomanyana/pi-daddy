@@ -544,7 +544,12 @@ test("a stable operation's failure is not marked replayable when any other guard
       }
       return owned;
     };
-    const failedSpec = { ...operation("fail-always unrecorded", ["read"]), agent: "look" };
+    // No `tools` beside `agent`: since 2026-11-30 that combination is refused before launch.
+    const failedSpec = {
+      operation_id: "investigate:fail-always-unrecorded",
+      task: "fail-always unrecorded",
+      agent: "look",
+    };
     const result = await call("delegate", failedSpec);
     // The live registry still holds the operation as running; settle it so the owner can close.
     for (const finish of unfinished) await finish();

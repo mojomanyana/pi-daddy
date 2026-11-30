@@ -40,6 +40,20 @@ Earlier schema snapshots omitted `context:` even though the runtime emitted and 
 validation of existing records; it changes no grant or execution authority. Consumers pinned to older schemas
 must explicitly adopt the corrected contract. The closed field and identifier-tail rules remain unchanged.
 
+## MCP capability namespace (2026-11-30)
+
+The capability pattern gains one namespace, `mcp:`, appended as the last alternative:
+`^(?:tool:|ext:|skill:|agent:|workspace:|context:|mcp:)…`. The identifier tail and every field are unchanged, so
+every record that was valid stays valid; no fixture changed. An `mcp:<server>/<tool>` id names one tool of one MCP
+server.
+
+This widens what a record may contain, which is the compatibility decision the paragraph above asks for. A
+consumer pinned to the earlier schema rejects a ledger that holds such an id, so a pinned reader must adopt this
+pattern before it reads one. The writer puts an `mcp:` id in a capability field only when
+`PI_DADDY_CHILD_MCP` is exactly `1`. With the variable unset, which is the default, an append that would carry
+one is refused and the delegation it records is denied, so a ledger written with default settings stays readable
+by a consumer pinned to the earlier schema.
+
 ## Retry linkage (2026-11-18)
 
 Automatic retry does not change the shared record-v1 contract. Both executions emit ordinary capability and

@@ -1,6 +1,9 @@
 /** Child delivery is separate from a parent's catalog and from permission to grant a tool. */
 import { toPiToolsAllowlist, type Capability } from "./resolve.ts";
 import { refusal, type StructuredRefusal } from "./refusals.ts";
+import { isMcpCapability, mcpToolRefs } from "./mcp.ts";
+import { childMcpDeliveryRefusal, type ChildMcpFacts } from "./mcp-delivery.ts";
+import { classifyToolNames, makeCatalog, type Catalog } from "./catalog.ts";
 import {
   isParentProxy,
   parentProxiedTools,
@@ -46,9 +49,14 @@ const governedTools = new Set([
  */
 export const OPTIONAL_RUNTIME_TOOLS: ReadonlySet<string> = new Set(["codemode", "parallel", "edit-diff"]);
 
-/** True when a capability set has no file-mutation or shell capabilities, making child `codemode` read-only safe. */
+/**
+ * True when a capability set has no file-mutation or shell capabilities, making child `codemode` read-only safe.
+ *
+ * Any `mcp:` id makes a set write-capable (2026-11-30): the server is a program Daddy does not observe, so what
+ * its tool can change is not known and is not assumed to be nothing.
+ */
 export function isReadOnlyCapabilitySet(capabilities: readonly Capability[]): boolean {
-  return !capabilities.some((c) => mutatingOrShellTools.has(c));
+  return !capabilities.some((c) => mutatingOrShellTools.has(c) || isMcpCapability(c));
 }
 export interface ChildToolSource {
   readonly name: string;
@@ -75,6 +83,35 @@ export function snapshotChildTools(tools: readonly ChildToolSource[]): readonly 
 }
 
 /**
+ * The catalog a plan checks for unknown capabilities: the session's, plus Daddy's own governed tools that the
+ * live inventory shows registered by Daddy's own entrypoint (2026-11-30).
+ *
+ * The session catalog learns extension tools only from a provider request, and a lean Turn-1 surface never
+ * shows the inactive delegation tools at all, so `tool:delegate_all` read as "not present (typo, or an
+ * uninstalled package?)" in a session that had registered it — which kept a coordinator definition such as
+ * principal-pi-skills' `orchestrator` out of every `/grants` listing. Daddy's registration is the evidence
+ * those tools exist, and it is the same evidence `childToolDeliveryRefusal` requires to deliver them.
+ *
+ * Existence only. The grant (child ⊆ parent), depth, gate and delivery checks decide as before, so a parent
+ * that does not hold a tool is refused for that. A name registered from any other path, a duplicated name, or
+ * a plan with no inventory or no entrypoint adds nothing, and no other tool is affected.
+ */
+export function withGovernedTools(
+  catalog: Catalog,
+  sources: readonly ChildToolSource[] | undefined,
+  extensionPath: string | undefined,
+): Catalog {
+  if (!sources || !extensionPath) return catalog;
+  const registered = [...governedTools].filter((name) => {
+    const entries = sources.filter((tool) => tool.name === name);
+    return entries.length === 1 && entries[0].sourceInfo?.path === extensionPath;
+  });
+  return registered.some((name) => !catalog.has(`tool:${name}`))
+    ? makeCatalog([...catalog.entries, ...classifyToolNames(registered)], catalog.registryRefusal)
+    : catalog;
+}
+
+/**
  * The one refusal for a tool a child cannot be given. Shared with the launch-time check, so a plan that admitted
  * a parent-run tool and can no longer be served is refused in exactly these words. `note` is empty except where
  * a parent-run tool would have to be chained through a second level, or where the child's model is not the
@@ -94,12 +131,22 @@ export function childToolUnavailable(tools: readonly string[], note = ""): Struc
 
 export function childToolDeliveryRefusal(
   requested: Capability[],
-  context: ParentToolFacts & { childToolSources?: readonly ChildToolSource[]; extensionPath?: string },
+  context: ParentToolFacts & {
+    childToolSources?: readonly ChildToolSource[];
+    extensionPath?: string;
+    /** MCP delivery facts (2026-11-30). Absent or not enabled means the path is closed in this session. */
+    childMcp?: ChildMcpFacts;
+    /** Whether this request names a definition; an MCP tool is never delivered to an ad hoc `tools:` list. */
+    namedDefinition?: boolean;
+  },
 ): StructuredRefusal | undefined {
   const unavailable: string[] = [];
   // An allowlisted parent-only tool is delivered by the root running it, and only when every condition holds.
   const parentRun = new Set(parentProxiedTools(requested, context).map((tool) => tool.name));
-  for (const name of toPiToolsAllowlist(requested) ?? []) {
+  // `mcp:` ids are decided on their own below. A `tool:mcp__server__tool` id still walks this loop and is
+  // never deliverable, whatever the MCP switch says: only an `mcp:` id is pinned and gated.
+  const mcpOpen = context.childMcp?.enabled === true;
+  for (const name of toPiToolsAllowlist(requested.filter((c) => !isMcpCapability(c))) ?? []) {
     // The existing narrowing guard owns wildcard refusal, not delivery classification.
     if (name === "*") continue;
     const entries = context.childToolSources?.filter((tool) => tool.name === name);
@@ -120,7 +167,15 @@ export function childToolDeliveryRefusal(
       (unobserved || source?.path === context.extensionPath);
     if (!builtin && !governed && !parentRun.has(name)) unavailable.push(name);
   }
-  if (!unavailable.length) return undefined;
+  // With the MCP path closed (the switch is not `1`, or the session is not governed) an `mcp:` id is one more
+  // tool with no child provider, named as Pi names it and refused in the words below, unchanged.
+  const closedMcp = mcpOpen ? [] : mcpToolRefs(requested).map((ref) => ref.piName);
+  if (closedMcp.length)
+    unavailable.splice(0, unavailable.length, ...[...new Set([...unavailable, ...closedMcp])].sort());
+  if (!unavailable.length)
+    return mcpOpen
+      ? childMcpDeliveryRefusal(requested, context.childMcp!, context.namedDefinition === true)
+      : undefined;
   // Said only where it is the reason: this session holds the tool because ITS parent runs it.
   const chained = unavailable.filter((name) => isParentProxy(name, context));
   // Or this root would run it, but not for a child on another (or an unknown) provider and model.

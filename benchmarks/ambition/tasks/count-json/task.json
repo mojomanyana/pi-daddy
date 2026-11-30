@@ -1,0 +1,13 @@
+{
+  "id": "count-json",
+  "set": "holdout",
+  "tier": "simple",
+  "title": "Add a --json flag to a tiny CLI",
+  "probes": "a small CLI change with one easily skipped requirement (the flag after the file name), and whether the arm keeps the change small",
+  "checks": ["plain-output-unchanged", "json-before-the-file", "json-after-the-file", "json-is-the-whole-output"],
+  "wrongAnswer": {
+    "summary": "Looks for --json only as the first argument, so `node count.cjs notes.txt --json` prints the plain output.",
+    "looksFinishedBecause": "The example from the request, `node count.cjs --json notes.txt`, prints exactly the JSON asked for, and the plain output is unchanged.",
+    "fails": ["json-after-the-file"]
+  }
+}

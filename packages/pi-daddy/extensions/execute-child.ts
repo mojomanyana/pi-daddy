@@ -1,4 +1,5 @@
 import { childExecutionLimits } from "./dashboard-settings.ts";
+import { CHILD_MCP_UNDELIVERED_EXIT } from "../src/kernel/mcp-delivery.ts";
 import { realpath } from "node:fs/promises";
 import { BoundedReadCleanupError } from "../src/kernel/bounded-read.ts";
 import { retainDiscoveryCleanupFailure } from "./session.ts";
@@ -605,11 +606,16 @@ async function executePreparedChild(
                   `(${ENV_CHILD_IDLE_TIMEOUT} sets the bound in seconds)`
                 : `ran past its ${describeBound(configuredTimeoutMs)} ceiling and was killed ` +
                   `(${ENV_CHILD_TIMEOUT} sets it in seconds)`
-              : finalUnavailable
-                ? `has no attributable complete final: ${final.reason}`
-                : cleanupUnknown
-                  ? `has unverified subtree cleanup: ${cleanup.reason}`
-                  : `exited with code ${output.code}`;
+              : plan.mcpTools?.length && output.code === CHILD_MCP_UNDELIVERED_EXIT
+                ? // Fixed words and the plan's own ids: nothing the child printed reaches the model through this.
+                  `stopped before its first prompt with the status Daddy's MCP entrypoint uses when a granted MCP ` +
+                  `tool did not arrive (granted: ${plan.mcpTools.join(", ")}). The server did not start, did not ` +
+                  "connect in time, or does not offer the tool; the sub-agent did not run without it"
+                : finalUnavailable
+                  ? `has no attributable complete final: ${final.reason}`
+                  : cleanupUnknown
+                    ? `has unverified subtree cleanup: ${cleanup.reason}`
+                    : `exited with code ${output.code}`;
         // A stable code for every execution failure. Without these an external controller could tell a
         // policy refusal from an internal error, but not a lost writer lease from a user pressing stop
         // (R-103), and not a missing `setpriv` from an ordinary crash (R-107).

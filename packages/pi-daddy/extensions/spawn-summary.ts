@@ -57,6 +57,8 @@ export interface SpawnableSummary {
   awaitingTools?: string[];
   /** Spawnable definitions whose allowlisted tools this session runs for the child (2026-11-17). */
   parentRun?: { name: string; tools: string[] }[];
+  /** Spawnable definitions that start an MCP server in the child, with the tools delivered (2026-11-30). */
+  mcp?: { name: string; tools: string[] }[];
   /** Spawnable definitions whose planned tools only read, and when this session does not retry them. */
   replaySafe?: { names: string[]; notice: string };
   /**
@@ -150,6 +152,7 @@ export async function summariseSpawnable(
   const withheld: WithheldDefinition[] = [];
   const awaitingTools: string[] = [];
   const parentRun: { name: string; tools: string[] }[] = [];
+  const mcp: { name: string; tools: string[] }[] = [];
   const replay: string[] = [];
 
   for (const name of names.slice(0, PREVIEW_LIMIT)) {
@@ -157,6 +160,7 @@ export async function summariseSpawnable(
     if (plan.ok) {
       spawnable.push(name);
       if (plan.parentTools?.length) parentRun.push({ name, tools: plan.parentTools });
+      if (plan.mcpTools?.length) mcp.push({ name, tools: plan.mcpTools });
       if (replaySafe(plan.effective)) replay.push(name);
       continue;
     }
@@ -204,6 +208,7 @@ export async function summariseSpawnable(
     withheld,
     ...(awaitingTools.length ? { awaitingTools } : {}),
     ...(parentRun.length ? { parentRun } : {}),
+    ...(mcp.length ? { mcp } : {}),
     ...(replay.length
       ? {
           replaySafe: {
@@ -278,6 +283,11 @@ export function renderSpawnableSummary(summary: SpawnableSummary, total: number)
   if (summary.parentRun?.length) {
     const runs = summary.parentRun.map((run) => `${safeName(run.name)} (${list(run.tools.map(safeName))})`);
     lines.push(`  run by this session for the child: ${list(runs)}`);
+  }
+  // 2026-11-30: likewise for a definition whose child starts one of the operator's own MCP servers.
+  if (summary.mcp?.length) {
+    const runs = summary.mcp.map((run) => `${safeName(run.name)} (${list(run.tools.map(safeName))})`);
+    lines.push(`  starts a pinned MCP server in the child: ${list(runs)}`);
   }
   // 2026-11-17: whose failures without an answer are retried once without asking, and when this session does not.
   if (summary.replaySafe) {
