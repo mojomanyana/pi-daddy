@@ -1,4 +1,5 @@
 import { noteReviewRequest } from "./final-review.ts";
+import { stringEnum } from "./schema-enum.ts";
 /**
  * Phase-2 SOTA tools:
  * - `delegate_tournament`: builds the caller's 2-3 approaches as parallel flash candidates in isolated git worktrees,
@@ -364,7 +365,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       "Run a fast (<2s), cross-platform, in-process read-only review, architecture critique, or " +
       "factual investigation over named workspace files without spawning a subprocess.",
     parameters: Type.Object({
-      role: Type.Union([Type.Literal("review"), Type.Literal("architect"), Type.Literal("investigate")]),
+      role: stringEnum(["review", "architect", "investigate"] as const),
       question: Type.String({ minLength: 1, maxLength: 6000 }),
       files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 12 })),
       extraContext: Type.Optional(Type.String({ maxLength: 16000 })),

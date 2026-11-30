@@ -218,6 +218,21 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — Delegation tool text is measured from the captured request and kept under ceilings
+
+The rule: the per-item copies of `delegate`'s fields in `delegate_all` children and `delegate_chain` steps carry the
+constraints but not the explanations, and both descriptions say the fields are explained on `delegate`, which is active
+whenever they are; the `agent` list stays on every copy (ADR-0017). `correlation` is one opaque object in all three
+schemas: `normaliseCorrelation`, reached through `planDelegation` from every path, stays the authority and refuses an
+undeclared field, another schema_version, a wrong type or an open scope as a recorded decision instead of a schema
+error. String unions become `enum` (`extensions/schema-enum.ts`), the shape Pi's validator already checks. No parameter
+was removed. What forces it: a captured first request of Pi 1.6.1 with the five ecosystem packages carried 18,266 bytes
+of Daddy tool text (about 4,300 o200k tokens, the largest single package share) on every call; after, 10,898 bytes
+(about 2,600). `test/tool-text-budget.test.ts` pins per-tool ceilings, field parity and the planner's refusals. It does
+not establish how a given model's call quality changes with shorter per-item text (no live model call was made), nor
+the provider tokenizer's count (o200k_base is a proxy). Turn-1 exposure of all six tools is unchanged, as is
+the lean Turn-1 opt-in in `extensions/delegation-activation.ts`.
+
 ### 2026-11-30 — Every tournament needs the caller's approaches; there are no defaults
 
 The rule: `delegate_tournament` without `explore` refuses a call with no or an empty `approaches` list before any

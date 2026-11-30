@@ -104,10 +104,7 @@ test("ADR-0033: a chain refused at the gate spawns NOTHING", async () => {
 test("delegate_chain exposes and forwards the same bounded thinking levels as delegate", async () => {
   const { tools } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
   const step = (tools.get("delegate_chain")!.parameters as any).properties.steps.items;
-  assert.deepEqual(
-    step.properties.thinking.anyOf.map((value: any) => value.const),
-    ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-  );
+  assert.deepEqual(step.properties.thinking.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 });
 
 test("delegate_chain preserves each requested thinking level through planning into that child's argv", async () => {

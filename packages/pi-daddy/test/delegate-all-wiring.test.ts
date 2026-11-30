@@ -159,10 +159,8 @@ test("delegate and delegate_all expose explicit bounded thinking levels", async 
   const { tools } = await harness({ [ENV_GRANT]: "tool:delegate" });
   const single = tools.get("delegate")!.parameters as any;
   const child = (tools.get("delegate_all")!.parameters as any).properties.children.items;
-  assert.deepEqual(
-    single.properties.thinking.anyOf.map((value: any) => value.const),
-    ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-  );
+  // 2026-11-30: an enum, the shape Pi's StringEnum emits, instead of a union of literals (half the tool text).
+  assert.deepEqual(single.properties.thinking.enum, ["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
   assert.deepEqual(child.properties.thinking, single.properties.thinking);
   const fanout = tools.get("delegate_all")!.parameters as any;
   // Cleanup 2026-09-21: primary/shadow fan-out was deleted; the schema must not quietly grow it back.
@@ -263,29 +261,6 @@ test("unsupported child delivery refuses single and chain without prompts while 
   } finally {
     if (oldPath === undefined) delete process.env.PATH;
     else process.env.PATH = oldPath;
-  }
-});
-
-test("all three tool schemas expose only correlation contract 1.0 and its closed scope", async () => {
-  const { tools } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
-  for (const name of ["delegate", "delegate_all", "delegate_chain"]) {
-    const parameters = tools.get(name)?.parameters as any;
-    const item =
-      name === "delegate" ? parameters : parameters.properties[name === "delegate_all" ? "children" : "steps"].items;
-    const correlation = item.properties.correlation;
-    assert.equal(correlation.properties.schema_version.const, "1.0", `${name} pins the upstream version`);
-    assert.equal(
-      correlation.additionalProperties,
-      false,
-      `${name} rejects undeclared correlation fields in its tool schema`,
-    );
-    const variants = correlation.properties.assurance_scope.anyOf ?? correlation.properties.assurance_scope.oneOf;
-    assert.equal(variants.length, 2, `${name} exposes exactly the two scope variants`);
-    assert.deepEqual(variants.map((variant: any) => variant.properties.type.const).sort(), ["entire-run", "selectors"]);
-    assert.ok(
-      variants.every((variant: any) => variant.additionalProperties === false),
-      `${name} closes each scope variant`,
-    );
   }
 });
 

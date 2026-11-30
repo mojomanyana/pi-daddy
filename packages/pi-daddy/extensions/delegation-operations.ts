@@ -103,14 +103,19 @@ function retainOperationFinal(
   store.bytes += bytes;
 }
 
-export const operationIdShape = () =>
+/** `described: false` for the per-item copies in `delegate_all` and `delegate_chain`, which point at `delegate`. */
+export const operationIdShape = ({ described = true } = {}) =>
   Type.Optional(
     Type.String({
       minLength: 1,
       maxLength: 160,
       pattern: "^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$",
-      description:
-        "Stable caller operation ID. Identical concurrent dispatch returns its existing reference; terminal IDs never replay work. Use a new ID only for an intentional new attempt.",
+      ...(described
+        ? {
+            description:
+              "Stable caller operation ID. Identical concurrent dispatch returns its existing reference; terminal IDs never replay work. Use a new ID only for an intentional new attempt.",
+          }
+        : {}),
     }),
   );
 function canonical(value: unknown): unknown {

@@ -7,6 +7,7 @@
  * first. This shape exists to tell the model what the parameter is for.
  */
 import { Type } from "typebox";
+import { stringEnum } from "./schema-enum.ts";
 import {
   CONTEXT_MODES,
   DEFAULT_CONTEXT_TURNS,
@@ -14,31 +15,29 @@ import {
   MAX_CONTEXT_TURNS,
 } from "../src/kernel/context-handoff.ts";
 
-export function contextShape() {
+const MODE_DESCRIPTION =
+  "What of YOUR session this sub-agent receives. none: nothing beyond its definition and the task. " +
+  "files: the contents of paths you name. pruned: recent turns plus turns naming those files. " +
+  "summary: your 'summary'. fork: your whole session (needs a human's approval). The definition's " +
+  "allowed-tools caps this. A child with read tools in this workspace: prefer none and let it inspect the checkout.";
+
+/** `described: false` for the per-item copies in `delegate_all` and `delegate_chain`, which point at `delegate`. */
+export function contextShape({ described = true } = {}) {
+  const text = (description: string) => (described ? { description } : {});
   return Type.Object({
-    mode: Type.Union(
-      CONTEXT_MODES.map((mode) => Type.Literal(mode)),
-      {
-        description:
-          "What of YOUR session this sub-agent receives. none: nothing beyond its definition and the task. " +
-          "files: the contents of paths you name. pruned: recent turns of your session plus turns naming those " +
-          "files. summary: what you write in 'summary'. fork: your whole session (needs a human's approval). " +
-          "A definition's allowed-tools caps this; asking for more than it permits is refused. If the child has " +
-          "read tools in the same workspace, prefer none and ask it to inspect the checkout instead of embedding files.",
-      },
-    ),
+    mode: stringEnum(CONTEXT_MODES, text(MODE_DESCRIPTION)),
     files: Type.Optional(
       Type.Array(Type.String({ minLength: 1 }), {
         maxItems: MAX_CONTEXT_FILES,
-        description: `At most ${MAX_CONTEXT_FILES} repository-relative paths, for files and pruned.`,
+        ...text(`At most ${MAX_CONTEXT_FILES} repository-relative paths, for files and pruned.`),
       }),
     ),
-    summary: Type.Optional(Type.String({ description: "What the sub-agent needs to know, in your own words." })),
+    summary: Type.Optional(Type.String(text("What the sub-agent needs to know, in your own words."))),
     turns: Type.Optional(
       Type.Integer({
         minimum: 1,
         maximum: MAX_CONTEXT_TURNS,
-        description: `For pruned: how many recent turns to keep. Default ${DEFAULT_CONTEXT_TURNS}.`,
+        ...text(`For pruned: how many recent turns to keep. Default ${DEFAULT_CONTEXT_TURNS}.`),
       }),
     ),
   });

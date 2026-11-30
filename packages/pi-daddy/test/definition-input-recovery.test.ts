@@ -81,11 +81,13 @@ test("describe returns the exact dispatch pair without claiming work or widening
     const batch = f.tools.get("delegate_all").parameters.properties.children.items.properties;
     const chain = f.tools.get("delegate_chain").parameters.properties.steps.items.properties;
     // 2026-11-17: describe binds the ID, so no schema tells the model to copy it any more.
+    // 2026-11-30: the per-item copies in delegate_all and delegate_chain point at `delegate` for field
+    // explanations, so only `delegate` carries this text; none of the three may tell the model to copy the ID.
+    assert.equal(single.definitionId.description, definitionIdDescription);
     for (const schema of [single, batch, chain]) {
-      assert.equal(schema.definitionId.description, definitionIdDescription);
       assert.match(schema.agent.description, /delegate_describe binds its definitionId\./);
       assert.doesNotMatch(
-        `${schema.definitionId.description} ${schema.agent.description}`,
+        `${schema.definitionId.description ?? ""} ${schema.agent.description}`,
         /copy|delegationArguments/i,
       );
     }
