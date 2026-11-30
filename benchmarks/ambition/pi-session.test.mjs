@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -18,6 +18,7 @@ import {
   writeProfile,
 } from "./pi-session.mjs";
 import { REPOSITORY_ROOT, loadTasks } from "./tasks.mjs";
+import { parseArguments } from "./plan.mjs";
 import { parseWorkMode, WORK_MODE_EMPHASES } from "../../packages/pi-daddy/src/kernel/work-mode.ts";
 
 const LIVE_BENCHMARK = join(REPOSITORY_ROOT, "packages/pi-daddy/scripts/benchmark-live-comparison.mjs");
@@ -352,4 +353,26 @@ test("Pi is `pi` on the PATH, or the script behind pi.cmd on Windows", (t) => {
   );
   assert.deepEqual(resolvePiCli({ PATH: dir }, "win32"), { cmd: process.execPath, prefix: [cli] });
   assert.deepEqual(resolvePiCli({ PATH: scratch(t, "ambition-empty-") }, "win32"), { cmd: "pi", prefix: [] });
+});
+
+test("--link-oauth links each profile's auth.json to the operator's file instead of copying it", (t) => {
+  // Breaks when: writeProfile copies the credential although linkAuth is given (a refresh would then spend the
+  // operator's refresh token in a copy), selectProviderCredential refuses an OAuth login under linkOauth, or the
+  // flag stops parsing.
+  const stored = { codex: { type: "oauth", access: "a", refresh: "r", expires: 1 } };
+  assert.deepEqual(selectProviderCredential(stored, "codex", { linkOauth: true }).credential, { codex: stored.codex });
+  assert.throws(() => selectProviderCredential(stored, "codex"), /--link-oauth/);
+  const dir = scratch(t, "ambition-link-");
+  const real = join(dir, "real-auth.json");
+  writeFileSync(real, JSON.stringify(stored));
+  const profile = join(dir, "profile");
+  writeProfile(profile, { settings: {}, credential: { codex: stored.codex }, linkAuth: real });
+  const link = join(profile, "auth.json");
+  assert.equal(lstatSync(link).isSymbolicLink(), true);
+  assert.equal(readlinkSync(link), real);
+  writeFileSync(link, JSON.stringify({ codex: { ...stored.codex, refresh: "rotated" } }));
+  assert.equal(JSON.parse(readFileSync(real, "utf8")).codex.refresh, "rotated", "a refresh lands in the real file");
+  rmSync(link, { force: true });
+  assert.equal(readFileSync(real, "utf8").includes("rotated"), true, "removing the link keeps the real file");
+  assert.equal(parseArguments(["--live", "--link-oauth"], {}).linkOauth, true);
 });

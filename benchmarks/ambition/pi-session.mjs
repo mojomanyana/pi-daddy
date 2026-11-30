@@ -11,7 +11,7 @@
  * for a live run.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { armEnvironment } from "./arms.mjs";
@@ -93,9 +93,12 @@ export function profileSettings({ arm, model, thinking, packages }) {
  * Write a disposable profile. `credential` is given only for a live run; a dry run's profile has no auth file.
  * Copied from createSingleProviderProfile: auth.json holds the one selected provider, nothing else.
  */
-export function writeProfile(dir, { settings, ecosystemSettings, credential }) {
+export function writeProfile(dir, { settings, ecosystemSettings, credential, linkAuth }) {
   mkdirSync(dir, { recursive: true });
-  if (credential) writeFileSync(join(dir, "auth.json"), JSON.stringify(credential, null, 2) + "\n", { mode: 0o600 });
+  // --link-oauth: one auth file, the operator's own, so a token refresh inside a session updates it instead of
+  // spending its refresh token in a copy. The link exposes every provider stored there to the session.
+  if (linkAuth) symlinkSync(linkAuth, join(dir, "auth.json"));
+  else if (credential) writeFileSync(join(dir, "auth.json"), JSON.stringify(credential, null, 2) + "\n", { mode: 0o600 });
   writeFileSync(join(dir, "settings.json"), JSON.stringify(settings, null, 2) + "\n");
   if (ecosystemSettings) writeFileSync(join(dir, "ecosystem.json"), JSON.stringify(ecosystemSettings, null, 2) + "\n");
 }
@@ -114,13 +117,13 @@ export function readOperatorAuth(path = operatorAuthPath()) {
  * single-use refresh token, so a copy refreshed inside a disposable profile can leave the operator's real
  * profile holding a spent one.
  */
-export function selectProviderCredential(fullAuth, provider, { allowOauthCopy = false, source = "auth.json" } = {}) {
+export function selectProviderCredential(fullAuth, provider, { allowOauthCopy = false, linkOauth = false, source = "auth.json" } = {}) {
   const stored = fullAuth && typeof fullAuth === "object" ? fullAuth[provider] : undefined;
   if (!stored) throw new Error(`Provider "${provider}" not configured in ${source}`);
-  if (stored.type === "oauth" && !allowOauthCopy) {
+  if (stored.type === "oauth" && !allowOauthCopy && !linkOauth) {
     throw new Error(
       `The stored credential for "${provider}" is an OAuth login. Copying it into a disposable profile can leave ` +
-        "your real profile with a spent refresh token. Use a provider with an API key, or pass --allow-oauth-copy.",
+        "your real profile with a spent refresh token. Use a provider with an API key, pass --link-oauth to link your own auth file, or pass --allow-oauth-copy.",
     );
   }
   // A stored key may name an environment variable; that one variable must then survive the stripping.

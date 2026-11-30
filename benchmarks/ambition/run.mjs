@@ -32,6 +32,7 @@ import {
   sessionEnvironment,
   splitModel,
   writeProfile,
+  operatorAuthPath,
 } from "./pi-session.mjs";
 import { SessionCapError, USAGE, parseArguments, planRun } from "./plan.mjs";
 import { writeReport } from "./report.mjs";
@@ -72,11 +73,12 @@ function prepareLive(options, arms, deps) {
   const { provider } = splitModel(options.model);
   const selected = selectProviderCredential(deps.readOperatorAuth(), provider, {
     allowOauthCopy: options.allowOauthCopy,
+    linkOauth: options.linkOauth,
   });
   const pi = deps.resolvePi(deps.env);
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
-  return { packages, pi, piVersion: version.stdout.trim(), ...selected };
+  return { packages, pi, piVersion: version.stdout.trim(), ...selected, linkAuth: options.linkOauth ? deps.authPath ?? operatorAuthPath() : undefined };
 }
 
 function removeCredentialCopies(scratch) {
@@ -104,6 +106,7 @@ async function runCell(cell, context) {
     settings: profileSettings({ arm, model: options.model, thinking: options.thinking, packages: context.packages }),
     ecosystemSettings: arm.ecosystem ? ECOSYSTEM_SETTINGS : undefined,
     credential: context.credential,
+    linkAuth: context.linkAuth,
   });
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
   const extra = {};

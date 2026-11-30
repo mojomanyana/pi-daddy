@@ -29,6 +29,7 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --timeout-sec N        time limit for one session, the same for every arm (default ${DEFAULT_TIMEOUT_SEC})
   --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
+  --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
   --seed N               dry run: which synthetic draw to play (default 1)
   --keep-scratch         keep each session's workspace and profile instead of deleting them
 `;
@@ -59,6 +60,7 @@ export function parseArguments(argv, env = {}) {
     timeoutSec: DEFAULT_TIMEOUT_SEC,
     ecosystem: "checkout",
     allowOauthCopy: false,
+    linkOauth: false,
     seed: 1,
     keepScratch: false,
     help: false,
@@ -67,6 +69,7 @@ export function parseArguments(argv, env = {}) {
     "--live": "live",
     "--plan": "planOnly",
     "--allow-oauth-copy": "allowOauthCopy",
+    "--link-oauth": "linkOauth",
     "--keep-scratch": "keepScratch",
     "--help": "help",
     "-h": "help",
