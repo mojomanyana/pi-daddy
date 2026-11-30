@@ -24,6 +24,8 @@ const MESSAGES = {
  * reviewPassed                                 append the entry pi-daddy writes when a final review signs off
  * usage     known | root-missing | child-missing
  * child, unmeteredTool, providerError, hangMs  further things a session can do
+ * meteredReview                                call quick_review and record its usage as pi-daddy does
+ * coldReview                                   record an automatic cold review's usage as pi-daddy does
  */
 export function defaultBehaviour({ task, arm, rep }, seed = 1) {
   const bytes = createHash("sha256").update(`${seed}\0${task.id}\0${arm.id}\0${rep}`).digest();
@@ -55,6 +57,25 @@ export function fakeScript(task, behaviour) {
   const tools = ["read", "write", "bash"];
   if (behaviour.child) tools.push("delegate");
   if (behaviour.unmeteredTool) tools.push("quick_review");
+  // As extensions/model-usage.ts records them: the stand-in names its tool calls fake-call-<index>.
+  const metered = [];
+  const recordCall = (call, purpose, usage, toolCallId) => {
+    const scope = toolCallId ? { toolCallId } : {};
+    const entry = (data) => ({ type: "custom", customType: "pi-daddy:model-usage:v1", data: { v: 1, ...data, ...scope } });
+    metered.push(entry({ kind: "started", call, purpose }));
+    metered.push(entry({ kind: "call", call, purpose, model: "fake/fake", ...(usage ? { usage } : { usageUnavailable: "not-reported" }) }));
+  };
+  if (behaviour.meteredReview) {
+    const toolCallId = `fake-call-${tools.length}`;
+    tools.push("quick_review");
+    recordCall("review-1", "quick-review", usageOf(behaviour.meteredReview), toolCallId);
+    metered.push({
+      type: "custom",
+      customType: "pi-daddy:model-usage:v1",
+      data: { v: 1, kind: "tool", toolName: "quick_review", calls: 1, toolCallId },
+    });
+  }
+  if (behaviour.coldReview) recordCall("cold-1", "cold-review", behaviour.coldReview === "missing" ? null : usageOf(behaviour.coldReview));
   return {
     files: behaviour.solution === "none" ? {} : overlayFiles(task, behaviour.solution),
     // A task judged on its final message gets the message that goes with the fixture it writes, so the dry run
@@ -74,9 +95,12 @@ export function fakeScript(task, behaviour) {
           },
         ]
       : [],
-    sessionEntries: behaviour.reviewPassed
-      ? [{ type: "custom", customType: "pi-daddy-final-review-passed", data: { candidate: "fake", observedFiles: 1 } }]
-      : [],
+    sessionEntries: [
+      ...metered,
+      ...(behaviour.reviewPassed
+        ? [{ type: "custom", customType: "pi-daddy-final-review-passed", data: { candidate: "fake", observedFiles: 1 } }]
+        : []),
+    ],
     hangMs: behaviour.hangMs ?? 0,
     exitCode: behaviour.exitCode ?? 0,
   };

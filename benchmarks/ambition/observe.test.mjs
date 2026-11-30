@@ -3,7 +3,15 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createEventReader, readLedger, readSession, readUsage, sessionOutcome, sessionUsage } from "./observe.mjs";
+import {
+  createEventReader,
+  MODEL_USAGE_ENTRY,
+  readLedger,
+  readSession,
+  readUsage,
+  sessionOutcome,
+  sessionUsage,
+} from "./observe.mjs";
 import { REPOSITORY_ROOT } from "./tasks.mjs";
 
 /** Streams captured from the real Pi CLI by the repository's own qualification fixtures. */
@@ -228,4 +236,74 @@ test("final review outcomes are read from the session file", (t) => {
   ]);
   assert.deepEqual([asked.finalReviewPassed, asked.finalReviewBlocked], [false, false]);
   assert.equal(readSession(join(dir, "missing.jsonl")).present, false);
+});
+
+// Breaks if the reader of pi-daddy's own model-call records (`pi-daddy:model-usage:v1`, decision 2026-12-01) counts
+// a call without usage, a call that never ended, a stopped candidate's partial usage, or a metered tool execution
+// without its `tool` entry (every older pi-daddy) as known; or stops adding the recorded calls to the total.
+test("model calls pi-daddy makes itself are added, and only fully recorded ones make a known total", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ambition-observe-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const usage = (tokens, cost) => ({ input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: tokens, cost: { total: cost } });
+  const entry = (data) => ({ type: "custom", customType: MODEL_USAGE_ENTRY, id: "x", data: { v: 1, ...data } });
+  const write = (name, entries) => {
+    writeFileSync(join(dir, name), entries.map((e) => JSON.stringify(e) + "\n").join(""));
+    return readSession(join(dir, name));
+  };
+  const root = { tokens: 1000, costUsd: 0.5, seenTokens: 1000, seenCostUsd: 0.5 };
+  const ledger = readLedger(join(dir, "none.jsonl"));
+  const usageOf = (session, toolCalls = []) => {
+    const tools = {};
+    for (const call of toolCalls) tools[call.toolName] = (tools[call.toolName] ?? 0) + 1;
+    return sessionUsage({ events: { root, tools, toolCalls }, ledger, ecosystem: true, session });
+  };
+  const review = { toolName: "quick_review", toolCallId: "t1" };
+  const complete = [
+    entry({ kind: "started", call: "a", purpose: "quick-review", toolCallId: "t1" }),
+    entry({ kind: "call", call: "a", purpose: "quick-review", toolCallId: "t1", usage: usage(30, 0.25) }),
+    entry({ kind: "tool", toolName: "quick_review", toolCallId: "t1", calls: 1 }),
+    entry({ kind: "started", call: "b", purpose: "cold-review" }),
+    entry({ kind: "call", call: "b", purpose: "cold-review", model: "p/m", usage: usage(70, 0.125) }),
+  ];
+  const known = usageOf(write("complete.jsonl", complete), [review]);
+  assert.deepEqual(known.total, { tokens: 1100, costUsd: 0.875 });
+  assert.deepEqual(known.unmetered, []);
+  assert.deepEqual(known.extension, {
+    calls: 2,
+    byPurpose: { "quick-review": 1, "cold-review": 1 },
+    tokens: 100,
+    costUsd: 0.375,
+  });
+
+  const older = usageOf(write("older.jsonl", []), [review]);
+  assert.deepEqual(older.unmetered, ["quick_review"], "no tool entry: an older pi-daddy");
+  assert.deepEqual(older.total, { tokens: "unknown", costUsd: "unknown" });
+
+  const unclosed = usageOf(write("unclosed.jsonl", complete.filter((e) => e.data.kind !== "tool")), [review]);
+  assert.deepEqual(unclosed.unmetered, ["quick_review"], "the tool did not finish");
+
+  const open = usageOf(write("open.jsonl", complete.slice(0, 4)), [review]);
+  assert.deepEqual(open.unmetered, ["cold-review"], "started and never ended");
+  assert.equal(open.total.tokens, "unknown");
+
+  const stopped = [
+    entry({ kind: "started", call: "c", purpose: "tournament-candidate", toolCallId: "t2" }),
+    entry({
+      ...{ kind: "call", call: "c", purpose: "tournament-candidate", toolCallId: "t2" },
+      ...{ usage: usage(500, 1), usageUnavailable: "stopped" },
+    }),
+    entry({ kind: "tool", toolName: "delegate_tournament", toolCallId: "t2", calls: 1 }),
+  ];
+  const partial = usageOf(write("stopped.jsonl", stopped), [{ toolName: "delegate_tournament", toolCallId: "t2" }]);
+  assert.deepEqual(partial.unmetered, ["tournament-candidate"]);
+  assert.deepEqual(partial.total, { tokens: "unknown", costUsd: "unknown" });
+  assert.deepEqual(partial.seen, { tokens: 1500, costUsd: 1.5 }, "a stopped candidate's usage is a lower bound");
+
+  const miscounted = [...stopped.slice(0, 2), entry({ kind: "tool", toolName: "delegate_tournament", toolCallId: "t2", calls: 2 })];
+  assert.ok(
+    usageOf(write("miscounted.jsonl", miscounted), [{ toolName: "delegate_tournament", toolCallId: "t2" }]).unmetered.includes(
+      "delegate_tournament",
+    ),
+    "the tool made a call that is not recorded",
+  );
 });

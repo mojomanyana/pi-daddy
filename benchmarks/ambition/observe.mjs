@@ -3,7 +3,8 @@
  *
  * Three records are read, each for what only it holds:
  *   the JSON event stream   the root's own model calls and their usage, the tools it called
- *   the session file        the final-review entries pi-daddy appends, and the final message as a fallback
+ *   the session file        the final-review entries pi-daddy appends, the usage of model calls pi-daddy makes
+ *                           itself (`pi-daddy:model-usage:v1`), and the final message as a fallback
  *   the governance ledger   each child's own model usage and the model it ran
  *
  * A quantity nobody recorded is the string "unknown". It is never 0, and a sum that includes an unknown is
@@ -15,11 +16,15 @@ export const UNKNOWN = "unknown";
 /** Tools that start governed children; their model usage is in the ledger. */
 const DELEGATION_TOOLS = new Set(["delegate", "delegate_all", "delegate_chain", "delegate_tournament"]);
 /**
- * Tools that call a model inside the root process and report no usage anywhere: quick_review runs in-process
- * (extensions/tournament.ts returns content and details, no usage), and a tournament's cold judge is one more
- * such call. A session that used either has an unknown total.
+ * Tools that call a model inside the root process, outside the root's own turns: quick_review runs in-process, and a
+ * tournament runs each candidate as its own `pi` process and may ask a judge. Since pi-daddy's decision of
+ * 2026-12-01 each such call is recorded in the session file (`extensions/model-usage.ts`); an execution is counted
+ * only when its `tool` entry says how many calls it made and every one of them is there. An older pi-daddy writes
+ * none, so a session that used either tool has an unknown total, as before.
  */
-const UNMETERED_TOOLS = new Set(["quick_review", "delegate_tournament"]);
+const METERED_TOOLS = new Set(["quick_review", "delegate_tournament"]);
+/** The session entry pi-daddy writes for each model call it makes itself (extensions/model-usage.ts). */
+export const MODEL_USAGE_ENTRY = "pi-daddy:model-usage:v1";
 
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 const add = (a, b) => (a === UNKNOWN || b === UNKNOWN ? UNKNOWN : a + b);
@@ -57,6 +62,7 @@ export function createEventReader() {
     lastError: null,
     settled: false,
     tools: {},
+    toolCalls: [],
     tokens: 0,
     costUsd: 0,
     tokensMissing: 0,
@@ -74,6 +80,7 @@ export function createEventReader() {
       if (event.type === "agent_settled") state.settled = true;
       if (event.type === "tool_execution_start" && typeof event.toolName === "string") {
         state.tools[event.toolName] = (state.tools[event.toolName] ?? 0) + 1;
+        state.toolCalls.push({ toolName: event.toolName, toolCallId: event.toolCallId ?? null });
       }
       if (event.type !== "message_end" || event.message?.role !== "assistant") return;
       state.assistantMessages++;
@@ -96,6 +103,7 @@ export function createEventReader() {
         lastError: state.lastError,
         settled: state.settled,
         tools: { ...state.tools },
+        toolCalls: state.toolCalls.map((call) => ({ ...call })),
         root: {
           tokens: none || state.tokensMissing ? UNKNOWN : state.tokens,
           costUsd: none || state.costMissing ? UNKNOWN : state.costUsd,
@@ -121,10 +129,45 @@ function jsonLines(path) {
   return { entries, unreadable };
 }
 
+/**
+ * The model calls pi-daddy made itself, from its `pi-daddy:model-usage:v1` entries: each ended call with its usage
+ * (or why it has none), the calls that started and never ended, and each metered tool execution's own count.
+ */
+export function readModelUsage(entries) {
+  const calls = new Map();
+  const tools = new Map();
+  for (const entry of entries) {
+    if (entry?.type !== "custom" || entry.customType !== MODEL_USAGE_ENTRY) continue;
+    const data = entry.data && typeof entry.data === "object" ? entry.data : {};
+    const toolCallId = typeof data.toolCallId === "string" ? data.toolCallId : null;
+    if (data.kind === "tool" && toolCallId) {
+      tools.set(toolCallId, { toolName: String(data.toolName), calls: Number.isSafeInteger(data.calls) ? data.calls : -1 });
+      continue;
+    }
+    if ((data.kind !== "started" && data.kind !== "call") || typeof data.call !== "string") continue;
+    const call = calls.get(data.call) ?? { purpose: String(data.purpose ?? "unknown"), toolCallId, ended: false };
+    if (data.kind === "call") {
+      call.ended = true;
+      call.model = typeof data.model === "string" ? data.model : null;
+      call.usage = data.usage ?? null;
+      call.unavailable = typeof data.usageUnavailable === "string" ? data.usageUnavailable : null;
+    }
+    calls.set(data.call, call);
+  }
+  return { calls: [...calls.values()], tools: Object.fromEntries(tools) };
+}
+
 /** The session file after the run. The review entries are the ones extensions/final-review.ts appends. */
 export function readSession(path) {
   if (!path || !existsSync(path))
-    return { present: false, entries: 0, finalText: "", finalReviewPassed: false, finalReviewBlocked: false };
+    return {
+      present: false,
+      entries: 0,
+      finalText: "",
+      finalReviewPassed: false,
+      finalReviewBlocked: false,
+      modelUsage: { calls: [], tools: {} },
+    };
   const { entries } = jsonLines(path);
   let finalText = "";
   for (const entry of entries) {
@@ -139,6 +182,7 @@ export function readSession(path) {
     finalReviewBlocked: entries.some(
       (e) => e?.type === "custom_message" && e.customType === "pi-daddy-final-review-blocked",
     ),
+    modelUsage: readModelUsage(entries),
   };
 }
 
@@ -171,15 +215,59 @@ export function readLedger(path) {
   return { present: true, damaged: unreadable > 0, children: [...children.values()] };
 }
 
-/** Put the three records together for one session. `ecosystem` is false for plain Pi, which cannot delegate. */
-export function sessionUsage({ events, ledger, ecosystem }) {
+/**
+ * The calls pi-daddy made itself, added up, and what about them is not known. A call is unmetered when it ended
+ * without usage or never ended (its purpose is named); a metered tool's execution is unmetered when its `tool` entry
+ * is missing or counts calls that are not all there (the tool is named). Each tool execution is matched by its call id.
+ */
+export function extensionUsage({ events, modelUsage = { calls: [], tools: {} } }) {
+  const unmetered = new Set();
+  const usages = [];
+  for (const call of modelUsage.calls) {
+    const usage = call.ended && !call.unavailable ? readUsage(call.usage) : { tokens: UNKNOWN, costUsd: UNKNOWN };
+    if (!call.ended || call.unavailable || usage.tokens === UNKNOWN) unmetered.add(call.purpose);
+    // A stopped candidate's usage is a lower bound: seen, never part of a known total.
+    usages.push({ usage, seen: readUsage(call.usage) });
+  }
+  for (const { toolName, toolCallId } of events.toolCalls ?? []) {
+    if (!METERED_TOOLS.has(toolName)) continue;
+    const closed = toolCallId ? modelUsage.tools[toolCallId] : undefined;
+    const made = modelUsage.calls.filter((call) => call.toolCallId === toolCallId).length;
+    if (!closed || closed.calls !== made) unmetered.add(toolName);
+  }
+  // A tool counted only by name (an event stream without call ids) cannot be matched to its records.
+  for (const [name, count] of Object.entries(events.tools ?? {}))
+    if (METERED_TOOLS.has(name) && (events.toolCalls ?? []).filter((c) => c.toolName === name).length < count)
+      unmetered.add(name);
+  const field = (name) =>
+    usages.some(({ usage }) => usage[name] === UNKNOWN)
+      ? UNKNOWN
+      : usages.reduce((sum, { usage }) => sum + usage[name], 0);
+  const seen = (name) => usages.reduce((sum, { seen }) => (seen[name] === UNKNOWN ? sum : sum + seen[name]), 0);
+  const byPurpose = {};
+  for (const call of modelUsage.calls) byPurpose[call.purpose] = (byPurpose[call.purpose] ?? 0) + 1;
+  return {
+    calls: modelUsage.calls.length,
+    byPurpose,
+    tokens: field("tokens"),
+    costUsd: field("costUsd"),
+    seenTokens: seen("tokens"),
+    seenCostUsd: seen("costUsd"),
+    unmetered: [...unmetered].sort(),
+  };
+}
+
+/**
+ * Put the three records together for one session. `ecosystem` is false for plain Pi, which cannot delegate.
+ * `session` is readSession's result; without it no call pi-daddy made itself is known, so a metered tool is unmetered.
+ */
+export function sessionUsage({ events, ledger, ecosystem, session }) {
   const root = { tokens: events.root.tokens, costUsd: events.root.costUsd };
   const delegations = Object.entries(events.tools)
     .filter(([name]) => DELEGATION_TOOLS.has(name))
     .reduce((sum, [, count]) => sum + count, 0);
-  const unmetered = Object.keys(events.tools)
-    .filter((name) => UNMETERED_TOOLS.has(name))
-    .sort();
+  const extension = extensionUsage({ events, modelUsage: session?.modelUsage });
+  const unmetered = extension.unmetered;
 
   let children;
   if (!ecosystem) {
@@ -217,15 +305,22 @@ export function sessionUsage({ events, ledger, ecosystem }) {
       tokens: children.tokens,
       costUsd: children.costUsd,
     },
+    /** Model calls pi-daddy made itself: the cold review, quick_review, a tournament's candidates and judge. */
+    extension: {
+      calls: extension.calls,
+      byPurpose: extension.byPurpose,
+      tokens: extension.tokens,
+      costUsd: extension.costUsd,
+    },
     unmetered,
     total: {
-      tokens: metered ? add(root.tokens, children.tokens) : UNKNOWN,
-      costUsd: metered ? add(root.costUsd, children.costUsd) : UNKNOWN,
+      tokens: metered ? add(add(root.tokens, children.tokens), extension.tokens) : UNKNOWN,
+      costUsd: metered ? add(add(root.costUsd, children.costUsd), extension.costUsd) : UNKNOWN,
     },
     /** Lower bounds: everything that was recorded, whether or not the total is known. */
     seen: {
-      tokens: events.root.seenTokens + (children.seenTokens ?? 0),
-      costUsd: events.root.seenCostUsd + (children.seenCostUsd ?? 0),
+      tokens: events.root.seenTokens + (children.seenTokens ?? 0) + extension.seenTokens,
+      costUsd: events.root.seenCostUsd + (children.seenCostUsd ?? 0) + extension.seenCostUsd,
     },
     childModels: [...new Set(ledger.children.map((child) => child.model).filter(Boolean))].sort(),
   };
