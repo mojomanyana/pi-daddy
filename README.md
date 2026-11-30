@@ -576,7 +576,7 @@ configuration where both exist.
 | Area | Variables |
 | :--- | :--- |
 | Governance | `PI_DADDY_GOVERNANCE`, `PI_DADDY_GRANT`, `PI_DADDY_GATED`, `PI_DADDY_MAX_DEPTH`, `PI_DADDY_FANOUT`, `PI_DADDY_LEDGER`, `PI_DADDY_APPROVAL_TIMEOUT`, `PI_DADDY_AUTO_MODE` |
-| Child execution | `PI_DADDY_CHILD_IDLE_TIMEOUT`, `PI_DADDY_CHILD_TIMEOUT`, `PI_DADDY_ALLOW_UNRESOLVED_MODELS`, `PI_DADDY_PARENT_TOOLS`, `PI_DADDY_REPLAY_RETRY` |
+| Child execution | `PI_DADDY_CHILD_IDLE_TIMEOUT`, `PI_DADDY_CHILD_TIMEOUT`, `PI_DADDY_ALLOW_UNRESOLVED_MODELS`, `PI_DADDY_PARENT_TOOLS`, `PI_DADDY_CHILD_MCP`, `PI_DADDY_REPLAY_RETRY` |
 | Workspaces and retention | `PI_DADDY_WORKSPACE_REGISTRY`, `PI_DADDY_WORKSPACE_LEASE_DIR`, `PI_DADDY_EXECUTION_ARCHIVE`, `PI_DADDY_RETAIN_NATIVE_SESSIONS`, `PI_DADDY_NATIVE_SESSION_ROOT` |
 | Activity | `PI_DADDY_ACTIVITY_TIMELINE`, `PI_DADDY_ACTIVITY_CONTENT` |
 
@@ -835,7 +835,8 @@ load additional runtime skills, grant tools, or attest the contents or availabil
 A tool visible to the parent is not necessarily deliverable to a child. Daddy checks the current public
 Pi tool origins before asking for permissions. Native Pi tools and Daddy's explicitly loaded governance
 tools are supported; granting a Daddy tool also requires the existing `tool:delegate` capability and its
-entrypoint. External extension, MCP and SDK-only tools currently refuse with `child tool unavailable`.
+entrypoint. External extension, MCP and SDK-only tools currently refuse with `child tool unavailable`; for MCP
+tools that is the default, and the second exception below is how an operator changes it.
 Keep that work in the parent or select a definition using supported child tools; permission alone cannot
 install a child provider. Ambient extensions stay disabled and `--tools` remains exact. A refused fan-out
 child does not prevent an independent valid sibling from running; a chain refuses before any step starts.
@@ -850,3 +851,15 @@ and credentials itself. The tool runs with the root's model, credentials, settin
 is the root's: Scout saves the brief under the root session, where it becomes the root's latest saved research.
 Only bounded, fenced text crosses to the child. `PI_DADDY_PARENT_TOOLS=0` restores the refusal. The package
 README lists every bound.
+
+A second exception, also a new path for authority, is off unless `PI_DADDY_CHILD_MCP` is exactly `1`: a child can
+be given one tool of one MCP server. The capability is `mcp:<server>/<tool>`. It must be named exactly in the
+session's grant (`tool:*` does not cover it, and nothing adds it by observation) and in the `allowed-tools` of the
+named definition being delegated; a `tools:` list cannot carry it. Only stdio servers from the user-level
+`mcp.json` qualify, and a name the project's `.pi/mcp.json` also defines is refused. The root session records
+each usable server entry when it starts. An entry that differs afterwards is refused before launch, and the child
+checks again before it connects anything. The child starts only the servers its grant names and is declared only
+the granted tools. With the switch on, `mcp:` capabilities are gated by default, Auto answers that gate as it
+answers the `bash` gate, and an approval lasts for one delegation or one session, never longer. A child whose
+granted tool does not arrive stops before its first prompt. Daddy sees nothing a server does, so a server that
+can write or execute is as strong as `bash`. The package README lists every bound and what is not established.

@@ -573,7 +573,7 @@ configuration where both exist.
 | Area                     | Variables                                                                                                                                                                                                               |
 | :----------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Governance               | `PI_DADDY_GOVERNANCE`, `PI_DADDY_GRANT`, `PI_DADDY_GATED`, `PI_DADDY_MAX_DEPTH`, `PI_DADDY_FANOUT`, `PI_DADDY_LEDGER`, `PI_DADDY_APPROVAL_TIMEOUT`, `PI_DADDY_AUTO_MODE`                                                |
-| Child execution          | `PI_DADDY_CHILD_IDLE_TIMEOUT`, `PI_DADDY_CHILD_TIMEOUT`, `PI_DADDY_ALLOW_UNRESOLVED_MODELS`, `PI_DADDY_PARENT_TOOLS`, `PI_DADDY_REPLAY_RETRY` |
+| Child execution          | `PI_DADDY_CHILD_IDLE_TIMEOUT`, `PI_DADDY_CHILD_TIMEOUT`, `PI_DADDY_ALLOW_UNRESOLVED_MODELS`, `PI_DADDY_PARENT_TOOLS`, `PI_DADDY_CHILD_MCP`, `PI_DADDY_REPLAY_RETRY` |
 | Workspaces and retention | `PI_DADDY_WORKSPACE_REGISTRY`, `PI_DADDY_WORKSPACE_LEASE_DIR`, `PI_DADDY_EXECUTION_ARCHIVE`, `PI_DADDY_RETAIN_NATIVE_SESSIONS`, `PI_DADDY_NATIVE_SESSION_ROOT`                                                          |
 | Activity                 | `PI_DADDY_ACTIVITY_TIMELINE`, `PI_DADDY_ACTIVITY_CONTENT`                                                                                                                                                               |
 
@@ -830,7 +830,8 @@ load additional runtime skills, grant tools, or attest the contents or availabil
 A tool visible to the parent is not necessarily deliverable to a child. Daddy checks the current public
 Pi tool origins before asking for permissions. Native Pi tools and Daddy's explicitly loaded governance
 tools are supported; granting a Daddy tool also requires the existing `tool:delegate` capability and its
-entrypoint. External extension, MCP and SDK-only tools currently refuse with `child tool unavailable`.
+entrypoint. External extension, MCP and SDK-only tools currently refuse with `child tool unavailable`; for MCP
+tools that is the default, and the second exception below is how an operator changes it.
 Keep that work in the parent or select a definition using supported child tools; permission alone cannot
 install a child provider. Ambient extensions stay disabled and `--tools` remains exact. A refused fan-out
 child does not prevent an independent valid sibling from running; a chain refuses before any step starts.
@@ -872,6 +873,56 @@ turns the path off and restores the refusal above; any value other than `1` or `
 reported at startup. Bookie recall tools are deliberately not on the allowlist: Bookie authorizes disclosure for
 the model of the session that runs its tool, which here would be the root's while the text reaches the child's
 model, and the same-model rule compares provider and id only, not the endpoint Bookie's approval binds.
+
+A second exception is also a new path for authority, and it is off unless `PI_DADDY_CHILD_MCP` is exactly `1`. A
+governed child can be given one tool of one MCP server from the operator's user-level `mcp.json`. Unset or `0` is
+off; any other value is off and reported when the root session starts. With the switch off, and in a session with
+governance off, the refusal above is unchanged.
+
+- **Capability.** `mcp:<server>/<tool>` names one tool of one server. Names use letters, digits and single `-`
+  or `_` separators; a tool name may also contain single dots; the tool's Pi name `mcp__<server>__<tool>` may not
+  exceed 64 characters. There is no whole-server id and no wildcard. A session holds an id only when its grant
+  names it exactly: `tool:*` does not cover it, and observing a tool adds none. `init` never grants one.
+- **Definition.** Only a named definition whose `allowed-tools` lists the id can deliver it. A `tools:` list is
+  refused.
+- **Servers.** Stdio entries only. HTTP entries, disabled entries, entries Pi's own rules would refuse, entries
+  with a field this version does not know, two names that differ only in `-` and `_`, and names the project's
+  `.pi/mcp.json` also defines are not delivered; the root reports each at start.
+- **Identity.** When the root session starts it records a SHA-256 digest of each usable entry (the pin). The pin
+  is taken once: a reload keeps it, and a session below the root never takes one. A child inherits only the
+  entries its grant names, in `PI_DADDY_MCP_PIN`. Before launch the planner compares the file as it is with the
+  pin, and the child's entrypoint compares again while Pi loads it. Any difference refuses; restore the entry or
+  start a new root session.
+- **Gate.** With the switch on and `PI_DADDY_GATED` unset, the default gate list also contains `mcp:*`, which
+  gates every `mcp:` id. An explicit `PI_DADDY_GATED` without `mcp:*` leaves them ungated, which the root
+  reports. Auto answers this gate as it answers the `bash` gate. An approval lasts for one delegation or the
+  session; it is never stored.
+- **In the child.** Daddy's `extensions/child-mcp.ts` builds Pi's MCP integration through `createMcpExtension`
+  with only the granted servers, each hidden, and exactly the granted tools declared. It reads no project file
+  and saves no configuration. If the running Pi does not provide `createMcpExtension`, delegation is refused.
+- **No run without the tool.** A child whose binding does not match does not start. A child whose granted tool
+  is not registered when its first prompt begins (the server did not start, did not connect within Pi's 10
+  seconds, or does not offer the tool under that name) is stopped with exit status 70 before its model is asked,
+  and the parent is told why.
+- **Refusals.** The existing code `UNKNOWN_TOOL`, with `details.kind` `child-mcp-unavailable` and a
+  `details.reason` of `definition-required`, `host-unsupported`, `not-pinned`, `changed`, `unreadable` or
+  `project-defined`. Each names the correction. They are decided before any approval is asked for.
+- **Record and visibility.** The ledger records the ids like any capability. The writer puts an `mcp:` id in a
+  ledger only when the switch is `1`: with it off, an append that would carry one is refused and that
+  delegation is denied, so a ledger written with default settings stays readable by a consumer pinned to the
+  earlier contract (see `contracts/ledger-record/v1/README.md`). `/grants` shows the held ids, the pinned
+  servers and the planner's answer per definition; `delegate_describe` adds `mcpTools` for a definition that
+  declares any.
+
+Not established. Daddy sees nothing a server does: a server that can write or execute is as strong as `bash`,
+and a child holding one counts as write-capable (no `codemode` beside it, a writer lease when routed, never
+retried automatically). Tool descriptions and results reach the child's model without a fence. Relative paths,
+`~`, `${VAR}` and `!command` values in an entry are resolved in the child, in its working directory and
+environment. The pin lasts one root session: a child that can write files can change what the next session
+pins, and Pi itself starts whatever the file names. Each child starts its own server process. A server that
+connected and later dies is reconnected by Pi from the entry the child read; a call that then fails is an error
+result the child's model sees, and the child continues. A server that ignores a closed stdin may outlive a
+child that was killed. Only Pi 1.6.1 was run.
 
 ### Optional retained-result consumers
 

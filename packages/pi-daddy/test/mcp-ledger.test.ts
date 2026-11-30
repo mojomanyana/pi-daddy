@@ -18,7 +18,7 @@ import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
 import { resolve } from "../src/kernel/resolve.ts";
 
 const contract = join(import.meta.dirname, "..", "contracts", "ledger-record", "v1");
-const SEARCH = "mcp:docs/search";
+const SEARCH = "mcp:wiki/search";
 
 function decision(overrides: { requested?: string[]; parentGrant?: string[]; refused?: boolean } = {}) {
   const requested = overrides.requested ?? ["tool:read", SEARCH];
@@ -66,7 +66,7 @@ test("record: the published pattern ends with mcp: and keeps every earlier names
   const pattern = new RegExp(schema.$defs.ledgerCapabilityIdentifier.pattern);
   for (const id of [SEARCH, "mcp:My-Docs/Get.Page", "tool:read", "ext:pkg/tool", "context:fork", "workspace:feature/x"])
     assert.ok(pattern.test(id), id);
-  for (const id of ["mcp:", "mcp:docs search", "mcpx:docs/search", "MCP:docs/search"]) assert.ok(!pattern.test(id), id);
+  for (const id of ["mcp:", "mcp:wiki search", "mcpx:wiki/search", "MCP:wiki/search"]) assert.ok(!pattern.test(id), id);
 });
 
 test("record: every published fixture is still a valid record, and no refusal code was added", () => {
@@ -115,7 +115,7 @@ test("record: an mcp: id reaches a ledger only when PI_DADDY_CHILD_MCP is exactl
       for (const record of [denied, decision(), decision({ requested: ["tool:read"] })])
         await assert.rejects(
           appendRecord({ path, strict: true }, record, env),
-          /PI_DADDY_CHILD_MCP is not 1, so mcp:docs\/search is not written to the ledger/,
+          /PI_DADDY_CHILD_MCP is not 1, so mcp:wiki\/search is not written to the ledger/,
         );
       assert.equal(existsSync(path), false, "a refused append leaves no file behind");
     }

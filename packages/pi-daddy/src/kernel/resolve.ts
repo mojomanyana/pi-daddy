@@ -268,7 +268,7 @@ export function toPiToolsAllowlist(effective: Capability[]): string[] | null {
     // `tool:read` -> `read`; `ext:pkg/web_search` -> `web_search` (pi matches on bare tool name)
     .map((c) => (c.startsWith("tool:") ? c.slice(5) : c.slice(c.lastIndexOf("/") + 1)))
     .filter((n) => n.length > 0)
-    // `mcp:docs/search` -> `mcp__docs__search`, the exact name Pi registers. Never a pattern: the grammar has no
+    // `mcp:wiki/search` -> `mcp__wiki__search`, the exact name Pi registers. Never a pattern: the grammar has no
     // `*`, and Pi reads an entry containing one as a pattern over every MCP tool in the process.
     .concat(mcpToolRefs(effective).map((ref) => ref.piName));
   const deduped = [...new Set(names)].sort();

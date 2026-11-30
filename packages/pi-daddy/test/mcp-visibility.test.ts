@@ -29,8 +29,8 @@ import { toolSources } from "./tool-sources-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
 
-const docs = { command: "node", args: ["docs.mjs"] };
-const SEARCH = "mcp:docs/search";
+const wiki = { command: "node", args: ["wiki.mjs"] };
+const SEARCH = "mcp:wiki/search";
 const CEILINGS: Record<string, string> = {
   librarian: `read ${SEARCH}`,
   archivist: "read mcp:archive/fetch",
@@ -46,7 +46,7 @@ async function fixture(options: { switch?: string; servers?: Record<string, unkn
   const project = await tempDir("mcp-visible-project-");
   process.env.PI_CODING_AGENT_DIR = agent;
   if (options.switch !== undefined) process.env[ENV_CHILD_MCP] = options.switch;
-  await writeFile(join(agent, "mcp.json"), JSON.stringify({ mcpServers: options.servers ?? { docs } }));
+  await writeFile(join(agent, "mcp.json"), JSON.stringify({ mcpServers: options.servers ?? { wiki } }));
   const commands = [];
   for (const [name, tools] of Object.entries(CEILINGS)) {
     const dir = join(project, "skills", name);
@@ -78,7 +78,7 @@ async function fixture(options: { switch?: string; servers?: Record<string, unkn
   session.childToolSources = () => toolSources();
   // What a root's start settles: every usable server as the file has it now.
   session.mcpPinSettled = true;
-  if (options.switch === "1") session.mcpPin = new Map([["docs", mcpEntryDigest("docs", docs)]]);
+  if (options.switch === "1") session.mcpPin = new Map([["wiki", mcpEntryDigest("wiki", wiki)]]);
   const restore = () => {
     for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
   };
@@ -117,10 +117,10 @@ test("/grants shows the held id, the pinned servers and the real planner's allow
   try {
     f.session.gated = [];
     const screen = await grantsScreen(f);
-    assert.match(screen, / {2}holding .*mcp:docs\/search/);
+    assert.match(screen, / {2}holding .*mcp:wiki\/search/);
     assert.match(screen, / {2}holding .*mcp:archive\/fetch/);
-    assert.match(screen, / {2}mcp {8}on — docs \(pinned as the user-level mcp\.json defined them at root start\)/);
-    assert.match(screen, /allow {2}librarian .* mcp:docs\/search, tool:read/);
+    assert.match(screen, / {2}mcp {8}on — wiki \(pinned as the user-level mcp\.json defined them at root start\)/);
+    assert.match(screen, /allow {2}librarian .* mcp:wiki\/search, tool:read/);
     assert.match(
       screen,
       /BLOCK {2}archivist .* — child MCP tool unavailable: mcp:archive\/fetch — server archive was not pinned/,
@@ -128,7 +128,7 @@ test("/grants shows the held id, the pinned servers and the real planner's allow
     assert.match(screen, /allow {2}reader /);
     // With the default gate the same definition is blocked for approval, by the same planner.
     f.session.gated = ["tool:bash", "mcp:*"];
-    assert.match(await grantsScreen(f), /BLOCK {2}librarian .* — mcp:docs\/search requires explicit approval/);
+    assert.match(await grantsScreen(f), /BLOCK {2}librarian .* — mcp:wiki\/search requires explicit approval/);
   } finally {
     f.restore();
   }
@@ -138,7 +138,7 @@ test("/grants shows the held id, the pinned servers and the real planner's allow
     assert.match(screen, / {2}mcp {8}off — set PI_DADDY_CHILD_MCP=1 to deliver mcp: capabilities to sub-agents/);
     assert.match(
       screen,
-      /BLOCK {2}librarian .* — child tool unavailable: mcp__docs__search — the parent catalog is not child delivery/,
+      /BLOCK {2}librarian .* — child tool unavailable: mcp__wiki__search — the parent catalog is not child delivery/,
     );
   } finally {
     off.restore();
@@ -166,7 +166,7 @@ test("the startup summary names a definition that starts an MCP server, and give
     assert.deepEqual(summary.mcp, [{ name: "librarian", tools: [SEARCH] }]);
     assert.deepEqual(summary.spawnable.sort(), ["librarian", "reader"]);
     const text = renderSpawnableSummary(summary, f.session.definitions.size)!;
-    assert.match(text, /starts a pinned MCP server in the child: librarian \(mcp:docs\/search\)/);
+    assert.match(text, /starts a pinned MCP server in the child: librarian \(mcp:wiki\/search\)/);
     assert.match(
       text,
       /withheld: archivist \(child MCP tool unavailable: mcp:archive\/fetch — server archive was not pinned/,
@@ -192,7 +192,7 @@ test("the agent parameter advertises an MCP definition only where this session w
   try {
     assert.deepEqual(advertised(on), ["librarian", "reader"]);
     // The entry is rewritten: the same session stops offering it, with no restart and no cache in between.
-    await writeFile(join(on.agent, "mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "sh" } } }));
+    await writeFile(join(on.agent, "mcp.json"), JSON.stringify({ mcpServers: { wiki: { command: "sh" } } }));
     assert.deepEqual(advertised(on), ["reader"]);
   } finally {
     on.restore();
@@ -255,9 +255,9 @@ test("init never grants an MCP tool, and a routed child holding one takes the wr
   // live on one Yes), making it live by default, or treating it as read-only when choosing a lease.
   const cwd = await tempDir("mcp-init-");
   const text = `---\nname: librarian\ndescription: Looks things up.\nallowed-tools: read ${SEARCH}\n---\nLook it up.\n`;
-  const path = "/packages/docs-pack/skills/librarian/SKILL.md";
+  const path = "/packages/wiki-pack/skills/librarian/SKILL.md";
   const pack: SkillPackage = {
-    name: "docs-pack",
+    name: "wiki-pack",
     version: "1.0.0",
     unreadable: [],
     refused: [],
@@ -267,7 +267,7 @@ test("init never grants an MCP tool, and a routed child holding one takes the wr
   assert.ok(!plan.grant.includes(SEARCH), "not live");
   assert.ok(!plan.grant.includes("agent:librarian"), "nor is the definition that needs it");
   assert.equal(plan.withheldCapabilities.has(SEARCH), false, "the dialog is never asked to grant it");
-  assert.match(plan.cautions.join("\n"), /librarian declares mcp:docs\/search, MCP tools, which init never grants/);
+  assert.match(plan.cautions.join("\n"), /librarian declares mcp:wiki\/search, MCP tools, which init never grants/);
   assert.match(plan.cautions.join("\n"), /set PI_DADDY_CHILD_MCP=1/);
   assert.equal(governedWorkspaceAccess("read", ["tool:read", SEARCH]), "write");
   assert.equal(governedWorkspaceAccess("read", ["tool:read"]), "read");

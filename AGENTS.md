@@ -218,6 +218,91 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — A governed child can be given one tool of one MCP server, behind a switch
+
+**This is a new path for authority.** A governed child otherwise loads native Pi tools and Daddy's own entrypoints.
+With `PI_DADDY_CHILD_MCP=1` it can start a program from the operator's user-level `mcp.json` and call one of its
+tools. The owner decided the shape on 2026-11-30. Every bound below is forced by a test, and the last section says
+what is not established.
+
+The owner's decisions. The capability is `mcp:<server>/<tool>`, one tool of one server; there is no whole-server id
+and no `mcp:*` capability. Delivery needs a named definition whose ceiling names the id; a `tools:` list is refused.
+Stdio servers only. The user-level `mcp.json` only, and a name the project's `.pi/mcp.json` also defines is
+refused. Auto answers the MCP gate the same way it answers the `bash` gate: the owner said yes to this explicitly
+on 2026-11-30. An approval for an `mcp:` id lasts one delegation or one session and is never stored. Refusals
+reuse `UNKNOWN_TOOL` with `details.kind = "child-mcp-unavailable"` and a stable `details.reason`; no refusal code
+was added. A child whose granted tool cannot be delivered does not run without it. With governance off the path
+is closed. Only the literal `1` turns the switch on; unset or `0` is off, anything else is off and reported at root
+start, and with it off the 2026-11-13 refusal is unchanged in code and words.
+
+What the code does with them:
+
+- **Attenuation.** `resolve` covers an `mcp:` id only when the grant holds that exact id. `tool:*` does not cover
+  it, nothing subsumes it, and no observation adds one (`deriveOwnGrant` still turns an observed `mcp__…` tool
+  name into a `tool:` id, which is never delivered). `init` never grants one and its dialog is never asked to.
+- **Naming.** Names are letters and digits joined by single `-` or `_` (a tool name also by single dots), and the
+  Pi name `mcp__<server>__<tool>` may not exceed 64 characters, so it parses back to one server and one tool. A
+  malformed id is an unknown capability with a sentence about the grammar.
+- **Conservative defaults.** `gatedFromEnv` adds the marker `mcp:*` to the default gate list when the switch is
+  on; the default list constant is unchanged, because the gate list is part of every stable operation's request
+  digest. An explicit `PI_DADDY_GATED` without the marker leaves MCP ungated and the root says so. An `mcp:`
+  capability counts as write-capable: no `codemode` beside it, a writer lease when routed, never replay-safe.
+- **Identity.** A governed root with the switch on reads the user-level file once at session start and records a
+  SHA-256 digest of each usable entry's whole canonical JSON. The lifecycle copies ADR-0042's: settled once per
+  owner and kept on the reload lifecycle, an inherited value kept as it arrived, a descendant and a malformed
+  value never mint, and a child inherits only the entries its grant names (`PI_DADDY_MCP_PIN`, in
+  `GRANT_ENV_KEYS`). Not pinned, each reported: HTTP and disabled entries, entries Pi's stdio rules refuse, an
+  entry with a field `mcp-pin.ts` does not know, names that differ only in `-` and `_`, and project-defined
+  names. Each planning pass reads the file again and compares; the child's entrypoint compares once more.
+- **Delivery.** `extensions/child-mcp.ts` wraps Pi's `createMcpExtension` with a configuration of its own: only
+  the granted servers, each hidden, exactly the granted tools direct, no project file, no server another
+  extension registered, no configuration write. A Pi without that export is refused (`host-unsupported`).
+- **No run without the tool.** Measured on Pi 1.6.1: a throw while Pi loads an `-e` extension stops the process
+  with status 1 before any server starts, so every binding failure throws there. A throw from
+  `before_agent_start` is swallowed (read in Pi's runner), so after Pi's own wait for servers the entrypoint
+  checks that every granted tool is registered direct and active and otherwise ends the process with status 70;
+  measured, the child's model is never asked and the parent reports the reason in fixed words.
+- **Record.** The ledger contract's capability pattern gains `mcp:` as its LAST namespace
+  (`^(?:tool:|ext:|skill:|agent:|workspace:|context:|mcp:)…`), regenerated from the kernel list; every published
+  fixture still validates. **Pinned readers (skill-harness vendors this contract) must accept the wider pattern
+  before any ledger holds an `mcp:` id, and the feature stays off by default for that reason too.** Off by default
+  was not enough on its own: a request can spell an `mcp:` id in any session, including a model's `tools:` entry,
+  and the decision record carries it as requested and denied. So the ledger writer refuses to append an `mcp:` id
+  unless the switch is `1`, and a refused strict append denies that delegation, which is what an id outside the
+  pattern always did. A grant that names an `mcp:` id with the switch off therefore denies every ledgered
+  delegation; the root says so at start.
+- **Visibility.** `/grants` shows the held ids, a line with the switch and the pinned servers, and the real
+  planner's allow or BLOCK per definition. The startup summary, the `agent` parameter's list and
+  `delegate_describe` (`mcpTools`) are driven by the same delivery rule.
+
+What forces it: `test/mcp-capability.test.ts`, `test/mcp-pin.test.ts`, `test/mcp-session.test.ts`,
+`test/mcp-ledger.test.ts`, `test/mcp-child-entrypoint.test.ts`, `test/mcp-visibility.test.ts`, and
+`test-integration/pi-sdk/child-mcp.it.ts`, which starts a real Pi root, child and grandchild with the scripted
+provider and a two-server stdio fixture. Each case names the production change that breaks it. On 2026-11-30, on
+Linux x64 with Pi 1.6.1, thirty-five such changes were applied one at a time and each failed a unit case, and five
+were applied against the integration file and each failed a case there.
+
+What it does not establish. No model was run. Daddy sees nothing a server does: a server that can write or execute
+is as strong as `bash`, and the gate is the only question a person is asked. Tool descriptions and results reach
+the child's model without a fence. Relative paths, `~`, `${VAR}` and `!command` values resolve in the child. The
+pin lasts one root session: a child that can write files can change what the NEXT session pins, and Pi itself
+starts whatever the file names. **A server that connects and later dies is not covered by the stop rule**: Pi's
+documentation says it reconnects on the next call, from the entry the child read at load; a call that fails is an
+error result and the child continues. That was read, not run. A server slower than Pi's wait (10 seconds by
+default, read) is stopped as undelivered; the slow case was not run. A server that ignores a closed stdin may
+outlive a child that was killed; the fixture exits and nothing else was tried. Each child starts its own server
+process. Whether `createMcpExtension` exists on the other Pi versions this file names was not checked; a Pi
+without it refuses. macOS and native Windows were not run. Status 70 is taken to mean an undelivered tool only for
+a child whose plan carried an MCP tool; another cause of that status in such a child would be reported in the same
+words.
+
+Rejected: `tool:mcp__server__tool` ids, which need special cases in wildcard enumeration, wildcard coverage, the
+observation filter, lowercasing and the server boundary; a whole-server id, whose contents the server chooses
+after approval; the project file and HTTP entries, which put a repository's choice or the operator's tokens in a
+headless child; a stored approval, which would outlive the pin it was given under; a new refusal code, a second
+contract change; letting `mcp:` ids into a default ledger and relying on documentation; ignoring unknown entry
+fields, which could drop a restriction a later Pi adds; and a throw from `before_agent_start`, which Pi swallows.
+
 ### 2026-11-29 — Worktree registry commands take turns per repository
 
 `git worktree add`, `remove` and `prune` read and write the repository's `.git/worktrees`. Two of them at once can

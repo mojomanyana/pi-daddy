@@ -15,7 +15,7 @@ import { establishMcpPin, formatMcpPin, readMcpConfigView } from "../src/kernel/
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
 
-const docs = { command: "node", args: ["docs.mjs"], env: { ROOT: "/srv" }, exposure: "direct", description: "Docs" };
+const wiki = { command: "node", args: ["wiki.mjs"], env: { ROOT: "/srv" }, exposure: "direct", description: "Docs" };
 const other = { command: "node", args: ["other.mjs"], toolExposure: { secret: "direct" } };
 
 interface Recorded {
@@ -42,9 +42,9 @@ async function load(input: {
 }) {
   const agent = await tempDir("mcp-child-agent-");
   const file = join(agent, "mcp.json");
-  await writeFile(file, JSON.stringify({ mcpServers: { docs, other } }));
-  const grant = input.grant ?? "tool:read,mcp:docs/search,mcp:docs/Get.Page";
-  const pinned = formatMcpPin(new Map([["docs", establishMcpPin(readMcpConfigView(file)).get("docs")!]]));
+  await writeFile(file, JSON.stringify({ mcpServers: { wiki, other } }));
+  const grant = input.grant ?? "tool:read,mcp:wiki/search,mcp:wiki/Get.Page";
+  const pinned = formatMcpPin(new Map([["wiki", establishMcpPin(readMcpConfigView(file)).get("wiki")!]]));
   if (input.servers) await writeFile(file, JSON.stringify({ mcpServers: input.servers }));
   const recorded: Recorded = { handlers: new Map(), exits: [], stderr: [] };
   const pi = {
@@ -87,12 +87,12 @@ test("delivery: Pi is handed only the granted servers, hidden, with exactly the 
   assert.deepEqual(loaded, {
     servers: [
       {
-        name: "docs",
+        name: "wiki",
         source: file,
         scope: "global",
         config: {
           command: "node",
-          args: ["docs.mjs"],
+          args: ["wiki.mjs"],
           env: { ROOT: "/srv" },
           exposure: "hidden",
           toolExposure: { "Get.Page": "direct", search: "direct" },
@@ -117,16 +117,16 @@ test("identity: the entrypoint throws while loading on any missing or mismatched
     [{ env: { PI_DADDY_CHILD_MCP: "true" } }, /PI_DADDY_CHILD_MCP is not 1 in this process/],
     [{ host: {} }, /this Pi does not provide createMcpExtension/],
     [{ pin: () => undefined }, /PI_DADDY_MCP_PIN: no MCP pin was inherited/],
-    [{ pin: () => "" }, /server docs was not pinned when the root session started/],
-    [{ pin: (pinned) => `${pinned}x` }, /PI_DADDY_MCP_PIN: MCP pin for docs is not a SHA-256 digest/],
+    [{ pin: () => "" }, /server wiki was not pinned when the root session started/],
+    [{ pin: (pinned) => `${pinned}x` }, /PI_DADDY_MCP_PIN: MCP pin for wiki is not a SHA-256 digest/],
     [{ grant: "tool:read" }, /PI_DADDY_GRANT names no mcp: capability/],
-    [{ grant: "tool:read,mcp:docs/search,mcp:other/echo" }, /server other was not pinned/],
+    [{ grant: "tool:read,mcp:wiki/search,mcp:other/echo" }, /server other was not pinned/],
     [
-      { servers: { docs: { ...docs, command: "sh" }, other } },
+      { servers: { wiki: { ...wiki, command: "sh" }, other } },
       /is not the one pinned when the root session started \(changed\)/,
     ],
-    [{ servers: { other } }, /server docs is no longer the entry that was pinned/],
-    [{ servers: { docs: { url: "https://example.test/mcp" } } }, /it is not a stdio server/],
+    [{ servers: { other } }, /server wiki is no longer the entry that was pinned/],
+    [{ servers: { wiki: { url: "https://example.test/mcp" } } }, /it is not a stdio server/],
   ];
   for (const [input, message] of cases) {
     const { recorded, run } = await load(input);
@@ -142,7 +142,7 @@ test("no run without the granted tool: the process is ended before the first pro
   // runs), checking only that a name is registered (a hidden or inactive tool is not delivered), or checking one
   // granted tool and not all of them.
   const direct = (name: string) => ({ name, exposure: "direct" });
-  const both = ["mcp__docs__search", "mcp__docs__Get_Page"];
+  const both = ["mcp__wiki__search", "mcp__wiki__Get_Page"];
   const before = (recorded: Recorded) => recorded.handlers.get("before_agent_start")!.at(-1)!();
 
   const delivered = await load({ tools: [...both.map(direct), direct("read")], active: [...both, "read"] });
@@ -160,8 +160,8 @@ test("no run without the granted tool: the process is ended before the first pro
     { tools: both.map(direct), active: [both[0]!] },
     // Pi gives two tools whose names collide a hash suffix each, so neither holds the plain name.
     {
-      tools: [direct(both[0]!), direct("mcp__docs__Get_Page_1a2b3c4d")],
-      active: [both[0]!, "mcp__docs__Get_Page_1a2b3c4d"],
+      tools: [direct(both[0]!), direct("mcp__wiki__Get_Page_1a2b3c4d")],
+      active: [both[0]!, "mcp__wiki__Get_Page_1a2b3c4d"],
     },
   ];
   for (const input of undelivered) {
@@ -171,7 +171,7 @@ test("no run without the granted tool: the process is ended before the first pro
     assert.deepEqual(recorded.exits, [CHILD_MCP_UNDELIVERED_EXIT], JSON.stringify(input));
     assert.match(
       recorded.stderr.join(""),
-      /pi-daddy child MCP: .*mcp:docs\/Get\.Page \(mcp__docs__Get_Page\).* did not arrive/,
+      /pi-daddy child MCP: .*mcp:wiki\/Get\.Page \(mcp__wiki__Get_Page\).* did not arrive/,
     );
     assert.match(recorded.stderr.join(""), /does not run without the tool its grant names/);
   }

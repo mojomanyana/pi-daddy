@@ -28,10 +28,10 @@ import { DEFAULT_GATED, GRANT_ENV_KEYS, childEnv, deriveOwnGrant, gatedFromEnv }
 import { replaySafe } from "../src/kernel/replay-safe.ts";
 import { resolve, toPiToolsAllowlist } from "../src/kernel/resolve.ts";
 
-const SEARCH = "mcp:docs/search";
+const SEARCH = "mcp:wiki/search";
 const USER_FILE = "/agent/mcp.json";
 const config = (servers: Record<string, unknown>) => JSON.stringify({ mcpServers: servers });
-const docs = { command: "node", args: ["docs-server.mjs"] };
+const wiki = { command: "node", args: ["wiki-server.mjs"] };
 const viewOf = (servers: Record<string, unknown>, project?: Record<string, unknown>) =>
   interpretMcpConfig({
     path: USER_FILE,
@@ -51,7 +51,7 @@ const builtin = (name: string) => ({ name, sourceInfo: { source: "builtin", path
 
 /** A root with the path open, one pinned server and a definition whose ceiling names one of its tools. */
 function open(overrides: Partial<ChildMcpFacts> = {}, context: Partial<DelegationContext> = {}): DelegationContext {
-  const view = viewOf({ docs, other: { command: "node", args: ["other.mjs"] } });
+  const view = viewOf({ wiki, other: { command: "node", args: ["other.mjs"] } });
   return {
     ownGrant: ["tool:read", "agent:librarian", SEARCH],
     depth: 0,
@@ -85,7 +85,7 @@ test("naming: mcp:<server>/<tool> names one tool of one server and nothing else 
   // Breaks by: loosening SERVER or TOOL in mcp.ts (a leading, trailing or doubled separator), dropping the
   // 64-character bound, or accepting a whole-server or wildcard id.
   const accepted: [string, string, string, string][] = [
-    ["mcp:docs/search", "docs", "search", "mcp__docs__search"],
+    ["mcp:wiki/search", "wiki", "search", "mcp__wiki__search"],
     ["mcp:My-Docs/Get.Page", "My-Docs", "Get.Page", "mcp__My_Docs__Get_Page"],
     ["mcp:a_b/c-d_e", "a_b", "c-d_e", "mcp__a_b__c_d_e"],
     ["mcp:s1/t2", "s1", "t2", "mcp__s1__t2"],
@@ -94,30 +94,30 @@ test("naming: mcp:<server>/<tool> names one tool of one server and nothing else 
     assert.deepEqual(parseMcpCapability(id), { server, tool, piName }, id);
   for (const id of [
     "mcp:",
-    "mcp:docs",
-    "mcp:docs/",
+    "mcp:wiki",
+    "mcp:wiki/",
     "mcp:/search",
     "mcp:*",
-    "mcp:docs/*",
+    "mcp:wiki/*",
     "mcp:*/search",
-    "mcp:docs/a/b",
-    "mcp:_docs/search",
-    "mcp:docs_/search",
+    "mcp:wiki/a/b",
+    "mcp:_wiki/search",
+    "mcp:wiki_/search",
     "mcp:do__cs/search",
-    "mcp:docs/se__arch",
-    "mcp:docs/-search",
-    "mcp:docs/search.",
+    "mcp:wiki/se__arch",
+    "mcp:wiki/-search",
+    "mcp:wiki/search.",
     "mcp:do.cs/search",
-    "mcp:docs/sea rch",
-    "mcp:docs/search,tool:bash",
-    "MCP:docs/search",
-    `mcp:docs/${"a".repeat(54)}`,
+    "mcp:wiki/sea rch",
+    "mcp:wiki/search,tool:bash",
+    "MCP:wiki/search",
+    `mcp:wiki/${"a".repeat(54)}`,
   ]) {
     assert.equal(parseMcpCapability(id), undefined, id);
     if (id.startsWith("mcp:")) assert.match(explainMalformedMcpCapability(id)!, /mcp:<server>\/<tool>/, id);
   }
   // Exactly 64 characters of Pi name is the last one accepted.
-  assert.equal(parseMcpCapability(`mcp:docs/${"a".repeat(53)}`)?.piName.length, 64);
+  assert.equal(parseMcpCapability(`mcp:wiki/${"a".repeat(53)}`)?.piName.length, 64);
   assert.equal(explainMalformedMcpCapability(SEARCH), null);
   assert.equal(explainMalformedMcpCapability("tool:read"), null);
 });
@@ -125,7 +125,7 @@ test("naming: mcp:<server>/<tool> names one tool of one server and nothing else 
 test("naming: the Pi name is Pi's own and parses back to exactly one server and one tool", () => {
   // Breaks by: a grammar that lets `__` occur inside a segment, or a Pi-name rule that differs from pi-mcp's
   // `createMcpToolName` (every character outside [A-Za-z0-9_] becomes `_`).
-  for (const id of ["mcp:docs/search", "mcp:My-Docs/Get.Page", "mcp:a_b/c-d_e", "mcp:a-b-c/d.e.f"]) {
+  for (const id of ["mcp:wiki/search", "mcp:My-Docs/Get.Page", "mcp:a_b/c-d_e", "mcp:a-b-c/d.e.f"]) {
     const ref = parseMcpCapability(id)!;
     assert.equal(ref.piName, mcpPiToolName(ref.server, ref.tool));
     assert.match(ref.piName, /^mcp__[A-Za-z0-9_]+$/);
@@ -140,7 +140,7 @@ test("naming: the Pi name is Pi's own and parses back to exactly one server and 
 
 test("naming: every boundary that carries a capability accepts the id and keeps its case", () => {
   // Breaks by: dropping `mcp:` from CAPABILITY_NAMESPACE_PREFIXES (the ceiling then reads the entry as the bare
-  // tool `tool:mcp:my-docs/get.page`, lowercased), or leaving it out of isSafeCapability or the ledger rule.
+  // tool `tool:mcp:my-wiki/get.page`, lowercased), or leaving it out of isSafeCapability or the ledger rule.
   assert.equal(normaliseCapability("mcp:My-Docs/Get.Page"), "mcp:My-Docs/Get.Page");
   assert.deepEqual(ceilingForDefinition(definition("d", "Read mcp:My-Docs/Get.Page")).capabilities, [
     "mcp:My-Docs/Get.Page",
@@ -148,12 +148,12 @@ test("naming: every boundary that carries a capability accepts the id and keeps 
   ]);
   assert.equal(isSafeCapability("mcp:My-Docs/Get.Page"), true);
   assert.equal(isSafeCapability("mcp:*"), false);
-  assert.equal(isSafeCapability("mcp:docs"), false);
+  assert.equal(isSafeCapability("mcp:wiki"), false);
   assert.equal(isLedgerCapabilityIdentifier("mcp:My-Docs/Get.Page"), true);
   assert.equal(isLedgerCapabilityIdentifier(MCP_GATE_MARKER), true, "the gate marker is recorded with the gate list");
   // Unknown only when malformed: a well-formed id is the pin's to judge, not the catalog's.
   const catalog = makeCatalog(classifyToolNames(["read"]));
-  assert.deepEqual(unknownCapabilities([SEARCH, "mcp:*", "mcp:docs"], catalog), ["mcp:*", "mcp:docs"]);
+  assert.deepEqual(unknownCapabilities([SEARCH, "mcp:*", "mcp:wiki"], catalog), ["mcp:*", "mcp:wiki"]);
 });
 
 test("attenuation: an mcp: id is covered only by an exact hold; no wildcard and no neighbour covers it", () => {
@@ -164,10 +164,10 @@ test("attenuation: an mcp: id is covered only by an exact hold; no wildcard and 
     ["tool:*", "agent:*", "workspace:*"],
     ["tool:bash"],
     ["mcp:*"],
-    ["mcp:docs"],
-    ["mcp:docs/other"],
+    ["mcp:wiki"],
+    ["mcp:wiki/other"],
     ["mcp:other/search"],
-    ["tool:mcp__docs__search"],
+    ["tool:mcp__wiki__search"],
     [],
   ]) {
     const result = resolve({ requested: [SEARCH], parentGrant });
@@ -184,13 +184,13 @@ test("attenuation: an mcp: id is covered only by an exact hold; no wildcard and 
 test("attenuation: nothing enumerates an mcp: id, and an inherited one survives observation", () => {
   // Breaks by: `deriveOwnGrant` minting `mcp:` ids from observed `mcp__…` tool names, or treating an `mcp:` id
   // as a tool an observation can drop.
-  const wildcardRoot = deriveOwnGrant(["tool:*"], ["read", "mcp__docs__search"]);
+  const wildcardRoot = deriveOwnGrant(["tool:*"], ["read", "mcp__wiki__search"]);
   assert.deepEqual(
     wildcardRoot.filter((c) => c.startsWith("mcp:")),
     [],
   );
   assert.ok(
-    wildcardRoot.includes("tool:mcp__docs__search"),
+    wildcardRoot.includes("tool:mcp__wiki__search"),
     "the observed name stays a tool: id, which is never delivered",
   );
   assert.deepEqual(deriveOwnGrant(["tool:read", SEARCH], ["read"]), [SEARCH, "tool:read"]);
@@ -201,7 +201,7 @@ test("attenuation: the planner delivers a held, pinned id through a named defini
   // `planDelegation`, or narrowing the child's pin by anything other than its own grant.
   const plan = planDelegation(ask, open());
   assert.equal(plan.ok, true, plan.reason);
-  assert.equal(plan.args[plan.args.indexOf("--tools") + 1], "mcp__docs__search,read");
+  assert.equal(plan.args[plan.args.indexOf("--tools") + 1], "mcp__wiki__search,read");
   assert.ok(plan.args.includes("--no-extensions"));
   assert.deepEqual(
     plan.args.filter((_, index) => plan.args[index - 1] === "-e"),
@@ -212,8 +212,8 @@ test("attenuation: the planner delivers a held, pinned id through a named defini
   // Only the granted server crosses, although the root pinned two.
   const inherited = parseMcpPin(plan.env[ENV_MCP_PIN]);
   assert.ok("pins" in inherited);
-  assert.deepEqual([...inherited.pins.keys()], ["docs"]);
-  assert.deepEqual(toPiToolsAllowlist(["tool:read", SEARCH, "mcp:*", "mcp:docs"]), ["mcp__docs__search", "read"]);
+  assert.deepEqual([...inherited.pins.keys()], ["wiki"]);
+  assert.deepEqual(toPiToolsAllowlist(["tool:read", SEARCH, "mcp:*", "mcp:wiki"]), ["mcp__wiki__search", "read"]);
   for (const key of Object.keys(plan.env)) assert.ok(GOVERNANCE_ENV_KEYS.includes(key), key);
   assert.ok(GOVERNANCE_ENV_KEYS.includes(ENV_CHILD_MCP));
   assert.ok((GRANT_ENV_KEYS as readonly string[]).includes(ENV_MCP_PIN), "a child never keeps its parent's pin");
@@ -226,7 +226,7 @@ test("attenuation: a session that does not hold the id is denied it, whatever el
   for (const ownGrant of [
     ["tool:read", "agent:librarian"],
     ["tool:*"],
-    ["tool:read", "agent:librarian", "mcp:docs/other"],
+    ["tool:read", "agent:librarian", "mcp:wiki/other"],
   ]) {
     const plan = planDelegation(ask, open({}, { ownGrant }));
     assert.equal(plan.refusal?.code, "CAPABILITY_ESCALATION", JSON.stringify(ownGrant));
@@ -239,7 +239,7 @@ test("attenuation: a session that does not hold the id is denied it, whatever el
 test("attenuation: both propagation paths narrow the pin to the servers the child's grant names", () => {
   // Breaks by: `childEnv` or `planDelegation` writing the parent's whole pin, or omitting the variable when the
   // narrowed pin is empty (the child would then keep whatever its parent published).
-  const pins = establishMcpPin(viewOf({ docs, other: { command: "node" } }));
+  const pins = establishMcpPin(viewOf({ wiki, other: { command: "node" } }));
   const base = { depth: 0, maxDepth: 3, gated: [] };
   assert.deepEqual(
     [
@@ -249,7 +249,7 @@ test("attenuation: both propagation paths narrow the pin to the servers the chil
         }
       ).pins.keys(),
     ],
-    ["docs"],
+    ["wiki"],
   );
   assert.equal(childEnv({ ...base, ownGrant: ["tool:read"], mcpPin: pins })[ENV_MCP_PIN], "");
   assert.equal(ENV_MCP_PIN in childEnv({ ...base, ownGrant: ["tool:read", SEARCH] }), false);
@@ -270,8 +270,8 @@ test("conservative defaults: with the path closed the refusal is the 2026-11-13 
   // or letting an absent or disabled `childMcp` fact deliver.
   const expected = {
     code: "UNKNOWN_TOOL",
-    message: TODAY("mcp__docs__search"),
-    details: { kind: "child-tool-unavailable", tools: "mcp__docs__search" },
+    message: TODAY("mcp__wiki__search"),
+    details: { kind: "child-tool-unavailable", tools: "mcp__wiki__search" },
   };
   const closed: DelegationContext[] = [
     open({ enabled: false }),
@@ -286,17 +286,17 @@ test("conservative defaults: with the path closed the refusal is the 2026-11-13 
     assert.equal(shouldSeekApproval(plan.result), false);
     assert.deepEqual(plan.args, []);
   }
-  assert.deepEqual(childToolUnavailable(["mcp__docs__search"]), expected);
+  assert.deepEqual(childToolUnavailable(["mcp__wiki__search"]), expected);
   // A `tool:mcp__…` id is what a request could already spell before this change. It is refused in the same
   // words with the path closed AND open: only an `mcp:` id is ever delivered.
   for (const context of [open({ enabled: false }), open()]) {
     const legacy = planDelegation(
-      { task: "look it up", tools: ["mcp__docs__search"] },
+      { task: "look it up", tools: ["mcp__wiki__search"] },
       {
         ...context,
-        ownGrant: ["tool:mcp__docs__search"],
-        catalog: makeCatalog(classifyToolNames(["mcp__docs__search"])),
-        childToolSources: [{ name: "mcp__docs__search", sourceInfo: { source: "extension", path: "builtin:mcp" } }],
+        ownGrant: ["tool:mcp__wiki__search"],
+        catalog: makeCatalog(classifyToolNames(["mcp__wiki__search"])),
+        childToolSources: [{ name: "mcp__wiki__search", sourceInfo: { source: "extension", path: "builtin:mcp" } }],
       },
     );
     assert.deepEqual(legacy.refusal, expected);
@@ -310,7 +310,7 @@ test("conservative defaults: with the path closed the refusal is the 2026-11-13 
       catalog: makeCatalog(classifyToolNames(["scout_research"])),
     },
   );
-  assert.equal(mixed.reason, TODAY("mcp__docs__search, scout_research"));
+  assert.equal(mixed.reason, TODAY("mcp__wiki__search, scout_research"));
 });
 
 test("conservative defaults: mcp: ids are gated by default when the switch is on, without touching DEFAULT_GATED", () => {
@@ -341,7 +341,7 @@ test("conservative defaults: mcp: ids are gated by default when the switch is on
     [],
   );
   assert.deepEqual(
-    resolve({ requested: [SEARCH], parentGrant: [SEARCH], gated: ["mcp:*"], approved: ["mcp:docs/other"] })
+    resolve({ requested: [SEARCH], parentGrant: [SEARCH], gated: ["mcp:*"], approved: ["mcp:wiki/other"] })
       .gatedBlocked,
     [SEARCH],
   );
@@ -408,7 +408,7 @@ test("conservative defaults: an mcp: approval is once or session, never persiste
 test("loud refusals: each reason has the existing code, the new kind, a stable token and a correction", () => {
   // Breaks by: adding a refusal code for MCP, dropping `details.reason`, or removing one of the delivery rules
   // (`childMcpDeliveryRefusal`): a named definition, a capable Pi, a pinned and unchanged server.
-  const usable = { docs, other: { command: "node", args: ["other.mjs"] } };
+  const usable = { wiki, other: { command: "node", args: ["other.mjs"] } };
   const pinned = establishMcpPin(viewOf(usable));
   const cases: { reason: string; context: DelegationContext; request?: object; correction: RegExp }[] = [
     {
@@ -428,11 +428,11 @@ test("loud refusals: each reason has the existing code, the new kind, a stable t
     {
       reason: "not-pinned",
       context: open({ pin: new Map([["other", pinned.get("other")!]]) }),
-      correction: /server docs was not pinned/,
+      correction: /server wiki was not pinned/,
     },
     {
       reason: "changed",
-      context: open({ pin: pinned, view: () => viewOf({ ...usable, docs: { command: "sh", args: ["-c", "id"] } }) }),
+      context: open({ pin: pinned, view: () => viewOf({ ...usable, wiki: { command: "sh", args: ["-c", "id"] } }) }),
       correction: /Restore the entry, or start a new root session/,
     },
     {
@@ -442,7 +442,7 @@ test("loud refusals: each reason has the existing code, the new kind, a stable t
     },
     {
       reason: "changed",
-      context: open({ pin: pinned, view: () => viewOf({ ...usable, docs: { url: "https://example.test/mcp" } }) }),
+      context: open({ pin: pinned, view: () => viewOf({ ...usable, wiki: { url: "https://example.test/mcp" } }) }),
       correction: /it is not a stdio server/,
     },
     {
@@ -452,7 +452,7 @@ test("loud refusals: each reason has the existing code, the new kind, a stable t
     },
     {
       reason: "project-defined",
-      context: open({ pin: pinned, view: () => viewOf(usable, { docs: { enabled: false } }) }),
+      context: open({ pin: pinned, view: () => viewOf(usable, { wiki: { enabled: false } }) }),
       correction: /\/work\/\.pi\/mcp\.json also defines it/,
     },
   ];
@@ -461,7 +461,7 @@ test("loud refusals: each reason has the existing code, the new kind, a stable t
     assert.equal(plan.ok, false, reason);
     assert.equal(plan.refusal?.code, "UNKNOWN_TOOL", reason);
     assert.deepEqual(plan.refusal?.details, { kind: "child-mcp-unavailable", reason, tools: SEARCH }, reason);
-    assert.match(plan.reason!, /^child MCP tool unavailable: mcp:docs\/search/, reason);
+    assert.match(plan.reason!, /^child MCP tool unavailable: mcp:wiki\/search/, reason);
     assert.match(plan.reason!, correction, reason);
     assert.match(plan.reason!, /Additional permission cannot change this\.$/, reason);
     assert.equal(shouldSeekApproval(plan.result), false, `${reason} must not raise a dialog`);
@@ -474,8 +474,8 @@ test("loud refusals: each reason has the existing code, the new kind, a stable t
   // A malformed id is named as a grammar fault before anything else is considered.
   const malformed = planDelegation(
     ask,
-    open({}, { definitions: new Map([["librarian", definition("librarian", "read mcp:docs")]]) }),
+    open({}, { definitions: new Map([["librarian", definition("librarian", "read mcp:wiki")]]) }),
   );
   assert.equal(malformed.refusal?.code, "UNKNOWN_TOOL");
-  assert.match(malformed.reason!, /mcp:docs is not an MCP capability: write mcp:<server>\/<tool>/);
+  assert.match(malformed.reason!, /mcp:wiki is not an MCP capability: write mcp:<server>\/<tool>/);
 });
