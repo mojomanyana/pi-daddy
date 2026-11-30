@@ -76,6 +76,16 @@ export function agentDir(env: NodeJS.ProcessEnv = process.env): string {
   return explicit ? explicit : join(homedir(), PI_PROJECT_DIR, "agent");
 }
 
+/**
+ * Pi's own MCP configuration files, which Daddy reads and never writes (decision of 2026-11-30).
+ *
+ * The user-level file is the only source of a server a governed child may start. The project file is read for
+ * one thing: a name it also defines is refused, because in that project the name means the project's entry.
+ */
+export const MCP_CONFIG_FILE = "mcp.json";
+export const userMcpConfigPath = (env: NodeJS.ProcessEnv = process.env) => join(agentDir(env), MCP_CONFIG_FILE);
+export const projectMcpConfigPath = (cwd: string) => join(piProjectDir(cwd), MCP_CONFIG_FILE);
+
 /** `<agent dir>/pi-daddy` — every user-scoped file this package writes. */
 export function userStateDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(agentDir(env), PROJECT_STATE_DIRNAME);

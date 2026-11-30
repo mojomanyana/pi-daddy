@@ -65,7 +65,7 @@ function open(overrides: Partial<ChildMcpFacts> = {}, context: Partial<Delegatio
       extensionPath: "/ext/child-mcp.ts",
       hostSupported: true,
       pin: establishMcpPin(view),
-      view,
+      view: () => view,
       ...overrides,
     },
     ...context,
@@ -432,27 +432,27 @@ test("loud refusals: each reason has the existing code, the new kind, a stable t
     },
     {
       reason: "changed",
-      context: open({ pin: pinned, view: viewOf({ ...usable, docs: { command: "sh", args: ["-c", "id"] } }) }),
+      context: open({ pin: pinned, view: () => viewOf({ ...usable, docs: { command: "sh", args: ["-c", "id"] } }) }),
       correction: /Restore the entry, or start a new root session/,
     },
     {
       reason: "changed",
-      context: open({ pin: pinned, view: viewOf({}) }),
+      context: open({ pin: pinned, view: () => viewOf({}) }),
       correction: /it is not in \/agent\/mcp\.json/,
     },
     {
       reason: "changed",
-      context: open({ pin: pinned, view: viewOf({ ...usable, docs: { url: "https://example.test/mcp" } }) }),
+      context: open({ pin: pinned, view: () => viewOf({ ...usable, docs: { url: "https://example.test/mcp" } }) }),
       correction: /it is not a stdio server/,
     },
     {
       reason: "unreadable",
-      context: open({ pin: pinned, view: interpretMcpConfig({ path: USER_FILE, text: "{ not json" }) }),
+      context: open({ pin: pinned, view: () => interpretMcpConfig({ path: USER_FILE, text: "{ not json" }) }),
       correction: /\/agent\/mcp\.json is not JSON/,
     },
     {
       reason: "project-defined",
-      context: open({ pin: pinned, view: viewOf(usable, { docs: { enabled: false } }) }),
+      context: open({ pin: pinned, view: () => viewOf(usable, { docs: { enabled: false } }) }),
       correction: /\/work\/\.pi\/mcp\.json also defines it/,
     },
   ];

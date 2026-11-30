@@ -36,6 +36,12 @@ export interface ReloadLifecycle {
    * than its child publication", so it is where settled-ness belongs.
    */
   workspacePin?: ReadonlyMap<string, string>;
+  /**
+   * The MCP identity pin this owner settled on (decision of 2026-11-30), kept here for the reason above: a reload
+   * builds a new session, and a root that minted again would pin whatever a child had written by then. Present
+   * means settled, whether or not any pin exists; `pins` absent means the MCP path was closed at settlement.
+   */
+  mcpPin?: { pins?: ReadonlyMap<string, string>; skips: readonly string[] };
   /** Failed pin acquisition stays failed for this owner even after explicit physical cleanup or reload. */
   workspacePinFailure?: BoundedReadCleanupError;
   /** One charged acquisition per actual owner, published before trusted loader callbacks. */

@@ -22,6 +22,7 @@ import { ENV_PARENT_TOOLS, ENV_REPLAY_RETRY } from "../src/kernel/env-names.ts";
 import { parentToolsSwitch } from "../src/kernel/parent-tools.ts";
 import { replayRetrySwitch } from "../src/kernel/replay-safe.ts";
 import { planWithApprovals } from "./run-delegation.ts";
+import { mcpStartupNotices } from "./child-mcp-host.ts";
 import type { GrantsSession } from "./session.ts";
 import { renderSpawnableSummary, summariseSpawnable } from "./spawn-summary.ts";
 
@@ -70,6 +71,9 @@ export async function reportSessionStart(session: GrantsSession, ctx: SessionRep
       `grants: ${ENV_REPLAY_RETRY} must be literal 1 or 0 — no failed child is retried automatically (failing closed)`,
       "warning",
     );
+  // MCP tools for sub-agents (2026-11-30): a malformed switch, what was pinned and what was not, and a gate list
+  // that leaves the namespace open. A root says all of it once; a child says nothing.
+  for (const notice of mcpStartupNotices(session)) ctx.ui.notify(notice.message, notice.level);
   // A registered workspace that could not be pinned is not routable this session, and the routing refusal an
   // operator would otherwise meet names neither the directory nor the reason.
   // Trust on first use, announced rather than silent: a control that installs itself quietly is one nobody

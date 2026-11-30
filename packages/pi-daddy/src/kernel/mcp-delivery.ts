@@ -42,8 +42,13 @@ export interface ChildMcpFacts {
   readonly hostSupported: boolean;
   /** This session's own pin: minted at a root's start, inherited and narrowed below it. Absent means none. */
   readonly pin?: McpPins;
-  /** The user-level file, and the project file that could shadow it, as they are for this decision. */
-  readonly view: McpConfigView;
+  /**
+   * Reads the user-level file, and the project file that could shadow it, as they are NOW. A function, called
+   * once by each planning pass, because one delegation is planned more than once: a human may take minutes over
+   * the gate between the first pass and the one that launches, and the second must not compare a stale reading.
+   * Supplied by composition for `stageHandoff`'s reason: the kernel reads no file itself.
+   */
+  readonly view: () => McpConfigView;
 }
 
 export type ChildMcpRefusalReason = "definition-required" | "host-unsupported" | McpPinFailure["reason"];
@@ -97,11 +102,12 @@ export function childMcpDeliveryRefusal(
   const ids = refs.map((ref) => `mcp:${ref.server}/${ref.tool}`);
   if (!namedDefinition) return childMcpUnavailable(ids, "definition-required");
   if (!facts.hostSupported || !facts.extensionPath) return childMcpUnavailable(ids, "host-unsupported");
+  const view = facts.view();
   for (const ref of refs) {
-    const failure = checkPinnedMcpServer(ref.server, facts.pin, facts.view);
+    const failure = checkPinnedMcpServer(ref.server, facts.pin, view);
     if (!failure) continue;
     const stopped = refs
-      .filter((other) => checkPinnedMcpServer(other.server, facts.pin, facts.view)?.reason === failure.reason)
+      .filter((other) => checkPinnedMcpServer(other.server, facts.pin, view)?.reason === failure.reason)
       .map((other) => `mcp:${other.server}/${other.tool}`);
     return childMcpUnavailable(stopped, failure.reason, failure.detail);
   }

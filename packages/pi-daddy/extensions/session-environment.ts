@@ -20,6 +20,8 @@ import {
   parseList,
 } from "../src/kernel/propagation.ts";
 import { storedGrantSessionState } from "./stored-grant-session.ts";
+import { ENV_CHILD_MCP } from "../src/kernel/env-names.ts";
+import { childMcpSwitch } from "../src/kernel/mcp.ts";
 import { chooseExecutor } from "../src/executors/executor.ts";
 import { ENV_ALLOW_UNRESOLVED_MODELS } from "../src/kernel/model-preflight.ts";
 import { loadEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
@@ -57,7 +59,9 @@ export function reconcileSessionEnvironment(
     environment[ENV_MAX_DEPTH] === undefined ? loadEcosystemConfig(environment).delegation?.maxDepth : undefined;
   session.maxDepth = configuredDepth !== undefined && bounds.malformed.length === 0 ? configuredDepth : bounds.maxDepth;
   session.malformedBounds = bounds.malformed;
-  session.gated = session.governed ? gatedFromEnv(environment[ENV_GATED]) : parseList(environment[ENV_GATED]);
+  session.gated = session.governed
+    ? gatedFromEnv(environment[ENV_GATED], childMcpSwitch(environment[ENV_CHILD_MCP]).enabled)
+    : parseList(environment[ENV_GATED]);
   session.ledgerPath = ledgerRaw !== undefined ? ledgerRaw : stored.defaultLedger;
   session.executor = chooseExecutor();
   session.ownSpawnId = environment[ENV_PARENT_ID]?.trim() || `d${session.depth}`;
