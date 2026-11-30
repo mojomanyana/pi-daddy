@@ -126,10 +126,12 @@ export function workModeGuidance(value: WorkModeSelection | undefined, role: "pa
   if (role === "parent")
     lines.push(
       "Size the task first and state it on its own line: `Size: small` (one or two files, behaviour fixed by the " +
-        "request or an existing test, no contract change), `Size: large` (a new module or contract, a shared boundary, " +
-        "or depth the user asked for) or `Size: medium` (between). Small: edit directly and run the covering test once, " +
-        "with no skill file or delegation. Medium: one skill, at most one review. " +
-        "Delegation follows the stated size: none at small, two children at medium or unsized, tournaments only at large.",
+        "request or an existing test, no contract, schema, security or public API change), `Size: medium` (several " +
+        "files, or behaviour no test pins yet, inside existing contracts) or `Size: large` (a new module or contract, " +
+        "a shared boundary, or depth the user asked for). Small: edit directly and run the covering test once, " +
+        "with no skill file or delegation. Medium: one skill, at most one review. A question needs no size. " +
+        "Delegation follows the stated size: none at small, two children at medium or unsized, tournaments only at " +
+        "large; a requested final sign-off review is always allowed.",
     );
   if (selected.length === 0) {
     lines.push(

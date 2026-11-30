@@ -7,7 +7,8 @@ import test, { after } from "node:test";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { noteReviewRequest, settleReviewedRequest } from "../extensions/final-review.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import { initializeSessionAutoMode, closeSessionAutoMode } from "../extensions/session-auto-mode.ts";
 import { initializeWorkMode, registerWorkMode, setWorkMode } from "../extensions/work-mode.ts";
@@ -138,6 +139,15 @@ test("Ambitious parent guidance asks for a size; Standard stays a no-op", () => 
   const parent = workModeGuidance(balanced, "parent")!;
   assert.match(parent, /Size the task first and state it on its own line: `Size: small`/);
   assert.match(parent, /none at small, two children at medium or unsized, tournaments only at large/);
+  assert.match(parent, /a requested final sign-off review is always allowed/);
+  assert.match(parent, /A question needs no size/);
+  // principal-pi-skills bootstrap/BOOTSTRAP.md defines the three sizes in the same words; change both together.
+  for (const definition of [
+    "`Size: small` (one or two files, behaviour fixed by the request or an existing test, no contract, schema, security or public API change)",
+    "`Size: medium` (several files, or behaviour no test pins yet, inside existing contracts)",
+    "`Size: large` (a new module or contract, a shared boundary, or depth the user asked for)",
+  ])
+    assert.ok(parent.includes(definition), definition);
   assert.match(parent, /Balanced ambitious mode, at large size: add a second reviewer/);
   assert.doesNotMatch(parent, /24 active descendants/);
   assert.match(workModeGuidance({ mode: "ambitious", emphases: ["speed"] }, "parent")!, /Size the task first/);
@@ -189,4 +199,36 @@ test("balanced Ambitious skips the automatic cold review for a small diff; Deepe
   setWorkMode(f.session, balanced, "session");
   await settle("Fix both files");
   assert.deepEqual(calls, ["strong", "strong"], "two files: balanced Ambitious reviews");
+});
+
+// Breaks if the final sign-off exemption in the tool_call hook of registerWorkMode is removed: the settle hold then
+// asks for a review delegate that the size bound refuses, and the request ends BLOCKED after MAX_CONTINUATIONS.
+test("a pending final sign-off review is allowed and uncounted at any stated size", async (t) => {
+  const cwd = await tempDir("effort-signoff-");
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd });
+  git("init", "--quiet");
+  await writeFile(join(cwd, "app"), "before");
+  git("add", "app");
+  git("commit", "-qm", "base");
+  const f = await fixture(t);
+  const ctx = { ...f.ctx, cwd };
+  setWorkMode(f.session, balanced, "session");
+  f.hooks.get("before_agent_start")!({ prompt: "Fix the app", systemPromptOptions: { sections: {} } }, ctx);
+  f.say("Size: small (one file)");
+  const call = (toolName: string, input: unknown) =>
+    f.hooks.get("tool_call")!({ type: "tool_call", toolCallId: "c", toolName, input }, ctx);
+  assert.equal(call("delegate", { agent: "review" })?.block, true, "no sign-off pending: small refuses a review");
+  await writeFile(join(cwd, "app"), "after");
+  noteReviewRequest(f.session, "review", cwd);
+  const hold = settleReviewedRequest(f.session, {
+    outcome: "completed",
+    entries: [],
+    continue: false,
+  } as unknown as AgentBeforeSettleEvent);
+  assert.equal(hold?.continue, true, "the settle hold asks for a final review");
+  assert.equal(call("delegate", { agent: "review" }), undefined, "the requested sign-off review runs at small");
+  assert.equal(call("delegate", { agent: "review" }), undefined, "and is not counted against the size");
+  assert.equal(call("delegate", { agent: "build" })?.block, true, "other children stay bounded");
+  assert.equal(call("delegate", { agent: "review", workspace: "elsewhere" })?.block, true, "only the checkout review");
 });

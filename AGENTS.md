@@ -235,23 +235,26 @@ the lean Turn-1 opt-in in `extensions/delegation-activation.ts`.
 
 ### 2026-11-30 — Ambitious effort follows the stated task size
 
-The rule: an Ambitious root request is asked to state `Size: small|medium|large` before choosing a workflow
-(small: one or two files, behaviour fixed by the request or an existing test, no contract change; large: a new module
-or contract, a shared boundary, or depth the user asked for). A `tool_call` hook in `extensions/work-mode.ts` reads
-the last size the prompt or the model stated and refuses delegation beyond it: no children at small, two child units
-per request at medium or when unsized, `delegate_tournament` only at large. `delegate_all` and `delegate_chain` count
-their children; `quick_review` counts as one. The model may restate the size; the refusal says how. The automatic cold
-review in balanced Ambitious now skips a diff under two files and 60 lines, as Standard already did; an explicit
-Deeper proof emphasis still reviews every diff. The parent guidance drops the 24-descendant figure and puts second
-reviewers and tournaments behind large size. What forces it: the 2026-11-30 benchmark (Pi 1.6.1, one repetition, all
-12 sessions passed) cost a one-line fix 5 turns and $0.016 in plain Pi, 10 and $0.060 in Standard and 13 and $0.119 in
-Ambitious, which read two skill files and delegated a review; a complex task cost $0.849 and 8 children in Ambitious
-against $0.216 in Standard. Unsized requests are medium, not small, so forgetting the line never removes delegation and
-no compulsory stage is added. Standard behaviour, session fanout (24 in Ambitious) and child sessions are unchanged;
-fanout bounds concurrent descendants, not total spend, which is why the bound is per request. Pinned in
-`test/work-mode-effort.test.ts`. It does not establish that sized work costs less or keeps quality on real models; a
-model can state a larger size to lift the bound, and nested delegation by children is not counted. The ambition
-benchmark can measure it.
+The rule: an Ambitious root request is asked to state `Size: small|medium|large` before choosing a workflow (small: one
+or two files, behaviour fixed by the request or an existing test, no contract, schema, security or public API change;
+medium: several files, or behaviour no test pins yet, inside existing contracts; large: a new module or contract, a
+shared boundary, or depth the user asked for; the same three definitions as Principal's `bootstrap/BOOTSTRAP.md`). A
+`tool_call` hook in `extensions/work-mode.ts` reads the last size the prompt or the model stated and refuses delegation
+beyond it: no children at small, two child units per request at medium or when unsized, `delegate_tournament` only at
+large. `delegate_all` and `delegate_chain` count their children; `quick_review` counts as one. The `delegate` to
+`review` that a pending final sign-off asks for is exempt and uncounted; without that, a sign-off hold after an
+exhausted budget would ask for a call the bound refuses until the request is BLOCKED. The model may restate the size;
+the refusal says how. The automatic cold review in balanced Ambitious now skips a diff under two files and 60 lines, as
+Standard already did; an explicit Deeper proof emphasis still reviews every diff. The parent guidance drops the
+24-descendant figure and puts second reviewers and tournaments behind large size. What forces it: the 2026-11-30
+benchmark (Pi 1.6.1, one repetition, all 12 sessions passed) cost a one-line fix 5 turns and $0.016 in plain Pi, 10 and
+$0.060 in Standard and 13 and $0.119 in Ambitious, which read two skill files and delegated a review; a complex task
+cost $0.849 and 8 children in Ambitious against $0.216 in Standard. Unsized requests are medium, not small, so
+forgetting the line never removes delegation and no compulsory stage is added. Standard behaviour, session fanout (24 in
+Ambitious) and child sessions are unchanged; fanout bounds concurrent descendants, not total spend, which is why the
+bound is per request. Pinned in `test/work-mode-effort.test.ts`. It does not establish that sized work costs less or
+keeps quality on real models; a model can state a larger size to lift the bound, and nested delegation by children is
+not counted. The ambition benchmark can measure it.
 
 ### 2026-11-30 — Every tournament needs the caller's approaches; there are no defaults
 

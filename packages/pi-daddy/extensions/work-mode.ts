@@ -1,5 +1,6 @@
 import {
   beginReviewedRequest,
+  finalReviewAssignment,
   forgetReviewedRequest,
   noteReviewRequest,
   recordColdReviewBlocker,
@@ -499,9 +500,21 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       .join("\n");
     statedSize = statedTaskSize(text) ?? statedSize;
   });
-  pi.on("tool_call", (event) => {
+  pi.on("tool_call", (event, ctx) => {
     const call = event as { toolName: string; input?: unknown };
     if (!ambitiousParent() || delegationUnits(call.toolName, call.input) === undefined) return;
+    // A pending final sign-off asks for exactly this call; refusing it would hold the request until it is BLOCKED.
+    // It is neither bounded nor counted, matching the predicate run-delegation.ts uses to attach the assignment.
+    const input = (call.input ?? {}) as { agent?: unknown; workspace?: unknown };
+    const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
+    if (
+      call.toolName === "delegate" &&
+      input.agent === "review" &&
+      !input.workspace &&
+      cwd &&
+      finalReviewAssignment(session, "review", cwd)
+    )
+      return;
     const reason = ambitiousEffortRefusal(statedSize, delegatedUnits, call.toolName, call.input);
     if (reason) return { block: true, reason };
     delegatedUnits += delegationUnits(call.toolName, call.input)!;
