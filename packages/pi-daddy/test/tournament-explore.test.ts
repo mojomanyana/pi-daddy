@@ -160,7 +160,7 @@ test("explore takes two to six stated, different approaches and substitutes or d
   const refused: Array<[string[], RegExp]> = [
     [
       [],
-      /^Error: Tournament refused: explore needs approaches: 2 to 6 directions for the same request, each written out\. 0 were given\. The built-in approaches are code styles and are not used\.$/,
+      /^Error: Tournament refused: explore needs approaches: 2 to 6 directions for the same request, each written out\. 0 were given\. Write each as a different method, not a code style\.$/,
     ],
     [["only one"], /explore needs approaches: 2 to 6 directions .* 1 were given\./],
     [["cards", "   "], /explore needs approaches: 2 to 6 directions/],
@@ -653,7 +653,10 @@ test(
         call({ approaches: ["one", "two", "three", "four"] }),
         /^Error: Tournament refused: approaches takes 2 or 3 entries\. Up to 6 are accepted only with explore: true\.$/,
       );
-      await assert.rejects(call({ moreLike: "candidate-1.patch" }), /moreLike is used only with explore: true/);
+      await assert.rejects(
+        call({ approaches: ["cards", "a table"], moreLike: "candidate-1.patch" }),
+        /moreLike is used only with explore: true/,
+      );
       assert.equal(gitIn(repo, "status", "--porcelain"), "");
 
       const first = await call({ explore: true, approaches: ["cards", "a table", "one long column", "a timeline"] });
@@ -697,3 +700,35 @@ test(
     }
   },
 );
+
+test("2026-11-30: a normal tournament without approaches is refused before any worktree, with no built-in fallback", async () => {
+  // The recorded demo ran a word-counter tournament with no approaches, and every candidate was briefed with a
+  // built-in code style (state machine, defensive boundaries, functional decomposition) unrelated to the task.
+  // Breaks when: `execute` fills in default approaches again, stops refusing a missing or empty list before the
+  // executor runs, accepts `candidates` (which only chose how many defaults to use), or the tool text grows past
+  // the measured size below.
+  const tools = new Map<string, any>();
+  const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
+  registerTournamentTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as never, session as never);
+  const tool = tools.get("delegate_tournament");
+  assert.equal(tool.parameters.properties.candidates, undefined, "candidates is gone with the defaults");
+  // Measured: 1,587 bytes for description and parameters before this change, 1,584 after.
+  assert.ok(Buffer.byteLength(JSON.stringify({ d: tool.description, p: tool.parameters })) <= 1584);
+
+  const repo = await makeRepo();
+  const call = (params: Record<string, unknown>) =>
+    tool.execute("call", { task: "Count words in a file", ...params }, undefined, undefined, { cwd: repo });
+  for (const params of [{}, { approaches: [] }, { verifyCommand: "node check.mjs" }]) {
+    await assert.rejects(
+      call(params),
+      /^Error: Tournament refused: approaches is required\. Write 2 or 3 different methods for this task, one per candidate \(different ways to solve it, not code styles\), and call again\. Nothing was started\.$/,
+      JSON.stringify(params),
+    );
+  }
+  await assert.rejects(
+    call({ candidates: 2, approaches: ["split on whitespace", "a streaming tokenizer"] }),
+    /^Error: Tournament refused: candidates is no longer accepted\./,
+  );
+  assert.equal(gitIn(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)?.length, 1, "no worktree made");
+  assert.equal(gitIn(repo, "status", "--porcelain"), "");
+});

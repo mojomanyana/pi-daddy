@@ -218,6 +218,18 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — Every tournament needs the caller's approaches; there are no defaults
+
+The rule: `delegate_tournament` without `explore` refuses a call with no or an empty `approaches` list before any
+worktree exists, telling the caller to write 2 or 3 different methods for this task (not code styles). The built-in
+list (state machine, defensive boundaries, functional decomposition) is deleted, and `candidates`, which only chose how
+many defaults to use, is removed from the schema and refused if sent. What forces it: a recorded word-counter
+tournament without approaches briefed every candidate with a code style unrelated to the task; explore already
+required caller-written directions for the same reason. Tool text stays measured: 1,587 bytes for the description and
+parameters before, 1,584 after, pinned in `test/tournament-explore.test.ts`. It does not establish that caller-written
+approaches differ in substance (nothing checks that), and it does not change what an executor caller of
+`runWorktreeTournament` must pass, which was already a list.
+
 ### 2026-11-30 — `tools` beside a named `agent` is refused, not ignored
 
 The rule: a `delegate`, `delegate_all` child or `delegate_chain` step that names `agent` and also passes `tools` (any
@@ -377,7 +389,7 @@ Not established: exclusion of anything outside this process. Another Pi session,
 for one request, and a person chooses. It names no winner, consults no judge and writes nothing to the checkout,
 whatever Auto says; `applyWinner: true` with it is refused. The approaches are required: two to six, each written out,
 no two the same once case and spacing are ignored. The built-in approaches are code styles and are never used, and a
-longer list is refused, not cut. Six is two rounds at the existing concurrency: room for "five more of this one", and
+longer list is refused, not cut. (2026-11-30: there are no built-in approaches any more; see that date's entry.) Six is two rounds at the existing concurrency: room for "five more of this one", and
 at most twice the candidate time and spend of a full normal tournament. Candidates run outside the governed-delegate
 budget, so the number running at once stays at three, the most a normal tournament starts, and one constant now bounds
 both. A candidate's timeout, the retry of a timed-out candidate, verifier ownership and worktree cleanup are

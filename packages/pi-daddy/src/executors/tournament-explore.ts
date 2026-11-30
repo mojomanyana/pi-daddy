@@ -50,8 +50,8 @@ function gitReason(error: unknown): string {
 /**
  * Check an explore request and return its approaches, or undefined when the call is a normal tournament.
  *
- * The approaches are the directions a person will choose between, so none is defaulted and none is dropped: the
- * built-in approaches are code styles, and cutting a longer list would hide a direction the caller asked for.
+ * The approaches are the directions a person will choose between, so none is defaulted and none is dropped: cutting
+ * a longer list would hide a direction the caller asked for. (There are no built-in approaches since 2026-11-30.)
  */
 export function checkExploreRequest(request: {
   readonly explore?: boolean;
@@ -74,7 +74,7 @@ export function checkExploreRequest(request: {
   if (approaches.length < 2 || approaches.length > MAX_EXPLORE_CANDIDATES || approaches.includes(""))
     refuse(
       `explore needs approaches: 2 to ${MAX_EXPLORE_CANDIDATES} directions for the same request, each written ` +
-        `out. ${approaches.length} were given. The built-in approaches are code styles and are not used.`,
+        `out. ${approaches.length} were given. Write each as a different method, not a code style.`,
     );
   const seen = new Map<string, number>();
   approaches.forEach((approach, index) => {

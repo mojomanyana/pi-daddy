@@ -346,7 +346,11 @@ test(
       await assert.rejects(
         tool.execute(
           "call",
-          { task: "Lower the latency", score: { command: "node bench/score.mjs", protect: ["bench"] } },
+          {
+            task: "Lower the latency",
+            approaches: ["cache", "batch"],
+            score: { command: "node bench/score.mjs", protect: ["bench"] },
+          },
           undefined,
           undefined,
           { cwd: repo },

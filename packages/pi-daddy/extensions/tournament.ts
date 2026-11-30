@@ -1,7 +1,7 @@
 import { noteReviewRequest } from "./final-review.ts";
 /**
  * Phase-2 SOTA tools:
- * - `delegate_tournament`: runs 2-3 parallel flash candidates in isolated git worktrees,
+ * - `delegate_tournament`: builds the caller's 2-3 approaches as parallel flash candidates in isolated git worktrees,
  *   verifies each objectively with `verifyCommand`, cold-judges ties, and applies the winner. With `score`
  *   the best measured score that beats the starting state wins, and the judge only settles an exact tie.
  *   With `explore` it builds up to six caller-given directions, applies none and returns each candidate's
@@ -25,12 +25,6 @@ import {
   selectRegistryModel,
 } from "../src/kernel/ecosystem-config.ts";
 import type { GrantsSession } from "./session.ts";
-
-const DEFAULT_APPROACHES = [
-  "State-machine / explicit data-structure invariant design with zero shared mutable promise chains and crisp error recovery.",
-  "Defensive boundary, cancellation, and resource-lifecycle design with adversarial counterexample tests for concurrency and leaks.",
-  "Minimal, composable functional decomposition prioritizing readability and strict API compatibility.",
-];
 
 function resolvePiCommand(): { cmd: string; prefix: string[]; shell?: boolean } {
   if (process.platform !== "win32") return { cmd: "pi", prefix: [] };
@@ -213,7 +207,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
     label: "Parallel worktree tournament",
     defaultActive: true,
     description:
-      "Run 2-3 parallel implementation candidates in isolated git worktrees (default 2), " +
+      "Build each approach as a parallel candidate in an isolated git worktree, " +
       "verify each objectively with verifyCommand, preserve completed patches if a candidate stalls, " +
       "pick the cleanest passing diff via cold judge, apply when Auto is on (or ask when Auto is off), " +
       "and clean up all worktrees.",
@@ -227,10 +221,14 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             "Run the test command directly and return its exit status. Output is already shortened. POSIX pipelines use pipefail; native Windows verifiers require a direct command or a test script.",
         }),
       ),
-      candidates: Type.Optional(Type.Integer({ minimum: 2, maximum: 3 })),
+      // Required in `execute` rather than here, so a missing list gets a sentence naming the correction (2026-11-30).
       // Up to 6 only with `explore`. Without it more than 3 are refused in `execute`, as the schema did before.
       approaches: Type.Optional(
-        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { minItems: 2, maxItems: 6 }),
+        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), {
+          minItems: 2,
+          maxItems: 6,
+          description: "Required: different methods, not code styles.",
+        }),
       ),
       timeoutSec: Type.Optional(Type.Integer({ minimum: 30, maximum: 1800 })),
       applyWinner: Type.Optional(Type.Boolean()),
@@ -262,13 +260,25 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       if (!session.mayDelegate) {
         throw new Error("delegation refused: session does not hold tool:delegate");
       }
-      if (!params.explore && (params.approaches?.length ?? 0) > 3)
+      // 2026-11-30: there are no default approaches. The built-in list was three code styles (state machine,
+      // defensive boundaries, functional decomposition) handed to every task, a word counter included, so a
+      // normal tournament now needs the caller's own methods, as explore already did. Refused before any worktree.
+      // `candidates` went with the defaults: the number of approaches is the number of candidates.
+      if ((params as { candidates?: unknown }).candidates !== undefined)
+        throw new Error(
+          "Tournament refused: candidates is no longer accepted. Remove it; give one approach per candidate.",
+        );
+      if (!params.explore && !params.approaches?.length)
+        throw new Error(
+          "Tournament refused: approaches is required. Write 2 or 3 different methods for this task, one per " +
+            "candidate (different ways to solve it, not code styles), and call again. Nothing was started.",
+        );
+      if (!params.explore && params.approaches!.length > 3)
         throw new Error(
           "Tournament refused: approaches takes 2 or 3 entries. Up to 6 are accepted only with explore: true.",
         );
-      const count = params.approaches?.length ?? params.candidates ?? 2;
-      // An explore run has no default directions: the executor refuses it when the caller gave none.
-      const approaches = params.approaches ?? (params.explore ? [] : DEFAULT_APPROACHES.slice(0, count));
+      // An explore run is checked by the executor, which refuses it when the caller gave no directions.
+      const approaches = params.approaches ?? [];
       const cfg = loadEcosystemConfig();
       const timeoutSec = params.timeoutSec ?? cfg.delegation?.tournamentTimeoutSec ?? 180;
       const autoOn = Boolean((await session.autoMode?.read().catch(() => undefined))?.enabled);
