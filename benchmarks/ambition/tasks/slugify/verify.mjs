@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function expectSlugs(load, cases) {
-  const { slugify } = load("slugify.cjs");
+  // The request says "exporting slugify(title)", which reads as either a named export or the module itself;
+  // all three arms of the first core run exported the function directly, so both shapes are accepted.
+  const exported = load("slugify.cjs");
+  const slugify = typeof exported === "function" ? exported : exported?.slugify;
   assert.equal(typeof slugify, "function", "slugify.cjs must export slugify");
   for (const [title, slug] of cases) assert.equal(slugify(title), slug, `slugify(${JSON.stringify(title)})`);
 }

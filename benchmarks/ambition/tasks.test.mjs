@@ -158,12 +158,12 @@ test("the frozen task set has the pinned digest", () => {
     "public-notice": "7632c5f6d03417ac",
     retry: "a53822392b1d9f04",
     "semver-compare": "d458a2fbc3ee4471",
-    slugify: "e6e1e89ea84067b3",
+    slugify: "dca3390625fb0e42",
     "split-bill": "6781608df3a79edf",
     "user-lookup": "75f28ea76e543474",
     "wall-area": "35dcbe156eb25465",
   });
-  assert.equal(tasksDigest(tasks), "3c817bd3a948f13fbf095c01d7960e1196c5bc353cd250270bc5b7948064500b");
+  assert.equal(tasksDigest(tasks), "2b06b25a64a067ebed558cece2b0e1bb36ba7ff488dceb572cece903d8f425b3");
 });
 
 // Breaks if loadTasks stops refusing a task that would leak the harness into the workspace or that has no
