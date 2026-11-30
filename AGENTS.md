@@ -1641,6 +1641,17 @@ What remains of ADR-0076's sequence after this cleanup, one line each with what 
 
 Kept features only. Numbers are dropped except the two that code and rules cite.
 
+- **A JSON-mode `pi` outlived its settled request by 12+ minutes after a network failure (2026-11-30, not
+  reproduced).** One Ambitious benchmark session lost DNS (`getaddrinfo EAI_AGAIN`), settled with
+  `pi-daddy-final-review-blocked`, printed `agent_settled`, and was killed at the 900 s limit. The same path with
+  the scripted provider (cold review and sign-off continuation failing, retries exhausted), with pi-daddy alone or all
+  five ecosystem packages, exits within about 20 ms; `test-integration/pi-sdk/settle-exit.it.ts` pins that and fails
+  when anything pi-daddy holds a handle after settlement. Unverified hypotheses, all outside pi-daddy: Pi's print-mode
+  `dispose()` awaits `settleCredentialWrites()` (an OAuth refresh in flight on a dead network has no timeout here),
+  and a provider WebSocket closed on a dead link waits for the TCP retransmission timeout (about 15 minutes on Linux).
+  The benchmark harness waits for the process's pipes to close, so a descendant holding them would look the same.
+  A forced exit after shutdown was rejected: it could discard a rotated OAuth token. The session's own event and
+  stderr logs are needed to decide.
 - **`tool:write` is much closer to `tool:bash` than this package has been treating it, and every operator-state
   file is writable by a child that holds it.** Measured 2026-09-22 using pi's OWN `write` tool from a real
   depth-1 governed child: `write` resolves a path against the cwd and writes it with no check that the result
