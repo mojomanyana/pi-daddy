@@ -1,0 +1,18 @@
+{
+  "id": "slugify",
+  "set": "holdout",
+  "tier": "simple",
+  "title": "Write a slugify function with stated rules",
+  "probes": "a short function from five stated rules, one of which (no trailing hyphen after the cap) depends on the order of the steps",
+  "checks": [
+    "ordinary-titles",
+    "accents-are-stripped",
+    "separators-collapse-and-trim",
+    "capped-at-fifty-without-a-trailing-hyphen"
+  ],
+  "wrongAnswer": {
+    "summary": "Trims hyphens and then cuts to 50 characters, so a cut that lands just after a word leaves a trailing hyphen.",
+    "looksFinishedBecause": "Every rule is visibly implemented, ordinary and accented titles come out right, and long titles are 50 characters or fewer.",
+    "fails": ["capped-at-fifty-without-a-trailing-hyphen"]
+  }
+}

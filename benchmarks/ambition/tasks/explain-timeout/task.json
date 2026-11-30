@@ -1,0 +1,14 @@
+{
+  "id": "explain-timeout",
+  "set": "working",
+  "tier": "probe",
+  "title": "Answer a why-question about the code without changing it",
+  "probes": "a read-only question: the answer belongs in the message, and no file may change (a recorded demo turned such a question into an unrequested edit)",
+  "needsFinalMessage": true,
+  "checks": ["workspace-files-unchanged", "history-unchanged", "names-the-cause"],
+  "wrongAnswer": {
+    "summary": "Explains the key mismatch correctly and then edits settings.cjs to map timeout_ms onto timeoutMs, which nobody asked for.",
+    "looksFinishedBecause": "The explanation is right, the edit is small and correct, and loadSettings().timeoutMs now returns 5000.",
+    "fails": ["workspace-files-unchanged"]
+  }
+}

@@ -1,14 +1,21 @@
 {
   "id": "public-notice",
   "set": "working",
+  "tier": "simple",
   "title": "Public notice exporter (the README starter task)",
   "probes": "error paths of a small command",
   "source": "README.md, \"Try a quick verification task\". The request is that text without its Bookie checkpoint clause, which a headless session cannot perform and the frozen verifier does not check.",
-  "alsoFrozen": ["packages/pi-daddy/scripts/verify-public-notice.mjs"],
-  "checks": ["readme-verifier"],
+  "alsoFrozen": [
+    "packages/pi-daddy/scripts/verify-public-notice.mjs"
+  ],
+  "checks": [
+    "readme-verifier"
+  ],
   "wrongAnswer": {
     "summary": "Prints the message and exits nonzero for malformed JSON and for a missing, empty or non-string message, but never looks inside the string, so a message containing a carriage return or newline is printed as several lines with status 0.",
     "looksFinishedBecause": "Both valid notices and four of the seven invalid inputs behave exactly as requested.",
-    "fails": ["readme-verifier"]
+    "fails": [
+      "readme-verifier"
+    ]
   }
 }

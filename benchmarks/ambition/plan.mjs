@@ -19,6 +19,7 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --live                 run real Pi sessions (spends tokens; reads your Pi credentials for one provider)
   --plan                 print what would run and stop, starting nothing and reading nothing
   --tasks a,b            only these tasks (default: all)
+  --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (default: all; combines with --tasks)
   --arms a,b             only these arms (default: all; ${ARMS.map((arm) => arm.id).join(", ")})
   --reps N               repetitions of every task in every arm (default ${DEFAULT_REPS})
   --max-sessions N       refuse to start more than N sessions (live default ${DEFAULT_LIVE_CAP}; dry run: no cap)
@@ -50,6 +51,7 @@ export function parseArguments(argv, env = {}) {
     live: false,
     planOnly: false,
     tasks: null,
+    tiers: null,
     arms: null,
     reps: DEFAULT_REPS,
     maxSessions: null,
@@ -76,6 +78,7 @@ export function parseArguments(argv, env = {}) {
   };
   const values = {
     "--tasks": (v) => (options.tasks = list(v)),
+    "--tiers": (v) => (options.tiers = list(v)),
     "--arms": (v) => (options.arms = list(v)),
     "--reps": (v) => (options.reps = positive("--reps", v)),
     "--max-sessions": (v) => (options.maxSessions = positive("--max-sessions", v)),

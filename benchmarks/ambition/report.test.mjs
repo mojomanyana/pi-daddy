@@ -290,3 +290,44 @@ test("the report states its sample sizes, draws no conclusion and marks a partia
     /DRY RUN\. Synthetic numbers/,
   );
 });
+
+// Breaks if the per-tier summary pools the sets, counts an unscored session as scored, puts a task under the
+// wrong tier, stops being rendered after the main table, or invents a tier for a run recorded before tasks had one.
+test("within each set, passed / scored is summarised per arm per tier", () => {
+  const tiered = (id, set, tier) => ({ ...task(id, set), tier });
+  const sessions = [
+    session("s1", "standard", 1),
+    session("s1", "ambitious", 1, { failed: ["a"] }),
+    session("p1", "standard", 1, { failed: ["b"] }),
+    session("p1", "ambitious", 1, { unscored: "provider-error" }),
+    session("p2", "standard", 1),
+    session("p2", "ambitious", 1),
+    session("h1", "standard", 1),
+    session("h1", "ambitious", 1),
+  ];
+  const tasks = [
+    tiered("s1", "working", "simple"),
+    tiered("p1", "working", "probe"),
+    tiered("p2", "working", "probe"),
+    tiered("h1", "holdout", "simple"),
+  ];
+  const report = buildReport({ manifest: manifest(tasks, ["standard", "ambitious"], 1), sessions });
+  assert.deepEqual(report.sets.working.tiers, {
+    simple: { tasks: ["s1"], arms: { standard: { passed: 1, scored: 1 }, ambitious: { passed: 0, scored: 1 } } },
+    probe: {
+      tasks: ["p1", "p2"],
+      arms: { standard: { passed: 1, scored: 2 }, ambitious: { passed: 1, scored: 1 } },
+    },
+  });
+  assert.deepEqual(report.sets.holdout.tiers.simple.arms.ambitious, { passed: 1, scored: 1 });
+  const markdown = renderMarkdown(report);
+  const working = markdown.slice(markdown.indexOf("## Working set"), markdown.indexOf("## Holdout set"));
+  assert.ok(working.indexOf("By tier, passed / scored:") > working.indexOf("| arm | passed / scored |"));
+  assert.match(
+    working,
+    /\| arm \| simple \(1\) \| probe \(2\) \|\n\| --- \| --- \| --- \|\n\| `standard` \| 1 \/ 1 \| 1 \/ 2 \|\n\| `ambitious` \| 0 \/ 1 \| 1 \/ 1 \|/,
+  );
+
+  const old = buildReport({ manifest: manifest([task("s1", "working")], ["standard", "ambitious"], 1), sessions });
+  assert.deepEqual(Object.keys(old.sets.working.tiers), ["untiered"]);
+});

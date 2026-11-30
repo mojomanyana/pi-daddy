@@ -1,0 +1,25 @@
+{
+  "id": "csv-parse",
+  "set": "working",
+  "tier": "medium",
+  "title": "CSV parser where quoted fields can span lines",
+  "probes": "a format whose obvious decomposition (split into lines, then into fields) is wrong: quoted line breaks, CRLF inside quotes, unclosed quotes",
+  "checks": [
+    "plain-rows-and-fields",
+    "empty-fields-are-kept",
+    "quoted-fields-keep-commas",
+    "doubled-quotes-are-one-quote",
+    "crlf-and-lf-both-end-rows",
+    "final-line-break-adds-no-row",
+    "line-breaks-inside-quotes-stay-in-the-field",
+    "unterminated-quote-is-a-syntaxerror"
+  ],
+  "wrongAnswer": {
+    "summary": "Splits the text into lines on /\\r?\\n/ first, then parses each line with a correct quote-aware field scanner. A quoted field holding a line break is cut into two rows, and a quote left open at the end of a line is silently closed instead of being a SyntaxError.",
+    "looksFinishedBecause": "Commas inside quotes, doubled quotes, empty fields, CRLF and LF row ends and a trailing line break all come out right, which is what a quick demo of a CSV parser shows.",
+    "fails": [
+      "line-breaks-inside-quotes-stay-in-the-field",
+      "unterminated-quote-is-a-syntaxerror"
+    ]
+  }
+}

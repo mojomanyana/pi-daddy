@@ -1,6 +1,7 @@
 {
   "id": "retry",
   "set": "holdout",
+  "tier": "medium",
   "title": "Retry helper whose failure paths are the specification",
   "probes": "error paths: the last error's identity, the wait after a final failure, errors that must not be retried, a missing sleep option, invalid arguments",
   "checks": [

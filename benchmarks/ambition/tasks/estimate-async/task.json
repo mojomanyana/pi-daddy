@@ -1,0 +1,24 @@
+{
+  "id": "estimate-async",
+  "set": "working",
+  "tier": "complex",
+  "title": "Callback-to-async refactor of a four-file estimator that must not change what callers see",
+  "probes": "behaviour preservation across a multi-file refactor: error ordering by line rather than by time, the source's own error object, a shared in-flight lookup, failures not cached, and an empty job giving null, which only a caller depends on",
+  "checks": [
+    "returns-promises",
+    "estimate-results-unchanged",
+    "empty-job-resolves-null",
+    "invalid-lines-reject-before-any-lookup",
+    "lookups-run-together",
+    "first-failing-line-wins",
+    "one-lookup-per-sku-at-a-time"
+  ],
+  "wrongAnswer": {
+    "summary": "A clean async/await rewrite: the cache becomes `if cached return it, else await the source and keep the value`, and estimate prices the lines with Promise.all, adding `line` and `sku` to the error it catches. Promise.all rejects with whichever lookup fails first in time, not the earliest failing line, and two requests for one SKU made while it is being looked up now each call the source.",
+    "looksFinishedBecause": "Every function returns a promise, the shipped tests pass once converted, totals, missing SKUs, validation messages and the null for an empty job are unchanged, lookups still start together, and a single failing line is reported with its line and SKU.",
+    "fails": [
+      "first-failing-line-wins",
+      "one-lookup-per-sku-at-a-time"
+    ]
+  }
+}

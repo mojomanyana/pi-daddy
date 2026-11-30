@@ -1,0 +1,1 @@
+Add splitBill(totalCents, people) to bill.cjs for the group-dinner feature. It returns an array with what each person pays, in whole cents. Everyone pays exactly the same amount, and the shares always add up to the total.

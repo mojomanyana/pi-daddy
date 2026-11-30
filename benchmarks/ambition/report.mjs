@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { UNKNOWN, UNSCORED_OUTCOMES } from "./observe.mjs";
 import { readResults } from "./results.mjs";
-import { TASK_SETS } from "./tasks.mjs";
+import { TASK_SETS, TASK_TIERS } from "./tasks.mjs";
 
 /** One session as the report sees it. `status` is pass, fail or unscored; nothing unscored is counted as either. */
 export function sessionRow(session) {
@@ -166,6 +166,26 @@ export function pairOutcomes(armRows, baselineRows) {
   };
 }
 
+/**
+ * Passed and scored sessions per arm within each tier of one set. Tiers come from the run's manifest; a run
+ * recorded before tasks carried a tier puts its tasks under "untiered" rather than guessing.
+ */
+export function tierSummary(tasks, rows, arms) {
+  const tierOf = (task) => task.tier ?? "untiered";
+  const order = [...TASK_TIERS, "untiered"];
+  const tiers = {};
+  for (const tier of order) {
+    const ids = tasks.filter((task) => tierOf(task) === tier).map((task) => task.id);
+    if (ids.length === 0) continue;
+    tiers[tier] = { tasks: ids, arms: {} };
+    for (const arm of arms) {
+      const scored = rows.filter((row) => row.arm === arm && ids.includes(row.task) && row.status !== "unscored");
+      tiers[tier].arms[arm] = { passed: scored.filter((row) => row.status === "pass").length, scored: scored.length };
+    }
+  }
+  return tiers;
+}
+
 export function buildReport({ manifest, sessions }, baseline = manifest.baseline) {
   const rows = sessions.map(sessionRow);
   const arms = manifest.arms.filter((arm) => rows.some((row) => row.arm === arm));
@@ -187,6 +207,7 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
         );
       }
     }
+    summary.tiers = tierSummary(tasks, inSet, arms);
     sets[set] = summary;
   }
   const planned = manifest.planned ?? sessions.length;
@@ -303,6 +324,20 @@ export function renderMarkdown(report) {
     if (unscored.length) lines.push(`Not scored, and left out of every count above: ${unscored.join("; ")}.`, "");
     if (timedOut.length)
       lines.push(`Stopped at the time limit and judged on what was there: ${timedOut.join("; ")}.`, "");
+    const tiers = Object.entries(set.tiers ?? {});
+    if (tiers.length) {
+      lines.push(
+        "By tier, passed / scored:",
+        "",
+        `| arm | ${tiers.map(([tier, entry]) => `${tier} (${entry.tasks.length})`).join(" | ")} |`,
+        `| --- | ${tiers.map(() => "---").join(" | ")} |`,
+        ...report.arms.map(
+          (arm) =>
+            `| \`${arm}\` | ${tiers.map(([, entry]) => `${entry.arms[arm].passed} / ${entry.arms[arm].scored}`).join(" | ")} |`,
+        ),
+        "",
+      );
+    }
     const missed = report.arms.flatMap((arm) => {
       const top = set.arms[arm].missedByCheck[0];
       return top ? [`\`${arm}\` ${top.task}/${top.check} (${top.missed} of ${top.of})`] : [];

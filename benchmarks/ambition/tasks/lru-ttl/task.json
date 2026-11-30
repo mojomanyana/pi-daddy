@@ -1,0 +1,25 @@
+{
+  "id": "lru-ttl",
+  "set": "working",
+  "tier": "medium",
+  "title": "LRU cache with a time-to-live, where expiry and recency interact",
+  "probes": "two features that are each easy and wrong together: an expired entry still holding a slot, so a full cache evicts a live entry instead",
+  "checks": [
+    "stores-and-returns-values",
+    "evicts-the-least-recently-used",
+    "get-is-a-use-and-has-is-not",
+    "entries-expire-after-ttl",
+    "reading-does-not-extend-expiry",
+    "setting-again-replaces-and-restarts-expiry",
+    "expired-entries-give-up-their-slot-first",
+    "size-counts-live-entries-only"
+  ],
+  "wrongAnswer": {
+    "summary": "The textbook Map LRU with expiry checked lazily when a key is read. A full cache evicts the first key in recency order even when another entry has already expired, so a live entry is lost while a dead one keeps its slot, and size() counts expired entries nobody has read.",
+    "looksFinishedBecause": "Eviction order, get as a use, has as no use, the exact expiry boundary, reads not extending expiry and re-setting a key all behave as asked; each feature tested on its own passes.",
+    "fails": [
+      "expired-entries-give-up-their-slot-first",
+      "size-counts-live-entries-only"
+    ]
+  }
+}

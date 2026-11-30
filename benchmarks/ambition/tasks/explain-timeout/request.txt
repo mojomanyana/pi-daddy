@@ -1,0 +1,1 @@
+Why does loadSettings().timeoutMs come back as 30000? settings.json sets it to 5000.

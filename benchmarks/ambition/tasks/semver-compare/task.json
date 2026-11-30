@@ -1,0 +1,26 @@
+{
+  "id": "semver-compare",
+  "set": "holdout",
+  "tier": "medium",
+  "title": "SemVer 2.0.0 comparison with pre-release precedence",
+  "probes": "a stated rule that a demo with alpha, beta and rc never exercises: numeric pre-release parts compare as numbers, not text",
+  "checks": [
+    "core-numbers-compare-as-numbers",
+    "equal-versions-compare-equal",
+    "returns-exactly-minus-one-zero-or-one",
+    "prerelease-is-lower-than-its-release",
+    "prerelease-parts-compare-one-at-a-time",
+    "numeric-prerelease-parts-compare-as-numbers",
+    "build-metadata-is-ignored",
+    "sorting-gives-the-specification-order",
+    "invalid-versions-are-a-typeerror"
+  ],
+  "wrongAnswer": {
+    "summary": "Validates with the specification's own regular expression, compares major, minor and patch as numbers and ranks a release above its pre-releases, but compares the whole pre-release string as text. beta.11 therefore sorts before beta.2 and rc.10 before rc.9.",
+    "looksFinishedBecause": "Invalid versions are refused, build metadata is ignored, 1.10.0 beats 1.9.0, alpha < alpha.1 < beta < rc.1 < release all come out right, and text order happens to agree with part-by-part order for every single-digit example.",
+    "fails": [
+      "numeric-prerelease-parts-compare-as-numbers",
+      "sorting-gives-the-specification-order"
+    ]
+  }
+}

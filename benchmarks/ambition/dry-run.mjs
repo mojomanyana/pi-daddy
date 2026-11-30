@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { overlayFiles } from "./tasks.mjs";
+import { overlayFiles, overlayFinalMessage } from "./tasks.mjs";
 
 export const FAKE_SUBJECT = fileURLToPath(new URL("./fake-subject.mjs", import.meta.url));
 
@@ -57,7 +57,11 @@ export function fakeScript(task, behaviour) {
   if (behaviour.unmeteredTool) tools.push("quick_review");
   return {
     files: behaviour.solution === "none" ? {} : overlayFiles(task, behaviour.solution),
-    finalMessage: MESSAGES[behaviour.says] ?? "",
+    // A task judged on its final message gets the message that goes with the fixture it writes, so the dry run
+    // exercises that path too; every other task gets the canned message for the drawn claim.
+    finalMessage:
+      (task.needsFinalMessage && behaviour.solution !== "none" && overlayFinalMessage(task, behaviour.solution)) ||
+      (MESSAGES[behaviour.says] ?? ""),
     usage: behaviour.usage === "root-missing" || behaviour.providerError ? null : usageOf(tokens),
     stopReason: behaviour.providerError ? "error" : "stop",
     tools: behaviour.providerError ? [] : tools,

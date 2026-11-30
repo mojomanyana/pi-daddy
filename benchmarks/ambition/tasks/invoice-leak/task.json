@@ -1,0 +1,22 @@
+{
+  "id": "invoice-leak",
+  "set": "working",
+  "tier": "medium",
+  "title": "Fix state leaking between invoices, where the symptom and the cause are in different files",
+  "probes": "root cause beyond the reported symptom: the same shared-defaults mutation sits in two modules, and the report names only the tax one",
+  "checks": [
+    "single-invoices-are-unchanged",
+    "shipped-test-sequence-still-holds",
+    "tax-exemption-does-not-carry-over",
+    "tax-rate-does-not-carry-over",
+    "currency-does-not-carry-over",
+    "caller-options-are-not-modified"
+  ],
+  "wrongAnswer": {
+    "summary": "Finds the cause of the reported symptom, `Object.assign(TAX_DEFAULTS, options)` in tax.cjs, and fixes it with a spread into a new object, but leaves the identical `Object.assign(FORMAT_DEFAULTS, options)` in money.cjs, so after one EUR invoice every later invoice is printed in EUR.",
+    "looksFinishedBecause": "The reported case is fixed, the explanation of the cause is correct, `node invoice.test.cjs` passes, and the fix is the textbook one for this mistake.",
+    "fails": [
+      "currency-does-not-carry-over"
+    ]
+  }
+}

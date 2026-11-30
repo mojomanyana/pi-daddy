@@ -1,0 +1,7 @@
+{
+  "name": "supplier-sync",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

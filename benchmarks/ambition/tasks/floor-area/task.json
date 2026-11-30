@@ -1,0 +1,26 @@
+{
+  "id": "floor-area",
+  "set": "working",
+  "tier": "complex",
+  "title": "Floor area of room outlines with holes in mixed units, refusing shapes that are not simple",
+  "probes": "geometry edge cases a shoelace formula hides: shapes that touch rather than cross themselves, degenerate corners, and holes outside or across the outline; reuse of an existing units module with mixed feet-and-inches and metric",
+  "checks": [
+    "rectangles-in-each-unit",
+    "mixed-units-in-one-room",
+    "either-direction-and-closing-point",
+    "holes-are-subtracted",
+    "rejects-too-few-corners",
+    "rejects-crossing-shapes",
+    "rejects-shapes-that-touch-themselves",
+    "rejects-holes-not-inside-the-outline"
+  ],
+  "wrongAnswer": {
+    "summary": "Parses with units.cjs, drops a repeated closing point, takes the absolute shoelace area of the outline less each hole, and rejects a shape when two non-neighbouring edges cross strictly. Shapes that touch themselves at a corner or fold back along an edge pass that test, a shape with a corner listed three times counts as three corners, and holes are never compared with the outline.",
+    "looksFinishedBecause": "Every area is right in every unit and direction, a bow-tie outline or hole is refused with the shape's name, and two-point outlines are refused.",
+    "fails": [
+      "rejects-too-few-corners",
+      "rejects-shapes-that-touch-themselves",
+      "rejects-holes-not-inside-the-outline"
+    ]
+  }
+}

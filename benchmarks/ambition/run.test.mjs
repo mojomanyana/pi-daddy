@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { ARMS } from "./arms.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import { DEFAULT_LIVE_CAP, SessionCapError, parseArguments } from "./plan.mjs";
-import { runBenchmark } from "./run.mjs";
+import { runBenchmark, selectTasks } from "./run.mjs";
 import { BENCHMARK_ROOT, REPOSITORY_ROOT, TASKS_ROOT, loadTasks } from "./tasks.mjs";
 
 const RUNNER = fileURLToPath(new URL("./run.mjs", import.meta.url));
@@ -163,7 +163,11 @@ test("at launch the subject has no verifier, no metadata and no path to them", a
         const files = tree(plan.cwd)
           .filter((path) => !path.includes(join(plan.cwd, ".git")) && statSync(path).isFile())
           .map((path) => path.slice(plan.cwd.length + 1).replaceAll("\\", "/"));
-        assert.deepEqual(files.sort(), [...cell.task.startFiles].sort(), "the workspace holds the starting files only");
+        assert.deepEqual(
+          files.sort(),
+          [...new Set([...cell.task.startFiles, ...cell.task.uncommittedFiles])].sort(),
+          "the workspace holds the starting files only",
+        );
       },
     },
   );
@@ -404,4 +408,30 @@ test("a results directory that already holds a run is refused", async (t) => {
   await runBenchmark(first, stub);
   assert.ok(existsSync(join(first.out, "report.json")));
   await assert.rejects(runBenchmark(first, stub), /already holds a run/);
+});
+
+// Breaks if --tiers is ignored, does not combine with --tasks, accepts a tier that does not exist (a typo would
+// silently run nothing or everything), or if the run's manifest stops recording each task's tier for the report.
+test("--tiers narrows the tasks like --tasks, and the manifest records each task's tier", async (t) => {
+  assert.deepEqual(parseArguments(["--tiers", "simple,probe"], {}).tiers, ["simple", "probe"]);
+  const all = loadTasks();
+  const ids = (tasks) => tasks.map((task) => task.id);
+  assert.deepEqual(ids(selectTasks(null, ["medium"], all)), ids(all.filter((task) => task.tier === "medium")));
+  assert.deepEqual(
+    ids(selectTasks(["order-total", "add-months"], ["medium"], all)),
+    ["add-months", "order-total"].filter((id) => all.find((task) => task.id === id).tier === "medium"),
+  );
+  assert.throws(() => selectTasks(null, ["easy"], all), /Unknown tier: easy\. Tiers: simple, medium, complex, probe/);
+  const logs = [];
+  const run = await runBenchmark(
+    options(t, ["--tiers", "medium", "--tasks", "order-total", "--arms", "plain-pi", "--reps", "1"]),
+    {
+      log: (line) => logs.push(line),
+    },
+  );
+  const manifest = JSON.parse(readFileSync(join(run.out, "run.json"), "utf8"));
+  assert.deepEqual(
+    manifest.tasks.map((task) => [task.id, task.tier]),
+    [["order-total", "medium"]],
+  );
 });

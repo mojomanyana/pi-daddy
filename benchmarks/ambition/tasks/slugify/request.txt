@@ -1,0 +1,1 @@
+Write slugify.cjs exporting slugify(title) for our blog URLs: lowercase, strip accents (Café → cafe), anything that isn't a letter or digit becomes a hyphen, no double hyphens, no hyphens at either end, and cap it at 50 characters without ending on a hyphen.

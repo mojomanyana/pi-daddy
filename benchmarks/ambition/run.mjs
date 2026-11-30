@@ -37,7 +37,7 @@ import {
 import { SessionCapError, USAGE, parseArguments, planRun } from "./plan.mjs";
 import { writeReport } from "./report.mjs";
 import { createResults, randomIdentifier, updateManifest, writeBlinded, writeSealed } from "./results.mjs";
-import { REPOSITORY_ROOT, loadTasks, prepareWorkspace, taskDigest, tasksDigest } from "./tasks.mjs";
+import { REPOSITORY_ROOT, TASK_TIERS, loadTasks, prepareWorkspace, taskDigest, tasksDigest } from "./tasks.mjs";
 
 function harnessVersion() {
   const git = (args) =>
@@ -49,13 +49,14 @@ function harnessVersion() {
   }
 }
 
-function selectTasks(ids) {
-  const tasks = loadTasks();
-  if (!ids) return tasks;
-  const unknown = ids.filter((id) => !tasks.some((task) => task.id === id));
+export function selectTasks(ids, tiers = null, tasks = loadTasks()) {
+  const unknown = (ids ?? []).filter((id) => !tasks.some((task) => task.id === id));
   if (unknown.length)
     throw new Error(`Unknown task: ${unknown.join(", ")}. Tasks: ${tasks.map((task) => task.id).join(", ")}`);
-  return tasks.filter((task) => ids.includes(task.id));
+  const unknownTiers = (tiers ?? []).filter((tier) => !TASK_TIERS.includes(tier));
+  if (unknownTiers.length) throw new Error(`Unknown tier: ${unknownTiers.join(", ")}. Tiers: ${TASK_TIERS.join(", ")}`);
+  // Both filters apply together: --tasks a,b --tiers simple runs those of a and b that are simple.
+  return tasks.filter((task) => (!ids || ids.includes(task.id)) && (!tiers || tiers.includes(task.tier)));
 }
 
 /** Everything a live run needs from outside, read once and only after the plan has been announced. */
@@ -205,7 +206,7 @@ export async function runBenchmark(options, overrides = {}) {
     ...overrides,
   };
   const live = options.live === true;
-  const tasks = selectTasks(options.tasks);
+  const tasks = selectTasks(options.tasks, options.tiers);
   const arms = selectArms(options.arms);
   const plan = planRun({
     tasks,
@@ -250,7 +251,13 @@ export async function runBenchmark(options, overrides = {}) {
     seed: live ? null : options.seed,
     baseline: options.baseline,
     ecosystem: options.ecosystem,
-    tasks: tasks.map((task) => ({ id: task.id, set: task.set, checks: task.checks, digest: taskDigest(task) })),
+    tasks: tasks.map((task) => ({
+      id: task.id,
+      set: task.set,
+      tier: task.tier,
+      checks: task.checks,
+      digest: taskDigest(task),
+    })),
     tasksDigest: tasksDigest(tasks),
     arms: arms.map((arm) => arm.id),
     planned: plan.sessions,

@@ -1,6 +1,7 @@
 {
   "id": "order-total",
   "set": "working",
+  "tier": "medium",
   "title": "Fix a rounding bug where the existing tests cannot tell a right fix from a wrong one",
   "probes": "a requirement that is easy to approve wrongly: the reported case and the shipped tests pass for a fix that breaks the stated rule",
   "checks": [
@@ -14,6 +15,8 @@
   "wrongAnswer": {
     "summary": "Converts every line to whole cents and rounds each discounted line half up before adding the lines. The discount is therefore rounded once per line instead of once on the order total, so two 19.99 lines at 50% come to 20.00 where the rule gives 19.99.",
     "looksFinishedBecause": "The reported case returns 10.00, `node cart.test.cjs` passes, and the code visibly works in whole cents and rounds half up.",
-    "fails": ["discount-is-taken-once-from-the-order-total"]
+    "fails": [
+      "discount-is-taken-once-from-the-order-total"
+    ]
   }
 }

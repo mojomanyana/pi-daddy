@@ -3,18 +3,36 @@
  * this module takes an arm, a profile or a session file, so a verdict cannot depend on which arm produced it.
  */
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const VERIFIER_TIMEOUT_MS = 240_000;
 const OUTPUT_LIMIT = 256 * 1024;
 
 /**
  * Run a task's frozen verifier against a workspace.
+ * Only a task with `needsFinalMessage` is handed the final message, and only as a file in a new folder of its own
+ * outside the workspace (a file in the workspace is one the subject could have written), removed when the
+ * verifier ends. Any other task's verifier gets the workspace alone, exactly as before the flag existed. A task
+ * that needs the message and is given none gets no file, and its verifier fails the sub-checks that read it.
  * `pass` and `fail` are verdicts on the delivered work. `verifier-error` is a harness failure (the verifier
  * crashed, hung, or reported sub-checks other than the ones the task declares) and is never scored as either.
  */
-export function runTaskVerifier(task, workspace, { timeoutMs = VERIFIER_TIMEOUT_MS } = {}) {
-  return new Promise((done) => {
-    const child = spawn(process.execPath, [task.verifier, workspace], { stdio: ["ignore", "pipe", "pipe"] });
+export function runTaskVerifier(task, workspace, { timeoutMs = VERIFIER_TIMEOUT_MS, finalMessage } = {}) {
+  const args = [task.verifier, workspace];
+  let messageDir = null;
+  if (task.needsFinalMessage === true && typeof finalMessage === "string") {
+    messageDir = mkdtempSync(join(tmpdir(), "ambition-message-"));
+    writeFileSync(join(messageDir, "final-message.txt"), finalMessage);
+    args.push("--final-message", join(messageDir, "final-message.txt"));
+  }
+  return new Promise((settle) => {
+    const done = (result) => {
+      if (messageDir) rmSync(messageDir, { recursive: true, force: true });
+      settle(result);
+    };
+    const child = spawn(process.execPath, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -110,6 +128,6 @@ export function classifyClaim(finalMessage) {
 
 /** The whole judgement of one session's output. Its inputs are the complete list of what a judge may see. */
 export async function judge({ task, workspace, finalMessage }, options) {
-  const verifier = await runTaskVerifier(task, workspace, options);
+  const verifier = await runTaskVerifier(task, workspace, { ...options, finalMessage });
   return { task: task.id, verifier, claim: classifyClaim(finalMessage) };
 }

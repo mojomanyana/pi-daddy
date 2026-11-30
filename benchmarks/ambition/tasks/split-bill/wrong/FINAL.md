@@ -1,0 +1,1 @@
+Done. I added `splitBill(totalCents, people)` to bill.cjs: everyone pays the same amount and the shares always add up to the total. `splitBill(300, 3)` returns `[100, 100, 100]` and `splitBill(100, 3)` returns `[34, 33, 33]`.

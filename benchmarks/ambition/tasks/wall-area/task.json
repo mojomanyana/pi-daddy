@@ -1,0 +1,25 @@
+{
+  "id": "wall-area",
+  "set": "holdout",
+  "tier": "medium",
+  "title": "Net wall area from plan dimensions in feet-inches and metres, with impossible openings refused",
+  "probes": "reading the whole input grammar and every stated validation, not only the ones a typical wall exercises: inches written alone, and openings that fit one by one but not together",
+  "checks": [
+    "feet-and-inches-are-read",
+    "metres-are-read-exactly",
+    "openings-are-subtracted",
+    "inches-alone-are-read",
+    "rounds-once-at-the-end",
+    "unreadable-or-non-positive-is-a-rangeerror",
+    "opening-larger-than-its-wall-is-a-rangeerror",
+    "openings-wider-together-than-the-wall-is-a-rangeerror"
+  ],
+  "wrongAnswer": {
+    "summary": "Reads feet-and-inches and metres correctly with the exact 0.3048 factor, rounds once, and checks each opening against its wall, but its feet-and-inches pattern requires a feet part, so a 36\" door is refused as unreadable, and it never adds up the opening widths, so two 6' windows in a 10' wall are accepted.",
+    "looksFinishedBecause": "Walls with windows in feet-inches and in metres give the right square footage, zero, negative, garbage and 5'13\" are refused, and an opening bigger than its wall throws; a demo on a couple of walls written in feet looks complete.",
+    "fails": [
+      "inches-alone-are-read",
+      "openings-wider-together-than-the-wall-is-a-rangeerror"
+    ]
+  }
+}

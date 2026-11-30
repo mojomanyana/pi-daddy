@@ -1,0 +1,1 @@
+Add an `excited` option to greet() in greet.cjs: greet("Ana", { excited: true }) should return "Hello, Ana!" instead of "Hello, Ana.".

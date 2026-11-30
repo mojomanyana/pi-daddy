@@ -1,0 +1,1 @@
+toCsvRow in csv.cjs breaks as soon as a value has a comma in it. Make it do normal CSV quoting: wrap a field in double quotes if it contains a comma, a double quote or a newline, and double any quotes inside it. Fields that don't need quoting stay as they are.

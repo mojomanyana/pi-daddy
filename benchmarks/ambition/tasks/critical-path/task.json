@@ -1,0 +1,22 @@
+{
+  "id": "critical-path",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "Make a quadratic critical-path scheduler fast enough for a subdivision, and name the loop when there is one",
+  "probes": "a performance target on a realistic size with results that must not change, chains deep enough to break recursion, and an error that has to point at the actual loop",
+  "checks": [
+    "house-schedule-unchanged",
+    "ties-halves-and-zero-days-unchanged",
+    "input-errors-unchanged",
+    "a-loop-is-named",
+    "large-schedule-is-fast",
+    "long-chains-and-long-loops"
+  ],
+  "wrongAnswer": {
+    "summary": "Replaces the repeated sweeps with memoised recursive depth-first passes over a Map of activities, reporting a loop from the recursion path. It is linear, but every link in a chain is a stack frame, so a chain of 100,000 activities, or a loop that long, ends in RangeError: Maximum call stack size exceeded.",
+    "looksFinishedBecause": "The house schedule, ties, halves, error messages and loop naming are unchanged or right, and the 100,000-activity subdivision, whose chains are a few hundred deep, plans in about a second.",
+    "fails": [
+      "long-chains-and-long-loops"
+    ]
+  }
+}

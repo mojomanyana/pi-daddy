@@ -1,0 +1,1 @@
+page(items, 1, 10) in paginate.cjs skips the first ten items. Pages are 1-based, so page 1 should be items 0-9, page 2 items 10-19 and so on; the last page can be short and a page past the end is just empty. Can you fix it?

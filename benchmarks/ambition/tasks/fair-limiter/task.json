@@ -1,0 +1,25 @@
+{
+  "id": "fair-limiter",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "Concurrency and sliding-window rate limiter with turn-taking and cancellation, on a fake clock",
+  "probes": "concurrency, a sliding rather than fixed window, fairness across customers, and the two kinds of cancellation, all judged on an injected clock",
+  "checks": [
+    "returns-what-fn-returns",
+    "never-more-than-concurrency",
+    "starts-as-soon-as-the-window-allows",
+    "never-more-than-limit-in-any-window",
+    "customers-take-turns",
+    "abort-before-start",
+    "abort-while-running-keeps-its-place",
+    "failures-free-their-place"
+  ],
+  "wrongAnswer": {
+    "summary": "Round-robin queues per customer and correct cancellation of waiting jobs, but the start limit is a fixed window that resets `windowMs` after its first start, so a burst at the end of one window and the start of the next exceeds the limit; and a running job is raced against its signal with Promise.race, so an abort frees its place at once while fn is still running.",
+    "looksFinishedBecause": "Values and errors come back, concurrency holds, a burst of jobs starts at 0, 0, 1000, 1000, 2000 as expected, customers take turns, and both kinds of abort reject at once with the reason.",
+    "fails": [
+      "never-more-than-limit-in-any-window",
+      "abort-while-running-keeps-its-place"
+    ]
+  }
+}
