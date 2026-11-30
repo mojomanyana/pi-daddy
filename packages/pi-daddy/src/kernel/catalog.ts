@@ -30,6 +30,7 @@ import { loadWorkspaceRegistry, type WorkspaceRegistryFile } from "./workspace.t
 import { isSafeWorkspaceId } from "./capabilities.ts";
 export { explainDoubledNamespace } from "./capability-diagnostics.ts";
 import { isContextCapability } from "./context-handoff.ts";
+import { parseMcpCapability } from "./mcp.ts";
 import { piProjectDir } from "./project-paths.ts";
 
 export type CapabilityKind = "builtin" | "extension" | "skill" | "agentType" | "workspace";
@@ -251,11 +252,16 @@ export function unknownCapabilities(requested: Capability[], catalog: Catalog): 
   // `isContextCapability` is the authority and a catalog entry could only restate it less precisely. A malformed
   // `context:everything` is not exempted, so it still reaches the operator as an unknown capability rather than
   // reaching a child's grant as authority over nothing (ADR-0078).
+  // `mcp:<server>/<tool>` is exempt for the workspace reason (2026-11-30): the operator's user-level MCP file
+  // and the pin taken from it are the authority, and they are consulted where it matters, by the delivery
+  // check, which names the server and the reason. Only a WELL-FORMED id is exempt: `mcp:*`, a whole-server
+  // `mcp:docs` and any other shape stay unknown, so none of them reaches a grant as authority over nothing.
   const exempt = (c: Capability) =>
     c === WILDCARD ||
     c === AGENT_WILDCARD ||
     c === WORKSPACE_WILDCARD ||
     isContextCapability(c) ||
+    parseMcpCapability(c) !== undefined ||
     (c.startsWith("workspace:") && isSafeWorkspaceId(c.slice("workspace:".length)));
   return requested.filter((c) => !exempt(c) && !catalog.has(c)).sort();
 }

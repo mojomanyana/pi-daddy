@@ -1,6 +1,8 @@
 /** Child delivery is separate from a parent's catalog and from permission to grant a tool. */
 import { toPiToolsAllowlist, type Capability } from "./resolve.ts";
 import { refusal, type StructuredRefusal } from "./refusals.ts";
+import { isMcpCapability, mcpToolRefs } from "./mcp.ts";
+import { childMcpDeliveryRefusal, type ChildMcpFacts } from "./mcp-delivery.ts";
 import {
   isParentProxy,
   parentProxiedTools,
@@ -46,9 +48,14 @@ const governedTools = new Set([
  */
 export const OPTIONAL_RUNTIME_TOOLS: ReadonlySet<string> = new Set(["codemode", "parallel", "edit-diff"]);
 
-/** True when a capability set has no file-mutation or shell capabilities, making child `codemode` read-only safe. */
+/**
+ * True when a capability set has no file-mutation or shell capabilities, making child `codemode` read-only safe.
+ *
+ * Any `mcp:` id makes a set write-capable (2026-11-30): the server is a program Daddy does not observe, so what
+ * its tool can change is not known and is not assumed to be nothing.
+ */
 export function isReadOnlyCapabilitySet(capabilities: readonly Capability[]): boolean {
-  return !capabilities.some((c) => mutatingOrShellTools.has(c));
+  return !capabilities.some((c) => mutatingOrShellTools.has(c) || isMcpCapability(c));
 }
 export interface ChildToolSource {
   readonly name: string;
@@ -94,12 +101,22 @@ export function childToolUnavailable(tools: readonly string[], note = ""): Struc
 
 export function childToolDeliveryRefusal(
   requested: Capability[],
-  context: ParentToolFacts & { childToolSources?: readonly ChildToolSource[]; extensionPath?: string },
+  context: ParentToolFacts & {
+    childToolSources?: readonly ChildToolSource[];
+    extensionPath?: string;
+    /** MCP delivery facts (2026-11-30). Absent or not enabled means the path is closed in this session. */
+    childMcp?: ChildMcpFacts;
+    /** Whether this request names a definition; an MCP tool is never delivered to an ad hoc `tools:` list. */
+    namedDefinition?: boolean;
+  },
 ): StructuredRefusal | undefined {
   const unavailable: string[] = [];
   // An allowlisted parent-only tool is delivered by the root running it, and only when every condition holds.
   const parentRun = new Set(parentProxiedTools(requested, context).map((tool) => tool.name));
-  for (const name of toPiToolsAllowlist(requested) ?? []) {
+  // `mcp:` ids are decided on their own below. A `tool:mcp__server__tool` id still walks this loop and is
+  // never deliverable, whatever the MCP switch says: only an `mcp:` id is pinned and gated.
+  const mcpOpen = context.childMcp?.enabled === true;
+  for (const name of toPiToolsAllowlist(requested.filter((c) => !isMcpCapability(c))) ?? []) {
     // The existing narrowing guard owns wildcard refusal, not delivery classification.
     if (name === "*") continue;
     const entries = context.childToolSources?.filter((tool) => tool.name === name);
@@ -120,7 +137,15 @@ export function childToolDeliveryRefusal(
       (unobserved || source?.path === context.extensionPath);
     if (!builtin && !governed && !parentRun.has(name)) unavailable.push(name);
   }
-  if (!unavailable.length) return undefined;
+  // With the MCP path closed (the switch is not `1`, or the session is not governed) an `mcp:` id is one more
+  // tool with no child provider, named as Pi names it and refused in the words below, unchanged.
+  const closedMcp = mcpOpen ? [] : mcpToolRefs(requested).map((ref) => ref.piName);
+  if (closedMcp.length)
+    unavailable.splice(0, unavailable.length, ...[...new Set([...unavailable, ...closedMcp])].sort());
+  if (!unavailable.length)
+    return mcpOpen
+      ? childMcpDeliveryRefusal(requested, context.childMcp!, context.namedDefinition === true)
+      : undefined;
   // Said only where it is the reason: this session holds the tool because ITS parent runs it.
   const chained = unavailable.filter((name) => isParentProxy(name, context));
   // Or this root would run it, but not for a child on another (or an unknown) provider and model.

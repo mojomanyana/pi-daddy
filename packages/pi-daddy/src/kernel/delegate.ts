@@ -8,6 +8,7 @@ import { ceilingForDefinition, digestDefinition, type DefinitionDigest, type Ski
 import { assertNarrowing, type Capability, type ResolveResult, expandSubsumed, resolve } from "./resolve.ts";
 import { OPTIONAL_RUNTIME_TOOLS, childToolDeliveryRefusal, isReadOnlyCapabilitySet } from "./child-tools.ts";
 import { CROSS_MODEL_PROXIED_TOOLS, parentProxiedTools } from "./parent-tools.ts";
+import { explainMalformedMcpCapability, mcpToolRefs } from "./mcp.ts";
 import { selectedResourcePrompt } from "./selected-resources.ts";
 import { checkRoutingAuthority, checkWorkspaceWildcardRequest } from "./routing-authority.ts";
 import { DELEGATE_CAPABILITY, agentCapability, maySpawnDefinition, normaliseCapability } from "./capabilities.ts";
@@ -29,6 +30,7 @@ import {
   ENV_PARENT_ID,
   inheritableGrant,
   workspacePinEnv,
+  mcpPinEnv,
   autoModeEnv,
 } from "./propagation.ts";
 import { DELEGATE_SUBJECT, inheritApprovals, type InheritableApproval } from "./approval.ts";
@@ -328,6 +330,9 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
         .map((c) => {
           const doubled = explainDoubledNamespace(c);
           if (doubled !== null) return doubled;
+          // A malformed `mcp:` id is a statement about the grammar, not a guess at a neighbouring name.
+          const malformedMcp = explainMalformedMcpCapability(c);
+          if (malformedMcp !== null) return malformedMcp;
           const s = suggestForUnknown(c, ctx.catalog!);
           return s === null ? null : `${c} → did you mean ${s}?`;
         })
@@ -360,7 +365,12 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // it. A separate `--provider` makes Pi resolve the pair differently, so it counts as not known.
   const parentToolFacts = { ...ctx, childModel: request.provider === undefined ? request.model : undefined };
   if (authority.denied.length === 0 && authority.universal.length === 0) {
-    const unavailable = childToolDeliveryRefusal(requested, parentToolFacts);
+    // MCP tools (2026-11-30) are decided by the same call: closed, they are refused in the existing words; open,
+    // they need a named definition, a capable Pi and an unchanged pinned server.
+    const unavailable = childToolDeliveryRefusal(requested, {
+      ...parentToolFacts,
+      namedDefinition: request.agent !== undefined,
+    });
     if (unavailable) return { ...empty, requested, reason: unavailable.message, refusal: unavailable };
   }
 
@@ -471,6 +481,16 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // entrypoint, so it reads its binding before anything republishes the environment.
   const parentTools = parentProxiedTools(result.effective, parentToolFacts);
   if (parentTools.length > 0) args.splice(args.length - 1, 0, "-e", ctx.parentToolExtensionPath!);
+  // MCP tools (2026-11-30): the child loads Daddy's own MCP entrypoint, which connects only the servers this
+  // child's grant names, each exactly as pinned. Read from what the child RECEIVED, so a gate or a ceiling that
+  // removed the id also removes the entrypoint. The delivery check above already required the path to be open
+  // and the entrypoint to exist; this refuses to build a plan that names an MCP tool nothing will serve.
+  const mcpTools = mcpToolRefs(result.effective);
+  if (mcpTools.length > 0) {
+    if (ctx.childMcp?.enabled !== true || !ctx.childMcp.extensionPath)
+      throw new Error("an mcp: capability reached a plan without an open MCP path; refusing to build it");
+    args.splice(args.length - 1, 0, "-e", ctx.childMcp.extensionPath);
+  }
   const observer = canSubDelegate ? ctx.extensionPath : ctx.observerExtensionPath;
   if (observer) args.splice(args.length - 1, 0, "-e", observer);
   for (const extraExt of ctx.childExtensions ?? []) {
@@ -520,7 +540,13 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // spelled once in `childEnv` and not here is a rule that does not hold on the path a delegated child
   // actually takes. Without this a routed grandchild inherits no pin and can route nowhere — fail-closed,
   // but wrong, and silently so.
-  Object.assign(env, workspacePinEnv(ctx.workspacePin, inheritable), autoModeEnv(ctx.autoModeRef));
+  Object.assign(
+    env,
+    workspacePinEnv(ctx.workspacePin, inheritable),
+    // The MCP pin through the builder `childEnv` uses, narrowed to the servers this child's grant names.
+    mcpPinEnv(ctx.childMcp?.pin, inheritable),
+    autoModeEnv(ctx.autoModeRef),
+  );
   // Composition-supplied per-child environment (the activity timeline's observation identity today).
   // Never process-global grant state: a key in the governance namespace is a programming error in the
   // caller, refused loudly rather than letting a product widen what the child inherits.
@@ -544,6 +570,7 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
     ...(parentTools.length > 0
       ? { parentTools: parentTools.map((tool) => tool.name), parentToolModel: parentToolFacts.childModel }
       : {}),
+    ...(mcpTools.length > 0 ? { mcpTools: mcpTools.map((ref) => `mcp:${ref.server}/${ref.tool}`) } : {}),
     childId: ctx.childSpawnId,
     executionId: ctx.childExecutionId,
     taskDigest,

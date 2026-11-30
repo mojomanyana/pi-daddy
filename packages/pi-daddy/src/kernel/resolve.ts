@@ -56,6 +56,7 @@ export function expandSubsumed(grant: Capability[]): Capability[] {
 import { WILDCARD } from "./pi-tools.ts";
 import { isWellFormedCapability } from "./capabilities.ts";
 import { CONTEXT_SUBSUMPTION } from "./context-handoff.ts";
+import { MCP_GATE_MARKER, isMcpCapability, mcpToolRefs, parseMcpCapability } from "./mcp.ts";
 
 /**
  * "Any definition" — ADR-0023, and one of two wildcards this module understands.
@@ -160,12 +161,20 @@ export function resolve(input: ResolveInput): ResolveResult {
   // which is how `agent:x,tool:bash` got admitted and then split into two capabilities in the child.
   // Landing in `denied` is the right outcome rather than a throw: it fails closed AND records an
   // escalation attempt, so the ledger shows the attempt instead of a clean line.
+  //
+  // **An `mcp:` id is covered only by an EXACT hold, and that is the attenuation rule for MCP tools** (decision
+  // of 2026-11-30). `tool:*` is deliberately not consulted: a wildcard root holds it by default, so letting it
+  // cover this namespace would make every MCP tool the operator ever configured grantable in a session that
+  // named none. Nothing subsumes one either, so `held` is read, not the expanded set. A malformed id (the
+  // marker `mcp:*`, a whole-server id) is never covered, even when a grant spells it.
   const covered = (c: Capability): boolean =>
     isWellFormedCapability(c) &&
-    (parent.has(c) ||
-      anyCapability ||
-      (anyDefinition && c.startsWith("agent:")) ||
-      (anyWorkspace && c.startsWith("workspace:")));
+    (isMcpCapability(c)
+      ? held.has(c) && parseMcpCapability(c) !== undefined
+      : parent.has(c) ||
+        anyCapability ||
+        (anyDefinition && c.startsWith("agent:")) ||
+        (anyWorkspace && c.startsWith("workspace:")));
 
   const ceiling = input.ceiling === undefined ? null : new Set(input.ceiling);
   const gated = new Set(input.gated ?? []);
@@ -189,6 +198,8 @@ export function resolve(input: ResolveInput): ResolveResult {
    */
   const isGated = (c: Capability): boolean => {
     if (gated.has(c)) return true;
+    // `mcp:*` in a gate list means every `mcp:` id. It is a marker for this line only and never a capability.
+    if (isMcpCapability(c) && gated.has(MCP_GATE_MARKER)) return true;
     if (input.subsumption === false) return false;
     return (SUBSUMPTION[c] ?? []).some((implied) => gated.has(implied));
   };
@@ -256,7 +267,10 @@ export function toPiToolsAllowlist(effective: Capability[]): string[] | null {
     .filter((c) => c.startsWith("tool:") || c.startsWith("ext:"))
     // `tool:read` -> `read`; `ext:pkg/web_search` -> `web_search` (pi matches on bare tool name)
     .map((c) => (c.startsWith("tool:") ? c.slice(5) : c.slice(c.lastIndexOf("/") + 1)))
-    .filter((n) => n.length > 0);
+    .filter((n) => n.length > 0)
+    // `mcp:docs/search` -> `mcp__docs__search`, the exact name Pi registers. Never a pattern: the grammar has no
+    // `*`, and Pi reads an entry containing one as a pattern over every MCP tool in the process.
+    .concat(mcpToolRefs(effective).map((ref) => ref.piName));
   const deduped = [...new Set(names)].sort();
   return deduped.length > 0 ? deduped : null;
 }

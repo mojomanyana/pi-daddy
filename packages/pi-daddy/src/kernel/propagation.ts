@@ -27,6 +27,9 @@
 
 import { ENV_AUTO_MODE, ENV_AUTO_MODE_REF, ENV_PUBLIC_EVIDENCE_DIR } from "./env-names.ts";
 import { ENV_PROXIED_TOOLS, ENV_PROXIED_TOOLS_KEY } from "./env-names.ts";
+import { ENV_MCP_PIN } from "./env-names.ts";
+import { MCP_GATE_MARKER } from "./mcp.ts";
+import { attenuateMcpPin, formatMcpPin, type McpPins } from "./mcp-pin.ts";
 import { ENV_WORK_MODE } from "./env-names.ts";
 import type { AutoModeRef } from "./auto-mode.ts";
 import type { Capability } from "./resolve.ts";
@@ -124,6 +127,9 @@ export const GRANT_ENV_KEYS = [
   // ask the root to run a tool its own grant never named, so both are stripped and re-supplied per child.
   ENV_PROXIED_TOOLS,
   ENV_PROXIED_TOOLS_KEY,
+  // The MCP identity pin (2026-11-30), for the workspace pin's reason: a child that kept its parent's
+  // unnarrowed pin could start a server its own grant never named.
+  ENV_MCP_PIN,
   // Telemetry SSH access belongs only to the owning dashboard session, never a delegated child.
   ENV_LLM_TELEMETRY_SSH_TARGET,
   ENV_LLM_TELEMETRY_SSH_IDENTITY,
@@ -276,8 +282,15 @@ export const DEFAULT_GATED: Capability[] = ["tool:bash", "context:fork", "tool:w
  * only way to turn the default off — without it, someone who wants no gates would have to stop governing
  * altogether, which is strictly worse than the thing they were trying to avoid.
  */
-export function gatedFromEnv(raw: string | undefined): Capability[] {
-  if (raw === undefined) return [...DEFAULT_GATED];
+/**
+ * **`childMcp` adds the marker `mcp:*` to the DEFAULT list only** (decision of 2026-11-30), so a session that
+ * opened the MCP path asks a human before any `mcp:` id is handed down. It is added here and not to
+ * `DEFAULT_GATED`: the gate list is part of every stable operation's request digest, and changing the constant
+ * would change those digests in sessions that never use MCP. An explicit list is the operator's and is returned
+ * as written, so one without the marker leaves MCP ungated; the root session reports that at start.
+ */
+export function gatedFromEnv(raw: string | undefined, childMcp = false): Capability[] {
+  if (raw === undefined) return childMcp ? [...DEFAULT_GATED, MCP_GATE_MARKER] : [...DEFAULT_GATED];
   return parseList(raw);
 }
 
@@ -293,6 +306,8 @@ export interface ChildEnvInput {
    * child then inherits no pin and can route nowhere — which is the fail-closed direction.
    */
   workspacePin?: WorkspacePins;
+  /** This session's MCP identity pin (2026-11-30), narrowed by `mcpPinEnv` to the servers the child's grant names. */
+  mcpPin?: McpPins;
   /** Stable identity shared by this root session and every descendant. */
   episodeId?: string;
   /** This session's depth; children are one deeper. */
@@ -380,8 +395,25 @@ export function childEnv(input: ChildEnvInput): Record<string, string> {
   // `ENV_APPROVED` is: an omitted key does not overwrite, so a child would inherit the PARENT's unnarrowed pin
   // through the process-global publication path. An empty value parses back as "a pin was established and you
   // got nothing from it", which refuses at routing with a different message from "no pin exists".
-  Object.assign(env, workspacePinEnv(input.workspacePin, inheritable), autoModeEnv(input.autoModeRef));
+  Object.assign(
+    env,
+    workspacePinEnv(input.workspacePin, inheritable),
+    mcpPinEnv(input.mcpPin, inheritable),
+    autoModeEnv(input.autoModeRef),
+  );
   return env;
+}
+
+/**
+ * The MCP-pin half of a child's environment (2026-11-30), spelled ONCE for both spawn paths, for the reason
+ * `workspacePinEnv` records below: `childEnv` and `delegate.ts` each build a child's environment, and a rule
+ * written into one of them does not hold on the other.
+ *
+ * Written even when it narrows to nothing and omitted only when this session holds no pin at all. Empty reads
+ * back as "a pin exists and you got none of it", and every server then refuses for having no entry.
+ */
+export function mcpPinEnv(pins: McpPins | undefined, inheritable: readonly Capability[]): Record<string, string> {
+  return pins === undefined ? {} : { [ENV_MCP_PIN]: formatMcpPin(attenuateMcpPin(pins, inheritable)) };
 }
 
 /**

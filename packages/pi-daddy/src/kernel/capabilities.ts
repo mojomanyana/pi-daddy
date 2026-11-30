@@ -15,6 +15,7 @@
 import { AGENT_WILDCARD, WORKSPACE_WILDCARD, type Capability } from "./resolve.ts";
 import { WILDCARD } from "./pi-tools.ts";
 import { isContextCapability } from "./context-handoff.ts";
+import { isMcpCapability, parseMcpCapability } from "./mcp.ts";
 import { GovernanceRefusal, refusal } from "./refusals.ts";
 
 /** The capability that authorises spawning a definition (ADR-0017). `tool:*` satisfies any of them. */
@@ -61,8 +62,20 @@ export const DELEGATE_CAPABILITY: Capability = "tool:delegate";
  * to prevent.
  *
  * The README's grammar section is the prose statement of the same list and is kept in step with it.
+ *
+ * **`mcp:` is LAST, and its position is part of the published ledger contract** (decision of 2026-11-30). The
+ * contract's capability pattern is generated from this list in this order, and the skill-harness reader that
+ * vendors the contract carries the same alternation; appending keeps every earlier alternative where it was.
  */
-export const CAPABILITY_NAMESPACE_PREFIXES = ["tool:", "ext:", "skill:", "agent:", "workspace:", "context:"] as const;
+export const CAPABILITY_NAMESPACE_PREFIXES = [
+  "tool:",
+  "ext:",
+  "skill:",
+  "agent:",
+  "workspace:",
+  "context:",
+  "mcp:",
+] as const;
 
 /** Accept `read` or `tool:read` or `ext:pkg/tool` and normalise to a capability id. */
 export function normaliseCapability(raw: string): Capability {
@@ -183,6 +196,10 @@ export function isSafeCapability(id: Capability): boolean {
   // are fine. **The boundary that GENERATES grants could not emit the id shape the release advertises**, so
   // the migration path for a breaking change was closed by the commit that documented it as open.
   if (id.startsWith("workspace:")) return isSafeWorkspaceId(id.slice("workspace:".length));
+  // `mcp:<server>/<tool>` has its own grammar for the same reason `workspace:` does: its tail carries a slash,
+  // which `segment` refuses. The grammar is `parseMcpCapability`'s and nothing looser, so the marker `mcp:*`
+  // and a whole-server `mcp:docs` are refused at the boundary that GENERATES grants.
+  if (isMcpCapability(id)) return parseMcpCapability(id) !== undefined;
   return (
     new RegExp(`^(tool|skill|agent):${segment}$`).test(id) ||
     // ADR-0078. The tail is a closed vocabulary rather than a name, so the grammar names it exactly: an id like

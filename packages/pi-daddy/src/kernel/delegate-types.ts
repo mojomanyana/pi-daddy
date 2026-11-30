@@ -102,6 +102,13 @@ export interface DelegationContext {
    */
   rootModel?: import("./parent-tools.ts").ModelRef | "preview";
   /**
+   * MCP delivery facts (decision of 2026-11-30), as the composition layer observed them: whether the operator's
+   * switch and governance leave the path open here, Daddy's child-side entrypoint, whether this Pi can connect a
+   * chosen subset of servers, this session's identity pin, and the configuration files as they are now. Absent
+   * means the path is closed, and an `mcp:` id is then refused in the 2026-11-13 words.
+   */
+  childMcp?: import("./mcp-delivery.ts").ChildMcpFacts;
+  /**
    * Extra per-child environment supplied by the composition layer (today: the activity timeline's local
    * observation identity). Evaluated once the child's execution id is known. The kernel refuses any key in
    * the `PI_DADDY_` namespace, so nothing supplied here can widen a grant, a depth or an approval
@@ -240,6 +247,13 @@ export interface Delegation {
    * planned. The root compares it with its model again at launch and at every call.
    */
   parentToolModel?: string;
+  /**
+   * `mcp:` ids this child was actually given (decision of 2026-11-30), each one tool of one pinned server.
+   *
+   * Carried on the plan so the caller can show and record what the child may start. Absent means the child loads
+   * no MCP entrypoint and its arguments and environment are what they always were.
+   */
+  mcpTools?: string[];
   /** Optional attached Scout brief SHA-256 hashes authorized for this assigned specialist. */
   attachedBriefSha256?: readonly string[];
   /** Resolved specialist role name (when spawning an operator-authored definition). */

@@ -10,6 +10,7 @@
  */
 
 import { WILDCARD } from "./pi-tools.ts";
+import { isMcpCapability } from "./mcp.ts";
 import type { Capability, ResolveResult } from "./resolve.ts";
 import { approvalBindingsEqual, type ApprovalBinding } from "./correlation.ts";
 
@@ -88,8 +89,11 @@ export function shouldSeekApproval(result: ResolveResult | undefined): boolean {
  * form, where the original reasoning stands untouched: the only things naming that child are the task and
  * the tool list, both model-chosen, and a key the model controls is not a key.
  */
-export function offeredScopes(path: ApprovalPath): ApprovalScope[] {
-  return path === "definition" ? ["once", "session", "always"] : ["once", "session"];
+export function offeredScopes(path: ApprovalPath, capabilities: readonly Capability[] = []): ApprovalScope[] {
+  const scopes: ApprovalScope[] = path === "definition" ? ["once", "session", "always"] : ["once", "session"];
+  // An `mcp:` id is never offered `always` (2026-11-30). The yes was given about a server as one root session
+  // pinned it; a persisted yes would outlive that pin and cover whatever the name means in a later session.
+  return capabilities.some(isMcpCapability) ? scopes.filter((scope) => scope !== "always") : scopes;
 }
 
 /**
@@ -373,7 +377,9 @@ export function resolveApprovals(input: ResolveApprovalsInput): ResolveApprovals
     const inheritedApplies = expected === undefined && inherited.has(key);
     const legacySessionApplies = expected === undefined && input.sessionApprovals.has(key);
     const boundSessionApplies = expected !== undefined && approvalBindingsEqual(sessionBinding, expected);
+    // A persisted entry never answers for an `mcp:` id, whoever wrote it: see `offeredScopes`.
     const persistedApplies =
+      !isMcpCapability(capability) &&
       persisted !== undefined &&
       (expected === undefined ? persisted.binding === undefined : approvalBindingsEqual(persisted.binding, expected));
 
