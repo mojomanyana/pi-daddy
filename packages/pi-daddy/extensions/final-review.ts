@@ -4,7 +4,13 @@ import { completelyReadFiles, finalReviewFiles } from "./final-review-files.ts";
 import { capturedFileReads, capturedFinalSession } from "../src/executors/child-final.ts";
 import type { Capability } from "../src/kernel/resolve.ts";
 import type { DelegationOutcome } from "./execute-child.ts";
-import { reviewCandidateBase, reviewCandidateIdentity, reviewCandidateObservation } from "./review-candidate.ts";
+import {
+  reviewCandidateBase,
+  reviewCandidateCommit,
+  reviewCandidateIdentity,
+  reviewCandidateObservation,
+  reviewCandidatePaths,
+} from "./review-candidate.ts";
 import type { GrantsSession } from "./session.ts";
 
 const MAX_CONTINUATIONS = 3;
@@ -32,6 +38,7 @@ interface ReviewReceipt {
 interface ReviewedRequest {
   cwd: string;
   base?: string;
+  head?: string;
   applicable: boolean;
   epoch: number;
   continuations: number;
@@ -52,6 +59,7 @@ export function beginReviewedRequest(session: GrantsSession, cwd: string): void 
   requests.set(session, {
     cwd: canonical(cwd) ?? cwd,
     base: reviewCandidateBase(cwd),
+    head: reviewCandidateCommit(cwd),
     applicable: false,
     epoch: 0,
     continuations: 0,
@@ -167,6 +175,17 @@ export function startIndependentReview(
   };
 }
 
+/**
+ * Sign-off gates a delivery. Nothing was delivered only when the start tree and commit were both pinned, HEAD still
+ * names that commit, and no file differs from the start tree in content or mode, exists anew, or is gone.
+ * Anything that cannot be established counts as a delivery.
+ */
+function deliveredNothing(request: ReviewedRequest): boolean {
+  if (!request.base || !request.head || reviewCandidateCommit(request.cwd) !== request.head) return false;
+  const files = reviewCandidatePaths(request.cwd, request.base);
+  return Boolean(files && !files.present.length && !files.deleted.length);
+}
+
 export function settleReviewedRequest(
   session: GrantsSession,
   event: AgentBeforeSettleEvent,
@@ -174,6 +193,8 @@ export function settleReviewedRequest(
 ): AgentBeforeSettleEventResult | undefined {
   const request = requests.get(session);
   if (!request?.applicable || event.continue) return;
+  // A review of an untouched checkout is that request's answer, not a sign-off obligation.
+  if (deliveredNothing(request)) return;
   const entries = event.entries ?? [];
   const candidate = reviewCandidateIdentity(request.cwd);
   const receipt = request.receipt;

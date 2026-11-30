@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { registerWorkMode } from "../extensions/work-mode.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { randomUUID } from "node:crypto";
@@ -172,6 +172,7 @@ test("failed, reused and out-of-scope reviews cannot clear a bounded, operator-v
     foreign = await checkout(),
     session = owner();
   beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
   noteReviewRequest(session, "review", foreign);
   assert.equal(settleReviewedRequest(session, boundary), undefined);
   noteReviewRequest(session, "review", cwd);
@@ -252,6 +253,7 @@ test("terminal evaluation and stale review persist together and plain print fail
     return true;
   });
   beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
   noteReviewRequest(session, "review", cwd);
   assert.equal(typeOf(await settle(ev, ctx)), "pi-daddy-final-review");
   const assignment = finalReviewAssignment(session, "review", cwd)!;
@@ -346,4 +348,47 @@ test("native shorthand never certifies a different literal path, even when both 
   await writeFile(join(cwd, "two\u00a0words"), "same");
   await writeFile(join(cwd, "two words"), "same");
   assert.deepEqual([...capture("two\u00a0words", "same")], []);
+});
+
+// Breaks if settleReviewedRequest stops returning early for a request that delivered nothing (deliveredNothing in
+// extensions/final-review.ts), or if that check ignores any one kind of delivery: an edited, new, deleted or
+// re-moded file, or a commit that moves HEAD without changing the tree.
+test("sign-off gates only a delivery: an unchanged checkout settles normally, every kind of change still holds", async () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args], { cwd });
+  const armed = async () => {
+    const cwd = await checkout(),
+      session = owner();
+    beginReviewedRequest(session, cwd);
+    noteReviewRequest(session, "review", cwd);
+    return { cwd, session };
+  };
+  const quiet = await armed();
+  assert.equal(settleReviewedRequest(quiet.session, boundary), undefined, "a read-only question needs no sign-off");
+  assert.equal(settleReviewedRequest(quiet.session, boundary, "terminal"), undefined, "nor beside a terminal blocker");
+  assert.equal(finalReviewAssignment(quiet.session, "review", quiet.cwd), undefined, "and starts no continuation");
+  const changes: [string, (cwd: string) => Promise<unknown> | unknown][] = [
+    ["edited", (cwd) => writeFile(join(cwd, "app"), "after")],
+    ["new", (cwd) => writeFile(join(cwd, "added"), "x")],
+    ["deleted", (cwd) => git(cwd, "rm", "-q", "app")],
+    ["re-moded", (cwd) => chmod(join(cwd, "app"), 0o755)],
+    ["empty commit", (cwd) => git(cwd, "commit", "-q", "--allow-empty", "-m", "empty")],
+    ["edit committed", async (cwd) => (await writeFile(join(cwd, "app"), "after"), git(cwd, "commit", "-qam", "edit"))],
+  ];
+  for (const [label, change] of changes) {
+    const { cwd, session } = await armed();
+    await change(cwd);
+    assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review", label);
+    assert.equal(
+      typeOf(settleReviewedRequest(session, boundary, "terminal")),
+      "pi-daddy-final-review-blocked",
+      label + " beside a terminal blocker",
+    );
+  }
+  // A checkout whose start tree cannot be pinned is never treated as unchanged.
+  const bare = await tempDir("final-review-nogit-"),
+    session = owner();
+  beginReviewedRequest(session, bare);
+  noteReviewRequest(session, "review", bare);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-blocked");
 });

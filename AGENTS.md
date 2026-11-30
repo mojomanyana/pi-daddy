@@ -235,6 +235,26 @@ with no inventory or no entrypoint, and every third-party tool stay unknown. The
 depth is refused a delegation tool it cannot use (it is granted and its own calls refuse, as before), and no model
 was run. Forced by `test/governed-tool-catalog.test.ts`.
 
+### 2026-11-30 — Final sign-off gates a delivery, not a review
+
+**Rule.** At settlement, an armed final sign-off is not required, and starts no continuation, when the request
+delivered nothing: the request-start tree and commit were both pinned, `HEAD` still names that commit, and no file is
+new, deleted, or different in content or mode from the start tree. The request then settles as if sign-off had never
+been armed, including beside a terminal Skill Harness blocker. Every other case keeps the 2026-11-28 behaviour
+unchanged.
+
+**What forces it.** The recorded 2026-11-30 governance demo: a question about permissions ran a read-only `review`
+in the root checkout, which armed sign-off; the untouched checkout then got a final review, a `VERDICT: FAIL` on a
+pre-existing bug, and a continuation that edited `wordfreq.mjs`. A question became an unrequested code change.
+`test/final-review.test.ts` "sign-off gates only a delivery" forces the unchanged case and each delivery kind (edited,
+new, deleted, re-moded file, empty commit, committed edit) plus the unpinnable checkout.
+
+**What it does not establish.** Changes are measured against the start tree, not the start working copy, so a checkout
+that was already dirty still counts as a delivery. A change made and fully reverted within the request counts as no
+delivery. A sign-off `VERDICT: FAIL` on a real delivery still pushes a continuation even when its findings concern code
+outside the change: findings are free text Daddy cannot attribute to paths, and a delivery can break through code it
+did not touch, so narrowing that would weaken the gate. Arming itself is unchanged.
+
 ### 2026-11-30 — A governed child can be given one tool of one MCP server, behind a switch
 
 **This is a new path for authority.** A governed child otherwise loads native Pi tools and Daddy's own entrypoints.
