@@ -238,6 +238,30 @@ snapshot covers the repository containing `cwd` only (other roots of a multi-rep
 and `quick_review` is unchanged because it reads named files, not a diff. This also retires the "already dirty
 checkout counts as a delivery" gap of the 2026-11-30 sign-off entry below whenever a snapshot exists.
 
+### 2026-11-30 — Two review rounds per request, and sign-off re-checks only the fix
+
+The rule: in Standard and Ambitious, an owning parent's root request allows two review rounds
+(`src/kernel/work-mode.ts`). A round is one call that starts review work: `delegate`, `delegate_all` or
+`delegate_chain` naming `review`, `review-perf` or `review-security`, or `quick_review` in the review role; parallel
+reviewers in one call are one round; the automatic cold review is a round and does not run once two have. The
+`tool_call` hook in `extensions/work-mode.ts` refuses a third with a reason asking to fix only verified blockers, rerun
+the tests and report the rest. The Ambitious size bound applies as well (small: none; medium: two children in all).
+Final sign-off is not a round and keeps its own bound, two verdicts per request
+(`extensions/final-review.ts`): when a complete, fully read sign-off review returns `VERDICT: FAIL`, Daddy keeps the
+tree it reviewed and its findings, and the next assignment is a fix check over the files changed since, told not to
+raise findings about unchanged code. After two verdicts without a current pass, a review `delegate` is refused and the
+request settles BLOCKED instead of holding again. Failed, partial or unverifiable review attempts do not count, and the
+three-continuation limit still bounds holds. Governance stays fail-closed: nothing is accepted without a passing
+verdict on the current candidate. What forces it: five 2026-11-30 benchmark sessions (critical-path, fair-limiter, floor-area
+twice, wall-area; two Standard, three Ambitious) passed every hidden check but hit the 900 s limit in review, fix and
+review cycles of 3 to 6 review delegates or 2 to 3 `quick_review`s with one sign-off hold each, every review finding
+something new after the previous fix. Nothing bounded those rounds: the sign-off asked for a complete review again
+after every change, and voluntary reviews were bounded only by the Ambitious size (not at large, not in Standard). Pinned by `test/work-mode-effort.test.ts` and `test/final-review.test.ts`.
+Not established: that the sessions now finish inside the limit or keep their quality (no live run, and the run's logs
+were not available here); a sign-off whose fix check still fails now ends BLOCKED where a third full review might have
+passed; the fix check trusts that the complete review listed every blocker it saw; children's own reviews are not
+counted.
+
 ### 2026-11-30 — Delegation tool text is measured from the captured request and kept under ceilings
 
 The rule: the per-item copies of `delegate`'s fields in `delegate_all` children and `delegate_chain` steps carry the

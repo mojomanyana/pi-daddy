@@ -12,6 +12,8 @@ import { completelyReadFiles, finalReviewFiles } from "../extensions/final-revie
 import {
   beginReviewedRequest,
   finalReviewAssignment,
+  finalReviewHold,
+  finalReviewTask,
   forgetReviewedRequest,
   noteReviewRequest,
   recordColdReviewBlocker,
@@ -163,7 +165,18 @@ test("only a fully observed dedicated reviewer binds a pass, and later edits or 
   const afterCold = start();
   recordColdReviewBlocker(session);
   afterCold.finish(await nativeOutcome(cwd, ["app", "test"]));
-  assert.ok(assignment(), "a late return cannot clear a blocker recorded since dispatch");
+  // The superseded verdict issues no receipt. It was this request's second complete sign-off review, so the hold is
+  // spent and settles blocked instead of asking for a third.
+  assert.equal(finalReviewHold(session, cwd), "spent");
+  assert.equal(assignment(), undefined);
+  assert.equal(
+    typeOf(settleReviewedRequest(session, boundary)),
+    "pi-daddy-final-review-blocked",
+    "a late return cannot clear a blocker recorded since dispatch",
+  );
+  beginReviewedRequest(session, cwd);
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
   start().finish(await nativeOutcome(cwd, ["app", "test"]));
   assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
 });
@@ -391,4 +404,55 @@ test("sign-off gates only a delivery: an unchanged checkout settles normally, ev
   beginReviewedRequest(session, bare);
   noteReviewRequest(session, "review", bare);
   assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-blocked");
+});
+
+// Breaks if startIndependentReview stops recording a complete FAIL as findings (the next assignment would again ask
+// for a complete review, the loop the 2026-11-30 benchmark timed out in), if finalReviewAssignment stops basing a fix
+// check on the tree that review saw, or if settleReviewedRequest stops blocking once MAX_SIGNOFF_REVIEWS have run.
+test("after a complete sign-off review reports blockers, one more review checks only the fix, then the hold is spent", async () => {
+  const fixture = async () => {
+    const cwd = await checkout(),
+      session = owner();
+    await writeFile(join(cwd, "lib"), "library");
+    execFileSync("git", ["add", "lib"], { cwd });
+    execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "lib"], { cwd });
+    beginReviewedRequest(session, cwd);
+    await writeFile(join(cwd, "app"), "delivered");
+    await writeFile(join(cwd, "lib"), "library changed");
+    noteReviewRequest(session, "review", cwd);
+    assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+    const review = async (paths: string[], verdict: string) => {
+      const assignment = finalReviewAssignment(session, "review", cwd)!;
+      const run = startIndependentReview(session, "review", cwd, ["tool:read"], "signoff", assignment)!;
+      run.finish(await nativeOutcome(cwd, paths, verdict));
+      return assignment;
+    };
+    return { cwd, session, review };
+  };
+  const failing = "VERDICT: FAIL\n- [BLOCKER] app: empty input crashes";
+  const { cwd, session, review } = await fixture();
+  const complete = await review(["app", "lib"], failing);
+  assert.equal(complete.fixCheck, undefined, "the first sign-off review is complete");
+  assert.deepEqual(JSON.parse(complete.files!.material).readInFull, ["app", "lib"]);
+  assert.equal(finalReviewHold(session, cwd), "open");
+  await writeFile(join(cwd, "app"), "delivered and fixed");
+  const fix = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(fix.fixCheck, failing, "the fix check carries the blockers it must verify");
+  assert.deepEqual(JSON.parse(fix.files!.material).readInFull, ["app"], "and covers only what changed since");
+  assert.match(
+    finalReviewTask(fix),
+    /FIX CHECK[\s\S]*Do not raise findings about code that did not change[\s\S]*empty input/,
+  );
+  await review(["app"], failing);
+  assert.equal(finalReviewHold(session, cwd), "spent");
+  assert.equal(finalReviewAssignment(session, "review", cwd), undefined);
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked", "no third sign-off review is asked for");
+  assert.match((blocked?.entries?.at(-1) as { content: string }).content, /all 2 sign-off reviews/);
+  // The fix check can pass the request.
+  const second = await fixture();
+  await second.review(["app", "lib"], failing);
+  await writeFile(join(second.cwd, "app"), "delivered and fixed");
+  await second.review(["app"], "VERDICT: PASS");
+  assert.equal(typeOf(settleReviewedRequest(second.session, boundary)), "pi-daddy-final-review-passed");
 });

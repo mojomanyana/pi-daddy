@@ -88,6 +88,34 @@ export function delegationUnits(toolName: string, input: unknown): number | unde
   return undefined;
 }
 
+/** Review rounds per root request in either mode, counting the automatic cold review. */
+export const MAX_REVIEW_ROUNDS = 2;
+const REVIEW_AGENTS = new Set(["review", "review-perf", "review-security"]);
+
+/**
+ * Whether a tool call starts a review round: a `delegate` to a review definition, a `delegate_all` or `delegate_chain`
+ * with one (parallel reviewers are one round), or `quick_review` in its review role.
+ */
+export function startsReviewRound(toolName: string, input: unknown): boolean {
+  const args = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const reviews = (item: unknown) =>
+    Boolean(item && typeof item === "object" && REVIEW_AGENTS.has(String((item as { agent?: unknown }).agent)));
+  if (toolName === "delegate") return reviews(args);
+  if (toolName === "delegate_all") return Array.isArray(args.children) && args.children.some(reviews);
+  if (toolName === "delegate_chain") return Array.isArray(args.steps) && args.steps.some(reviews);
+  if (toolName === "quick_review") return args.role === "review";
+  return false;
+}
+
+export function reviewRoundRefusal(toolName: string, used: number): string {
+  return (
+    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"} and allows ` +
+    `${MAX_REVIEW_ROUNDS} (the automatic review counts as one). Do not start another review. Fix only the verified ` +
+    "blockers the last review reported, rerun the affected tests, and list its remaining findings in your final " +
+    "reply. A final sign-off review that Daddy asks for is still allowed."
+  );
+}
+
 /** Ambitious per-request effort bound. Returns a refusal reason, or undefined when the call may run. */
 export function ambitiousEffortRefusal(
   size: TaskSize | undefined,
@@ -131,7 +159,8 @@ export function workModeGuidance(value: WorkModeSelection | undefined, role: "pa
         "a shared boundary, or depth the user asked for). Small: edit directly and run the covering test once, " +
         "with no skill file or delegation. Medium: one skill, at most one review. A question needs no size. " +
         "Delegation follows the stated size: none at small, two children at medium or unsized, tournaments only at " +
-        "large; a requested final sign-off review is always allowed.",
+        "large; a requested final sign-off review is always allowed. At most two review rounds run per request: " +
+        "after a review, fix its blockers, rerun the tests and report the rest instead of reviewing again.",
     );
   if (selected.length === 0) {
     lines.push(

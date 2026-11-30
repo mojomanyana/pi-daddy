@@ -17,6 +17,7 @@ import {
   ambitiousEffortRefusal,
   delegationUnits,
   standardWorkMode,
+  startsReviewRound,
   statedTaskSize,
   workModeGuidance,
 } from "../src/kernel/work-mode.ts";
@@ -235,4 +236,97 @@ test("a pending final sign-off review is allowed and uncounted at any stated siz
   assert.equal(call("delegate", { agent: "review" }), undefined, "and is not counted against the size");
   assert.equal(call("delegate", { agent: "build" })?.block, true, "other children stay bounded");
   assert.equal(call("delegate", { agent: "review", workspace: "elsewhere" })?.block, true, "only the checkout review");
+  // Standard: two review rounds spent still leave the requested sign-off review allowed.
+  setWorkMode(f.session, standardWorkMode(), "session");
+  f.hooks.get("before_agent_start")!({ prompt: "Fix the app", systemPromptOptions: { sections: {} } }, ctx);
+  await writeFile(join(cwd, "app"), "after again");
+  assert.equal(call("quick_review", { role: "review" }), undefined);
+  assert.equal(call("quick_review", { role: "review" }), undefined);
+  assert.equal(call("quick_review", { role: "review" })?.block, true, "rounds spent");
+  noteReviewRequest(f.session, "review", cwd);
+  settleReviewedRequest(f.session, {
+    outcome: "completed",
+    entries: [],
+    continue: false,
+  } as unknown as AgentBeforeSettleEvent);
+  assert.equal(call("delegate", { agent: "review" }), undefined, "the sign-off review is not a round");
+});
+
+// Breaks if startsReviewRound stops recognising a review call, or counts parallel reviewers as separate rounds.
+test("startsReviewRound counts one round per review call, parallel reviewers included", () => {
+  assert.equal(startsReviewRound("delegate", { agent: "review" }), true);
+  assert.equal(startsReviewRound("delegate", { agent: "review-security", workspace: "w" }), true);
+  assert.equal(startsReviewRound("delegate", { agent: "build" }), false);
+  assert.equal(startsReviewRound("delegate_all", { children: [{ agent: "build" }, { agent: "review-perf" }] }), true);
+  assert.equal(startsReviewRound("delegate_chain", { steps: [{ agent: "build" }, { agent: "review" }] }), true);
+  assert.equal(startsReviewRound("delegate_all", { children: [{ agent: "build" }] }), false);
+  assert.equal(startsReviewRound("quick_review", { role: "review" }), true);
+  assert.equal(startsReviewRound("quick_review", { role: "architect" }), false);
+  assert.equal(startsReviewRound("read", { agent: "review" }), false);
+});
+
+// Breaks if the tool_call hook in registerWorkMode stops counting review rounds, stops applying the bound in
+// Standard or at large size, stops resetting it per request, or if assessBeforeSettle runs the automatic cold
+// review after the rounds are spent. Forced by the 2026-11-30 benchmark's review-fix-review loops to the time limit.
+test("each request allows two review rounds in Standard and Ambitious; the cold review counts and is skipped after", async (t) => {
+  const cwd = await tempDir("effort-rounds-");
+  execFileSync("git", ["init", "--quiet"], { cwd });
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ["PI_ECO_MODEL_STRONG", "PI_CODING_AGENT_DIR"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  process.env.PI_CODING_AGENT_DIR = cwd;
+  process.env.PI_ECO_MODEL_STRONG = "fixture/strong";
+  const f = await fixture(t);
+  const reviews: string[] = [];
+  const ctx = {
+    ...f.ctx,
+    cwd,
+    model: { provider: "fixture", id: "active" },
+    modelRegistry: {
+      find: (provider: string, id: string) => ({ provider, id }),
+      streamSimple: (model: { id: string }) => {
+        reviews.push(model.id);
+        return { result: async () => ({ content: [{ type: "text", text: "VERDICT: PASS" }] }) };
+      },
+    },
+  };
+  const call = (toolName: string, input: unknown) =>
+    f.hooks.get("tool_call")!({ type: "tool_call", toolCallId: "c", toolName, input }, ctx);
+  const start = () =>
+    f.hooks.get("before_agent_start")!({ prompt: "Build the limiter", systemPromptOptions: { sections: {} } }, ctx);
+  for (const selection of [standardWorkMode(), { mode: "ambitious" as const, emphases: [] }]) {
+    setWorkMode(f.session, selection, "session");
+    start();
+    if (selection.mode === "ambitious") f.say("Size: large");
+    assert.equal(call("delegate", { agent: "build" }), undefined, `${selection.mode}: building is not a review`);
+    assert.equal(call("quick_review", { role: "review" }), undefined, `${selection.mode}: first round`);
+    assert.equal(call("delegate_all", { children: [{ agent: "review" }, { agent: "review-security" }] }), undefined);
+    const refused = call("delegate", { agent: "review" });
+    assert.equal(refused?.block, true, `${selection.mode}: a third round is refused`);
+    assert.match(refused.reason, /already had 2 review rounds[\s\S]*list its remaining findings/);
+    assert.equal(call("quick_review", { role: "architect" }), undefined, "a non-review call still runs");
+    await writeFile(join(cwd, "a.ts"), `export const a = "${selection.mode}";\n`.repeat(40));
+    await writeFile(join(cwd, "b.ts"), `export const b = "${selection.mode}";\n`.repeat(40));
+    await f.hooks.get("agent_before_settle")!({}, ctx);
+    f.hooks.get("agent_settled")!();
+    start();
+    if (selection.mode === "ambitious") f.say("Size: large");
+    assert.equal(call("delegate", { agent: "review" }), undefined, `${selection.mode}: the next request starts afresh`);
+  }
+  assert.deepEqual(reviews, [], "no automatic cold review after two rounds");
+  // In balanced Ambitious the automatic review is a round: one more is allowed after it, then none.
+  setWorkMode(f.session, { mode: "ambitious", emphases: [] }, "session");
+  start();
+  f.say("Size: large");
+  await writeFile(join(cwd, "a.ts"), "export const a = 1;\n".repeat(40));
+  await writeFile(join(cwd, "b.ts"), "export const b = 1;\n".repeat(40));
+  reviews.length = 0;
+  await f.hooks.get("agent_before_settle")!({}, ctx);
+  assert.deepEqual(reviews, ["strong"]);
+  assert.equal(call("delegate", { agent: "review" }), undefined);
+  assert.equal(call("delegate", { agent: "review" })?.block, true);
 });
