@@ -22,6 +22,7 @@
  * for, rather than a grant nobody decided.
  */
 
+import { ENV_CHILD_MCP } from "../kernel/env-names.ts";
 import { lstat, mkdir, open, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { agentCapability, workspaceCapability } from "../kernel/capabilities.ts";
@@ -229,6 +230,11 @@ export function planInit(
       // declared one still loses its live `agent:` id via the `needs-withheld` pass, so nothing becomes
       // spawnable behind the operator's back either.
       if (capability.startsWith("workspace:")) continue;
+      // An `mcp:<server>/<tool>` id is withheld and kept out of this map for the same reason (decision of
+      // 2026-11-30): the map drives `/grants init`'s dialog, where one "Yes" grants a capability live and
+      // stores it. Which of the operator's own MCP servers a sub-agent may start is not a package's to ask
+      // for, so `init` names the id in a caution and never grants it; the operator writes it in by hand.
+      if (capability.startsWith("mcp:")) continue;
       withheldCapabilities.set(capability, [...(withheldCapabilities.get(capability) ?? []), skill.name]);
     }
   }
@@ -290,6 +296,14 @@ export function planInit(
         `spawning ${s.name} is refused as an unknown capability`,
     ),
   );
+  for (const s of skills) {
+    const mcp = s.ceiling.filter((c) => c.startsWith("mcp:"));
+    if (mcp.length > 0)
+      cautions.push(
+        `${s.name} declares ${mcp.join(", ")}, MCP tools, which init never grants — to allow it, add the id ` +
+          `and agent:${s.name} to the grant yourself and set ${ENV_CHILD_MCP}=1`,
+      );
+  }
 
   // R-78's structural backstop. Throws rather than rendering something a shell could read as more than a
   // value, so a gap in the per-entry whitelist costs a refusal instead of an injection.

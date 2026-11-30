@@ -1,4 +1,5 @@
 import { noteReviewRequest } from "./final-review.ts";
+import { childMcpFacts } from "./child-mcp-host.ts";
 import { dashboardSummaryDescription } from "../src/products/activity-summary.ts";
 import { operationIdShape, claimDelegationOperation } from "./delegation-operations.ts";
 import { publicEvidenceCall } from "./public-evidence.ts";
@@ -191,6 +192,10 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       depth: session.depth,
       autoModeRef: session.autoMode?.reference,
       ...parentRun,
+      // MCP tools (2026-11-30): a definition that declares one is offered only where this session would
+      // deliver it. A named definition by construction; the planner decides again at dispatch.
+      childMcp: childMcpFacts(session),
+      namedDefinition: true,
     };
     const offeredProxyNames = new Set((parentRun?.parentTools ?? []).map((t) => t.name));
     const childSourceNames = childToolSources ? new Set(childToolSources.map((t) => t.name)) : undefined;

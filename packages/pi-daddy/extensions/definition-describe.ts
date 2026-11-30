@@ -8,6 +8,7 @@ import { definitionContextContract } from "../src/kernel/context-handoff.ts";
 import { maySpawnDefinition } from "../src/kernel/delegate.ts";
 import { replaySafeCeiling } from "../src/kernel/replay-safe.ts";
 import { hostModel, liveParentTools } from "./parent-tool-host.ts";
+import { describeChildMcp } from "./child-mcp-host.ts";
 import type { GrantsSession } from "./session.ts";
 import type { ReloadLifecycle } from "./reload-environment.ts";
 import { assertDelegationAuthority } from "./delegation-authority.ts";
@@ -143,6 +144,7 @@ export function registerDefinitionDescribe(pi: ExtensionAPI, session: GrantsSess
       const definition = session.definitions.get(params.agent);
       if (!definition?.definitionId)
         throw Error("selected definition is unavailable; reload after correcting discovery");
+      const mcpTools = describeChildMcp(session, ceilingForDefinition(definition).capabilities);
       const details = {
         version: 1,
         agent: params.agent,
@@ -161,6 +163,9 @@ export function registerDefinitionDescribe(pi: ExtensionAPI, session: GrantsSess
         // `replay-safe.ts` for when). Every admitted plan's tools are exactly these (context modes only read), so the
         // ceiling answers for the plan.
         replaySafe: replaySafeCeiling(ceilingForDefinition(definition)),
+        // 2026-11-30: its declared MCP tools, which of them this session holds, and whether a delegation would
+        // deliver them now. Present only for a definition that declares one, so every other answer is unchanged.
+        ...(mcpTools ? { mcpTools } : {}),
       };
       const capture = publicEvidenceCall(session.publicEvidence, _id, "delegate_describe", [{ agent: params.agent }]);
       capture.selected(0, definition);

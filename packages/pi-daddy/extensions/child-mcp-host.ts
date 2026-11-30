@@ -18,8 +18,8 @@
  */
 import { fileURLToPath } from "node:url";
 import { ENV_CHILD_MCP, ENV_GATED, ENV_MCP_PIN } from "../src/kernel/env-names.ts";
-import { MCP_GATE_MARKER, childMcpSwitch, isMcpCapability } from "../src/kernel/mcp.ts";
-import type { ChildMcpFacts } from "../src/kernel/mcp-delivery.ts";
+import { MCP_GATE_MARKER, childMcpSwitch, isMcpCapability, mcpToolRefs } from "../src/kernel/mcp.ts";
+import { childMcpDeliveryRefusal, type ChildMcpFacts } from "../src/kernel/mcp-delivery.ts";
 import { establishMcpPin, parseMcpPin, readMcpConfigView, type McpPins } from "../src/kernel/mcp-pin.ts";
 import { projectMcpConfigPath, userMcpConfigPath } from "../src/kernel/project-paths.ts";
 import { hostCreateMcpExtension } from "./child-mcp.ts";
@@ -98,6 +98,35 @@ export function childMcpFacts(session: McpSession, env: NodeJS.ProcessEnv = proc
     // Read by each planning pass: the comparison is between the pin and the file as it is at that moment.
     view: () => readMcpConfigView(userMcpConfigPath(env), projectMcpConfigPath(session.cwd)),
   };
+}
+
+/**
+ * What `delegate_describe` says about a definition's declared MCP tools, or nothing when it declares none.
+ *
+ * An observation, like the rest of that answer: it grants nothing, and admission decides again. `delivery` is
+ * `deliverable`, `off` (the path is closed in this session) or the reason token a delegation would be refused
+ * with. `held` is what this session's grant names; an id it lacks is denied whatever `delivery` says.
+ */
+export function describeChildMcp(
+  session: McpSession,
+  capabilities: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+): { declared: string[]; held: string[]; delivery: string; asksFirst: boolean } | undefined {
+  const declared = mcpToolRefs(capabilities).map((ref) => `mcp:${ref.server}/${ref.tool}`);
+  if (declared.length === 0) return undefined;
+  const facts = childMcpFacts(session, env);
+  const refusal = facts ? childMcpDeliveryRefusal(declared, facts, true) : undefined;
+  return {
+    declared,
+    held: declared.filter((id) => session.ownGrant.includes(id)),
+    delivery: !facts ? "off" : refusal ? String(refusal.details?.reason) : "deliverable",
+    asksFirst: session.gated.includes(MCP_GATE_MARKER) || declared.some((id) => session.gated.includes(id)),
+  };
+}
+
+/** Whether `/grants` has anything to say about MCP: the switch was touched, or the grant names an MCP tool. */
+export function mcpIsRelevant(session: McpSession, env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[ENV_CHILD_MCP] !== undefined || session.ownGrant.some(isMcpCapability);
 }
 
 /** One line for `/grants`: what this session may start for a child, or why nothing. */

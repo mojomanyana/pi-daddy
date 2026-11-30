@@ -1,4 +1,5 @@
 import { registerProjectMemoryOwner } from "./project-memory-owner.ts";
+import { mcpIsRelevant, mcpPinSummary } from "./child-mcp-host.ts";
 import { registerWorkMode } from "./work-mode.ts";
 import { registerTournamentTools } from "./tournament.ts";
 import { registerWebDashboard } from "./web-dashboard.ts";
@@ -424,6 +425,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
           maxDepth: session.maxDepth,
           ledgerPath: session.ledgerPath,
           ...(session.workspacePin ? { workspacePin: session.workspacePin } : {}),
+          ...(mcpIsRelevant(session) ? { mcpSummary: mcpPinSummary(session) } : {}),
           ...(session.workspaceAcceptance ? { unacceptedWorkspaces: session.workspaceAcceptance.unaccepted } : {}),
           // Injected rather than imported, so `/grants` takes its one writing ability visibly from here.
           ...(process.env[ENV_WORKSPACE_REGISTRY]
