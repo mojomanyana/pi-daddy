@@ -295,6 +295,10 @@ fenced, labelled, nonce-delimited block. A required final exceeding the 32 KiB h
 the complete result remains available to the caller. The chain is planned and gated before any step runs. A child may itself hold `delegate` and spawn further, with the
 same tools, one level deeper, under the same rules.
 
+A child names either `agent` or `tools`, never both. The definition's `allowed-tools` is the whole grant, so a
+`tools` list beside `agent` is refused before launch (`NARROWING_VIOLATED`) and the refusal names what the ceiling
+lacks; it is not ignored and not read as a narrowing.
+
 ## What a child receives
 
 By default a child gets its definition body, trusted locations for that selected definition, and the task. Parent conversation context is a

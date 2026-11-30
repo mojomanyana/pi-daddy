@@ -648,3 +648,44 @@ test("childEnv cannot reach the governance namespace or overwrite a kernel-set k
   assert.equal(plain.env.PI_DADDY_OBSERVED, "1");
   assert.equal(plain.env[ENV_GRANT], "tool:read", "an extra key never widens the grant");
 });
+
+test("2026-11-30: tools beside a named agent is refused before launch, naming what the ceiling lacks", () => {
+  // The recorded demo asked for `review` with `tools: ["read","bash"]`; the list was dropped silently and the child
+  // ran read-only with nothing said. The production change that breaks this: deleting the `request.tools !==
+  // undefined` refusal on the agent path in `planDelegation`, which plans `ok` with review's ceiling again.
+  const plan = planDelegation(
+    { task: "review the diff", agent: "review", tools: ["read", "bash"] },
+    {
+      ownGrant: ["agent:review", "tool:read", "tool:grep", "tool:bash"],
+      depth: 0,
+      maxDepth: 2,
+      gated: [],
+      definitions: new Map([["review", definition()]]),
+    },
+  );
+  assert.equal(plan.ok, false);
+  assert.equal(plan.refusal?.code, "NARROWING_VIOLATED");
+  assert.deepEqual(plan.args, [], "nothing is launched");
+  assert.deepEqual(plan.requested, ["tool:read", "tool:bash"], "the record keeps what was asked");
+  assert.match(plan.reason!, /does not include tool:bash/);
+  assert.match(plan.reason!, /Drop the tools argument, or name a definition whose allowed-tools has/);
+});
+
+test("2026-11-30: a tools list inside the ceiling, or empty, is refused too rather than read as a narrowing", () => {
+  // A subset is not honoured as a narrowing: the definition's allowed-tools is its grant. The production change that
+  // breaks this: refusing only when a requested tool lies outside the ceiling.
+  for (const tools of [["read"], []]) {
+    const plan = planDelegation(
+      { task: "review the diff", agent: "review", tools },
+      {
+        ownGrant: ["agent:review", "tool:read", "tool:grep"],
+        depth: 0,
+        maxDepth: 2,
+        gated: [],
+        definitions: new Map([["review", definition()]]),
+      },
+    );
+    assert.equal(plan.refusal?.code, "NARROWING_VIOLATED", JSON.stringify(tools));
+    assert.doesNotMatch(plan.reason!, /does not include/);
+  }
+});

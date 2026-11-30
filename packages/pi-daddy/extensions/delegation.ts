@@ -309,7 +309,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       Type.Array(Type.String(), {
         description:
           'Capabilities to grant when no \'agent\' is named, e.g. ["read","grep"] or ' +
-          '["tool:read","ext:pkg/tool"]. Empty means no tools. Ignored when \'agent\' is given.',
+          '["tool:read","ext:pkg/tool"]. Empty means no tools. Refused with \'agent\'.',
       }),
     ),
     model: Type.Optional(

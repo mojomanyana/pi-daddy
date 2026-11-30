@@ -218,6 +218,19 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — `tools` beside a named `agent` is refused, not ignored
+
+The rule: a `delegate`, `delegate_all` child or `delegate_chain` step that names `agent` and also passes `tools` (any
+list, empty or inside the ceiling) is refused in `planDelegation` before launch with `NARROWING_VIOLATED`, and the
+reason names the definition's ceiling, any requested tool outside it, and the two corrections (drop `tools`, or name a
+definition whose `allowed-tools` has what the task needs). What forces it: a recorded demo asked for `review` with
+`["read","bash"]`; the list was dropped silently, the child ran read-only, and the model explained the gap to its
+user from inference. ADR-0016 says the model chooses which definition and never its tools, so honouring the list as a
+narrowing was rejected as a new grant form; no new refusal code was added because the code list is the published
+ledger contract, and `NARROWING_VIOLATED` already means "the record would state a request the child does not
+receive" (as for `workspace:*`). Pinned by `test/delegate.test.ts` and `test/delegate-chain-wiring.test.ts`. It does
+not establish that models stop sending both, nor change the `tools:`-only path.
+
 ### 2026-11-30 — Daddy's registered delegation tools exist for the planner before they are observed
 
 The unknown-capability check in `planDelegation` reads the session catalog plus Daddy's governed tools

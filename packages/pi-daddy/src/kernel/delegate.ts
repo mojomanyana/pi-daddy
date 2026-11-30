@@ -213,6 +213,30 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
         "CEILING_PATTERNS_UNRESOLVED",
       );
     }
+    // 2026-11-30: `tools` beside `agent` is refused, not ignored. It used to be dropped silently, so a model that
+    // asked for `review` plus `bash` was told nothing, the child ran read-only, and the model explained the gap to
+    // its user from guesswork. The definition's ceiling is the grant (the model chooses which definition, never
+    // its tools), so the honest answer is a refusal before launch that names both corrections. NARROWING_VIOLATED
+    // because, as with `workspace:*`, the record would otherwise state a request the child does not receive.
+    if (request.tools !== undefined) {
+      const asked = request.tools.map(normaliseCapability);
+      const ceilingSet = new Set(ceiling.capabilities);
+      const outside = asked.filter((c) => !ceilingSet.has(c));
+      return denied(
+        {
+          ...empty,
+          requested: asked,
+          reason:
+            `agent "${definition.name}" was named with a tools list; a definition's allowed-tools is its whole ` +
+            `grant, so tools cannot be added to or removed from it. Its ceiling is ` +
+            `${ceiling.capabilities.join(", ") || "empty"}` +
+            (outside.length > 0 ? `, which does not include ${outside.join(", ")}` : "") +
+            `. Drop the tools argument, or name a definition whose allowed-tools has what the task needs. ` +
+            `Nothing was launched.`,
+        },
+        "NARROWING_VIOLATED",
+      );
+    }
     requested = ceiling.capabilities;
     // Optional sibling ecosystem proxy tools (Scout brief read & Bookie memory) attenuate away cleanly
     // when a definition also declares core tools and the current session cannot offer them (e.g. depth >= 1
