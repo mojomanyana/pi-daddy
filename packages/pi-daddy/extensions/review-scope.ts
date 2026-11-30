@@ -15,6 +15,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { readBoundedTextSync, type SyncReadPorts } from "../src/kernel/bounded-read-sync.ts";
 import { isUnderPiProjectDir } from "../src/kernel/project-paths.ts";
+import { diffSinceSnapshot, type RequestSnapshot } from "./request-snapshot.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -335,20 +336,31 @@ async function collectSingleRootDiff(cwd: string, scopeMode: "workspace" | "whol
   return parts.join("\n\n").trim();
 }
 
+/**
+ * With `since`, a root in the snapshot's repository is diffed against the working copy the request started from, so
+ * changes that were already uncommitted then are not shown as the agent's. Any other root, or a snapshot that cannot
+ * be compared, falls back to the diff against HEAD.
+ */
 export async function collectReviewDiff(
   cwd: string,
   scopeOrMode: "workspace" | "whole-repo" | ReviewScope = "workspace",
+  since?: RequestSnapshot,
 ): Promise<string> {
+  const single = (dir: string, mode: "workspace" | "whole-repo") => {
+    const delta =
+      since && canonicalGitRoot(dir) === since.root ? diffSinceSnapshot(since, dir, mode === "whole-repo") : undefined;
+    return delta === undefined ? collectSingleRootDiff(dir, mode) : Promise.resolve(delta);
+  };
   if (typeof scopeOrMode === "string") {
-    return collectSingleRootDiff(cwd, scopeOrMode);
+    return single(cwd, scopeOrMode);
   }
   if (scopeOrMode.mode === "multi-repo") {
     const sections: string[] = [];
     for (const root of scopeOrMode.roots) {
-      const rootDiff = await collectSingleRootDiff(root, "whole-repo");
+      const rootDiff = await single(root, "whole-repo");
       if (rootDiff) sections.push(`=== REPOSITORY: ${root} ===\n${rootDiff}`);
     }
     return sections.join("\n\n").trim();
   }
-  return collectSingleRootDiff(scopeOrMode.cwd, scopeOrMode.mode);
+  return single(scopeOrMode.cwd, scopeOrMode.mode);
 }

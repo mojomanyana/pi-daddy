@@ -218,6 +218,26 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-11-30 — Automatic reviews start from the working copy the request found
+
+The rule: at the start of each request (`before_agent_start`), `extensions/request-snapshot.ts` writes a Git tree of
+the working copy, tracked and non-ignored untracked files, through a temporary copy of the index; the user's index,
+files and refs are not touched (only unreferenced objects are added, as `git stash create` does). The automatic cold
+review diffs against that tree, and final sign-off measures the delivery (its read list, its deleted pre-images and
+whether anything was delivered at all) against it instead of `HEAD`'s tree. Both reviewers are told which paths held
+uncommitted changes before the request, that those are the user's work in progress and out of scope, and which lines
+the user had added are now missing, to be reported as the blocker "pre-existing work removed" unless the request asked
+for it. Daddy does not block that removal itself: free-text requests may ask for it, and the reviewer has the request.
+The parent's hold and blocker messages ask it to keep that work. With no snapshot (no Git, unborn without a tree, more
+than 4,096 or 64 MiB of untracked files, or any Git failure) both fall back to `HEAD` as before. What forces it: the
+2026-11-30 benchmark task `keep-wip`, where the cold review diffed against `HEAD`, called a colleague's uncommitted
+`farewell` an unrelated export to remove, the Ambitious model deleted it, and sign-off then passed; plain Pi kept it.
+Pinned by `test/preexisting-work.test.ts` with the task's own files. It does not establish that models keep the work
+(no live run), it compares lines after trimming (moved or re-indented work is not removal; an edited line is), the
+snapshot covers the repository containing `cwd` only (other roots of a multi-repo review still diff against `HEAD`),
+and `quick_review` is unchanged because it reads named files, not a diff. This also retires the "already dirty
+checkout counts as a delivery" gap of the 2026-11-30 sign-off entry below whenever a snapshot exists.
+
 ### 2026-11-30 — Delegation tool text is measured from the captured request and kept under ceilings
 
 The rule: the per-item copies of `delegate`'s fields in `delegate_all` children and `delegate_chain` steps carry the
@@ -317,6 +337,10 @@ that was already dirty still counts as a delivery. A change made and fully rever
 delivery. A sign-off `VERDICT: FAIL` on a real delivery still pushes a continuation even when its findings concern code
 outside the change: findings are free text Daddy cannot attribute to paths, and a delivery can break through code it
 did not touch, so narrowing that would weaken the gate. Arming itself is unchanged.
+
+2026-11-30, later: whenever a request snapshot exists, changes are measured against the start working copy, not the
+start tree, so an already dirty checkout no longer counts as a delivery by itself ("Automatic reviews start from the
+working copy the request found").
 
 ### 2026-11-30 — A governed child can be given one tool of one MCP server, behind a switch
 

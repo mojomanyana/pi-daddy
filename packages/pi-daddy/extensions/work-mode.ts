@@ -32,6 +32,13 @@ import {
 import { registerWorkModeCommand } from "./work-mode-command.ts";
 import { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope } from "./review-scope.ts";
 import { createSkillHarnessGate } from "./skill-harness-gate.ts";
+import {
+  beginRequestSnapshot,
+  forgetRequestSnapshot,
+  preexistingWorkNotice,
+  requestSnapshot,
+  type RequestSnapshot,
+} from "./request-snapshot.ts";
 
 export { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope };
 
@@ -249,12 +256,13 @@ async function runColdDiffReview(
   pi?: ExtensionAPI,
   onAttempt?: (scope: ReviewScope) => void,
   explicitRoots?: readonly string[],
+  since?: RequestSnapshot,
 ): Promise<{ pass: boolean; feedback?: string; scope: ReviewScope }> {
   const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
   try {
     const banner = formatReviewScopeBanner(scope);
     if (ctx.hasUI) ctx.ui?.notify?.(banner, "info");
-    const trimmed = await collectReviewDiff(ctx.cwd, scope);
+    const trimmed = await collectReviewDiff(ctx.cwd, scope, since);
     if (!trimmed) return { pass: true, scope };
     onAttempt?.(scope);
     pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
@@ -278,8 +286,9 @@ async function runColdDiffReview(
       "=== ORIGINAL REQUEST ===",
       originalPrompt.slice(0, 4000),
       "",
-      "=== GIT DIFF & NEW FILES ===",
+      since ? "=== CHANGES MADE SINCE THIS REQUEST BEGAN ===" : "=== GIT DIFF & NEW FILES ===",
       clippedDiff,
+      ...(since ? ["", preexistingWorkNotice(since)] : []),
     ].join("\n");
     const timeoutSignal = AbortSignal.timeout(15_000);
     const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -361,6 +370,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       (lastCtx as any)?.signal,
       pi,
       noteColdReview,
+      undefined,
+      requestSnapshot(session, lastCtx.cwd),
     );
     const send = (pi as any).sendUserMessage;
     if (!verdict.pass && verdict.feedback && typeof send === "function") {
@@ -407,6 +418,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   const resetLifecycle = () => {
     forgetReviewedRequest(session);
+    forgetRequestSnapshot(session);
     restoreThinking();
     restoreTools();
     lastPrompt = "";
@@ -422,7 +434,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   }
 
   pi.on("before_agent_start", (event, ctx) => {
-    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd);
+    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd));
     lastCtx = ctx;
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
@@ -582,15 +594,25 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     }
     // Standard and balanced Ambitious skip the automatic review for a small diff (one file, under 60 lines).
     // Only an explicit Deeper proof emphasis reviews every diff.
+    const since = requestSnapshot(session, ctx.cwd);
     if (!explicitDepth) {
       const scope = resolveReviewScope(ctx.cwd, lastPrompt);
-      const preview = await collectReviewDiff(ctx.cwd, scope);
+      const preview = await collectReviewDiff(ctx.cwd, scope, since);
       const fileCount = (preview.match(/^\+\+\+ b\//gm) ?? []).length;
       const lineCount = preview.split("\n").length;
       if (fileCount < 2 && lineCount < 60) return;
     }
     coldReviewRanForTurn = true;
-    const verdict = await runColdDiffReview(ctx, lastPrompt, model, (ctx as any)?.signal, pi, noteColdReview);
+    const verdict = await runColdDiffReview(
+      ctx,
+      lastPrompt,
+      model,
+      (ctx as any)?.signal,
+      pi,
+      noteColdReview,
+      undefined,
+      since,
+    );
     if (verdict.pass || !verdict.feedback) return;
     recordColdReviewBlocker(session);
     const content = [
@@ -598,7 +620,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       "",
       verdict.feedback,
       "",
-      "Fix these verified issues, re-run tests to prove they pass, then provide your final reply.",
+      "Fix these verified issues, re-run tests to prove they pass, then provide your final reply. Keep changes that " +
+        "were already uncommitted before this request (the user's work in progress) unless the request asks to change them.",
     ].join("\n");
     return {
       entries: [
@@ -626,6 +649,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   pi.on("agent_settled", () => {
     forgetReviewedRequest(session);
+    forgetRequestSnapshot(session);
     restoreThinking();
     restoreTools();
     finishWorkModeRequest(session);

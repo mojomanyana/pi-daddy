@@ -183,21 +183,25 @@ test("balanced Ambitious skips the automatic cold review for a small diff; Deepe
       },
     },
   };
-  const settle = async (prompt: string) => {
+  // The edits happen inside the request: the cold review sees only what changed since the request began.
+  const settle = async (prompt: string, edit: () => Promise<unknown>) => {
     f.hooks.get("before_agent_start")!({ prompt, systemPromptOptions: { sections: {} } }, ctx);
+    await edit();
     await f.hooks.get("agent_before_settle")!({}, ctx);
     f.hooks.get("agent_settled")!();
   };
-  await writeFile(join(cwd, "page.ts"), "export const last = (n: number) => n - 1;\n");
+  const page = (n: number) => writeFile(join(cwd, "page.ts"), `export const last = (n: number) => n - ${n};\n`);
   setWorkMode(f.session, balanced, "session");
-  await settle("Fix the off-by-one");
+  await settle("Fix the off-by-one", () => page(1));
   assert.deepEqual(calls, [], "one small file: no automatic review in balanced Ambitious");
   setWorkMode(f.session, { mode: "ambitious", emphases: ["depth"] }, "session");
-  await settle("Fix the off-by-one");
+  await settle("Fix the off-by-one", () => page(2));
   assert.deepEqual(calls, ["strong"], "explicit Deeper proof reviews every diff");
-  await writeFile(join(cwd, "other.ts"), "export const other = 1;\n");
   setWorkMode(f.session, balanced, "session");
-  await settle("Fix both files");
+  await settle("Fix both files", async () => {
+    await page(3);
+    await writeFile(join(cwd, "other.ts"), "export const other = 1;\n");
+  });
   assert.deepEqual(calls, ["strong", "strong"], "two files: balanced Ambitious reviews");
 });
 
