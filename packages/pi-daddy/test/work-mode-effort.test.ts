@@ -1,0 +1,192 @@
+/**
+ * Ambitious effort follows the stated task size (AGENTS.md decision of 2026-11-30, "Ambitious effort follows the
+ * stated task size"). These are limits and guidance; nothing here shows that sized work is better or cheaper.
+ */
+import assert from "node:assert/strict";
+import test, { after } from "node:test";
+import { execFileSync } from "node:child_process";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { GrantsSession } from "../extensions/session.ts";
+import { initializeSessionAutoMode, closeSessionAutoMode } from "../extensions/session-auto-mode.ts";
+import { initializeWorkMode, registerWorkMode, setWorkMode } from "../extensions/work-mode.ts";
+import {
+  AMBITIOUS_CHILDREN_BY_SIZE,
+  ambitiousEffortRefusal,
+  delegationUnits,
+  standardWorkMode,
+  statedTaskSize,
+  workModeGuidance,
+} from "../src/kernel/work-mode.ts";
+import { cleanupTempDirs, tempDir } from "./tmp.ts";
+
+after(cleanupTempDirs);
+
+const balanced = { mode: "ambitious" as const, emphases: [] };
+
+async function fixture(t: { after: (fn: () => unknown) => void }) {
+  const session = {
+    episodeId: "work-mode-effort",
+    ownerBound: true,
+    depth: 0,
+    reloadLifecycle: { root: {} },
+  } as unknown as GrantsSession;
+  const hooks = new Map<string, (...args: any[]) => any>();
+  const records: unknown[] = [];
+  const pi = {
+    appendEntry: (customType: string, data: unknown) => records.push({ type: "custom", customType, data }),
+    on: (name: string, handler: (...args: any[]) => any) => hooks.set(name, handler),
+    registerCommand: () => {},
+  } as unknown as ExtensionAPI;
+  const ctx = {
+    sessionManager: { getSessionId: () => "effort-native", getEntries: () => records, getBranch: () => records },
+    ui: { notify: () => {} },
+  } as unknown as ExtensionContext;
+  await initializeSessionAutoMode(session, {}, "effort-native");
+  t.after(() => closeSessionAutoMode(session));
+  registerWorkMode(pi, session);
+  initializeWorkMode(pi, session, ctx, "startup", {});
+  const start = (prompt = "Fix the pagination bug") =>
+    hooks.get("before_agent_start")!({ prompt, systemPromptOptions: { sections: {} } }, ctx);
+  const say = (text: string) =>
+    hooks.get("message_end")!({ message: { role: "assistant", content: [{ type: "text", text }] } });
+  const call = (toolName: string, input: unknown = {}) =>
+    hooks.get("tool_call")!({ type: "tool_call", toolCallId: "c", toolName, input });
+  return { session, hooks, ctx, start, say, call };
+}
+
+test("statedTaskSize reads the last size line, tolerating Markdown emphasis", () => {
+  assert.equal(statedTaskSize("Size: small (one file, test given)"), "small");
+  assert.equal(statedTaskSize("**Size:** Medium — three files"), "medium");
+  assert.equal(statedTaskSize("- `Size: large`"), "large");
+  assert.equal(statedTaskSize("Size: small\nmore work found\nSize: large"), "large");
+  assert.equal(statedTaskSize("The page size: small screens break"), undefined, "only a line that starts with Size");
+  assert.equal(statedTaskSize("Size: smallish"), undefined);
+  assert.equal(statedTaskSize(""), undefined);
+});
+
+test("delegationUnits counts the children each delegation tool would start", () => {
+  assert.equal(delegationUnits("delegate", {}), 1);
+  assert.equal(delegationUnits("quick_review", { role: "review" }), 1);
+  assert.equal(delegationUnits("delegate_all", { children: [{}, {}, {}] }), 3);
+  assert.equal(delegationUnits("delegate_chain", { steps: [{}, {}] }), 2);
+  assert.equal(delegationUnits("delegate_tournament", { approaches: ["a", "b"] }), 2);
+  assert.equal(delegationUnits("delegate_describe", {}), undefined, "describing starts no child");
+  assert.equal(delegationUnits("read", { path: "x" }), undefined);
+});
+
+// Breaks if AMBITIOUS_CHILDREN_BY_SIZE is loosened (small > 0, medium > 2) or the tournament check in
+// ambitiousEffortRefusal stops requiring large.
+test("ambitiousEffortRefusal maps stated size to delegated children and tournaments", () => {
+  assert.deepEqual(AMBITIOUS_CHILDREN_BY_SIZE, { small: 0, medium: 2, large: undefined });
+  assert.match(ambitiousEffortRefusal("small", 0, "delegate", {})!, /Size: small.*allows 0.*Edit directly/);
+  assert.match(ambitiousEffortRefusal("small", 0, "quick_review", {})!, /allows 0/);
+  assert.equal(ambitiousEffortRefusal("medium", 0, "delegate", {}), undefined);
+  assert.equal(ambitiousEffortRefusal("medium", 1, "quick_review", {}), undefined);
+  assert.match(ambitiousEffortRefusal("medium", 2, "delegate", {})!, /allows 2 delegated children.*2 already ran/);
+  assert.match(ambitiousEffortRefusal("medium", 0, "delegate_all", { children: [{}, {}, {}] })!, /needs 3/);
+  assert.equal(ambitiousEffortRefusal(undefined, 1, "delegate", {}), undefined, "unsized is medium, not small");
+  assert.match(ambitiousEffortRefusal(undefined, 2, "delegate", {})!, /unsized request/);
+  for (const size of ["small", "medium", undefined] as const)
+    assert.match(
+      ambitiousEffortRefusal(size, 0, "delegate_tournament", { approaches: ["a", "b"] })!,
+      /reserves tournaments for `Size: large`/,
+    );
+  assert.equal(ambitiousEffortRefusal("large", 0, "delegate_tournament", { approaches: ["a", "b"] }), undefined);
+  assert.equal(ambitiousEffortRefusal("large", 40, "delegate_all", { children: [{}, {}] }), undefined);
+  assert.equal(ambitiousEffortRefusal("small", 0, "edit", {}), undefined, "non-delegation tools are never gated");
+  assert.match(ambitiousEffortRefusal("small", 0, "delegate", {})!, /state the new size on its own line/);
+});
+
+// Breaks if the tool_call/message_end hooks in registerWorkMode stop gating Ambitious parents, start gating
+// Standard, or stop resetting the size and count in before_agent_start.
+test("the Ambitious parent hook blocks by stated size; Standard and restated sizes pass", async (t) => {
+  const f = await fixture(t);
+  setWorkMode(f.session, balanced, "session");
+  f.start();
+  f.say("Size: small (one file, failing test given)");
+  const blocked = f.call("delegate", { agent: "review" });
+  assert.equal(blocked?.block, true);
+  assert.match(blocked.reason, /Size: small/);
+  f.say("Size: large (user asked for a second reviewer)");
+  assert.equal(f.call("delegate", { agent: "review" }), undefined);
+  assert.equal(f.call("delegate_tournament", { approaches: ["a", "b"] }), undefined);
+  f.hooks.get("agent_settled")!();
+
+  f.start();
+  assert.equal(f.call("delegate"), undefined, "a new request starts unsized (medium)");
+  assert.equal(f.call("quick_review"), undefined);
+  assert.equal(f.call("delegate")?.block, true, "the third unsized child is refused");
+  f.hooks.get("agent_settled")!();
+
+  f.start("Size: large\nBuild the floor-area module");
+  assert.equal(f.call("delegate_all", { children: [{}, {}, {}, {}] }), undefined, "the prompt may state the size");
+  f.hooks.get("agent_settled")!();
+
+  setWorkMode(f.session, standardWorkMode(), "session");
+  f.start();
+  f.say("Size: small");
+  assert.equal(f.call("delegate_tournament", { approaches: ["a", "b"] }), undefined, "Standard is not gated");
+  assert.equal(f.call("delegate"), undefined);
+});
+
+// Breaks if the parent sizing line or the large-only qualifier is removed from workModeGuidance, or if the
+// fanout figure that nudged toward spending returns.
+test("Ambitious parent guidance asks for a size; Standard stays a no-op", () => {
+  assert.equal(workModeGuidance(standardWorkMode(), "parent"), undefined);
+  const parent = workModeGuidance(balanced, "parent")!;
+  assert.match(parent, /Size the task first and state it on its own line: `Size: small`/);
+  assert.match(parent, /none at small, two children at medium or unsized, tournaments only at large/);
+  assert.match(parent, /Balanced ambitious mode, at large size: add a second reviewer/);
+  assert.doesNotMatch(parent, /24 active descendants/);
+  assert.match(workModeGuidance({ mode: "ambitious", emphases: ["speed"] }, "parent")!, /Size the task first/);
+  assert.doesNotMatch(workModeGuidance(balanced, "child")!, /Size the task/);
+});
+
+// Breaks if assessBeforeSettle again sends every balanced-Ambitious diff to the cold review, or applies the
+// small-diff skip to an explicit Deeper proof emphasis.
+test("balanced Ambitious skips the automatic cold review for a small diff; Deeper proof still reviews it", async (t) => {
+  const cwd = await tempDir("effort-review-");
+  execFileSync("git", ["init", "--quiet"], { cwd });
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ["PI_ECO_MODEL_STRONG", "PI_CODING_AGENT_DIR", "PI_DADDY_AUTO_REVIEW"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  process.env.PI_CODING_AGENT_DIR = cwd;
+  process.env.PI_ECO_MODEL_STRONG = "fixture/strong";
+  delete process.env.PI_DADDY_AUTO_REVIEW;
+  const f = await fixture(t);
+  const calls: string[] = [];
+  const ctx = {
+    ...f.ctx,
+    cwd,
+    model: { provider: "fixture", id: "active" },
+    modelRegistry: {
+      find: (provider: string, id: string) => ({ provider, id }),
+      streamSimple: (model: { id: string }) => {
+        calls.push(model.id);
+        return { result: async () => ({ content: [{ type: "text", text: "VERDICT: PASS" }] }) };
+      },
+    },
+  };
+  const settle = async (prompt: string) => {
+    f.hooks.get("before_agent_start")!({ prompt, systemPromptOptions: { sections: {} } }, ctx);
+    await f.hooks.get("agent_before_settle")!({}, ctx);
+    f.hooks.get("agent_settled")!();
+  };
+  await writeFile(join(cwd, "page.ts"), "export const last = (n: number) => n - 1;\n");
+  setWorkMode(f.session, balanced, "session");
+  await settle("Fix the off-by-one");
+  assert.deepEqual(calls, [], "one small file: no automatic review in balanced Ambitious");
+  setWorkMode(f.session, { mode: "ambitious", emphases: ["depth"] }, "session");
+  await settle("Fix the off-by-one");
+  assert.deepEqual(calls, ["strong"], "explicit Deeper proof reviews every diff");
+  await writeFile(join(cwd, "other.ts"), "export const other = 1;\n");
+  setWorkMode(f.session, balanced, "session");
+  await settle("Fix both files");
+  assert.deepEqual(calls, ["strong", "strong"], "two files: balanced Ambitious reviews");
+});

@@ -10,8 +10,12 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
 import {
+  ambitiousEffortRefusal,
+  delegationUnits,
   ENV_WORK_MODE,
   parseWorkMode,
+  statedTaskSize,
+  type TaskSize,
   standardWorkMode,
   workModeGuidance,
   type WorkModeSelection,
@@ -324,6 +328,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let lastCtx: ExtensionContext | undefined;
   let coldReviewRanForTurn = false;
   let escalatedForTurn = false;
+  // Per-request effort bound in Ambitious: the size the model (or the prompt) last stated and the child units started.
+  let statedSize: TaskSize | undefined;
+  let delegatedUnits = 0;
   const skillHarnessGate = createSkillHarnessGate();
 
   pi.events?.on?.("skill-harness:eval-result:v1", (payload: unknown) => {
@@ -404,6 +411,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     lastPrompt = "";
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
+    statedSize = undefined;
+    delegatedUnits = 0;
     skillHarnessGate.resetSession();
   };
 
@@ -418,6 +427,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     escalatedForTurn = false;
     skillHarnessGate.resetTurn();
     lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
+    statedSize = statedTaskSize(lastPrompt);
+    delegatedUnits = 0;
     const selected = beginWorkModeRequest(session, true);
     if (current(session)?.inherited) return;
     const guidance = workModeGuidance(selected, "parent");
@@ -476,6 +487,26 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     }
   });
 
+  // Mechanical lever 1c: Ambitious delegation follows the stated task size. Only the owning parent is bounded;
+  // Standard and inherited child sessions are untouched. The model may restate the size to raise or lower it.
+  const ambitiousParent = () => !current(session)?.inherited && capturedWorkMode(session)?.mode === "ambitious";
+  pi.on("message_end", (event) => {
+    const message = (event as { message?: { role?: string; content?: unknown } }).message;
+    if (message?.role !== "assistant" || !Array.isArray(message.content)) return;
+    const text = message.content
+      .filter((part: any) => part?.type === "text" && typeof part.text === "string")
+      .map((part: any) => part.text)
+      .join("\n");
+    statedSize = statedTaskSize(text) ?? statedSize;
+  });
+  pi.on("tool_call", (event) => {
+    const call = event as { toolName: string; input?: unknown };
+    if (!ambitiousParent() || delegationUnits(call.toolName, call.input) === undefined) return;
+    const reason = ambitiousEffortRefusal(statedSize, delegatedUnits, call.toolName, call.input);
+    if (reason) return { block: true, reason };
+    delegatedUnits += delegationUnits(call.toolName, call.input)!;
+  });
+
   // Mechanical lever 2: Skill Harness failure gate (tracked by skill + scenario; bounded
   // automatic retries, then explicit unresolved operator decision) + automatic scoped cold diff review.
   const assessBeforeSettle = async (event: any, ctx: ExtensionContext) => {
@@ -527,13 +558,18 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     }
     if (coldReviewRanForTurn || !lastPrompt) return;
     const active = capturedWorkMode(session);
-    const wantsAmbitiousDepth =
-      active?.mode === "ambitious" && (active.emphases.length === 0 || active.emphases.includes("depth"));
+    const ambitiousBalanced = active?.mode === "ambitious" && active.emphases.length === 0;
+    const explicitDepth = active?.mode === "ambitious" && active.emphases.includes("depth");
+    const wantsAmbitiousDepth = ambitiousBalanced || explicitDepth;
     if (!wantsAmbitiousDepth && process.env.PI_DADDY_AUTO_REVIEW === "0") return;
     const { model } = selectRegistryModel(ctx.modelRegistry, resolveEcosystemModelCandidates("strong"), ctx.model);
     if (!wantsAmbitiousDepth) {
       const strong = model as typeof ctx.model;
       if (!strong || (strong.provider === ctx.model?.provider && strong.id === ctx.model?.id)) return;
+    }
+    // Standard and balanced Ambitious skip the automatic review for a small diff (one file, under 60 lines).
+    // Only an explicit Deeper proof emphasis reviews every diff.
+    if (!explicitDepth) {
       const scope = resolveReviewScope(ctx.cwd, lastPrompt);
       const preview = await collectReviewDiff(ctx.cwd, scope);
       const fileCount = (preview.match(/^\+\+\+ b\//gm) ?? []).length;
