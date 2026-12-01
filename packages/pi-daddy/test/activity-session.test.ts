@@ -138,3 +138,60 @@ test("FIFO session cannot block the bounded usage reader", async (t) => {
   });
   assert.deepEqual(JSON.parse(result), { unavailable: "session-invalid" });
 });
+
+test("a child's own usage counts its extension calls once, and an extension call without usage leaves it unknown", async () => {
+  // Breaks if: src/executors/activity-session.ts stops reading `pi-daddy:model-usage:v1` entries (the cold review's
+  // 16 tokens go missing from the child's ledger usage), adds a call made inside a tool as well as that tool's
+  // result usage (quick_review's 32 tokens arrive twice), or treats a call without usage, or one started and never
+  // ended, as zero instead of leaving the child's own usage unknown (decision 2026-12-01).
+  const entry = "pi-daddy:model-usage:v1";
+  const manager = SessionManager.inMemory();
+  manager.appendMessage(user());
+  manager.appendMessage(answer(1, 0.5) as never);
+  manager.appendCustomEntry(entry, { v: 1, kind: "started", call: "q", purpose: "quick-review", toolCallId: "t" });
+  manager.appendCustomEntry(entry, {
+    v: 1,
+    kind: "call",
+    call: "q",
+    purpose: "quick-review",
+    toolCallId: "t",
+    usage: answer(32, 0.25).usage,
+  });
+  manager.appendCustomEntry(entry, { v: 1, kind: "tool", toolName: "quick_review", toolCallId: "t", calls: 1 });
+  manager.appendMessage({
+    role: "toolResult",
+    toolCallId: "t",
+    toolName: "quick_review",
+    content: [{ type: "text", text: "ok" }],
+    isError: false,
+    timestamp: 3,
+    usage: answer(32, 0.25).usage,
+  } as never);
+  manager.appendCustomEntry(entry, { v: 1, kind: "started", call: "c", purpose: "cold-review" });
+  manager.appendCustomEntry(entry, {
+    v: 1,
+    kind: "call",
+    call: "c",
+    purpose: "cold-review",
+    usage: answer(16, 2).usage,
+  });
+  const session = await fixture(bytes(manager));
+  const counted = await session.usage();
+  assert.equal(counted.usage?.input, 49);
+  assert.equal(counted.usage?.cost.total, 2.75);
+
+  manager.appendCustomEntry(entry, { v: 1, kind: "started", call: "open", purpose: "cold-review" });
+  await writeFile(session.path, bytes(manager));
+  assert.equal((await session.usage()).unavailable, "usage-missing", "started and never ended");
+  manager.appendCustomEntry(entry, {
+    v: 1,
+    kind: "call",
+    call: "open",
+    purpose: "cold-review",
+    usageUnavailable: "call-failed",
+  });
+  await writeFile(session.path, bytes(manager));
+  const failed = await session.usage();
+  assert.equal(failed.unavailable, "usage-missing", "a failed call is unknown, not zero");
+  assert.equal(failed.usage, undefined);
+});

@@ -361,6 +361,34 @@ test("a provider failure is left unscored and unknown usage stays unknown throug
   assert.match(run.markdown, /\| `standard` \(baseline\) \| 1 \/ 2 \|.*\| unknown \(0\/2\) \| unknown \(0\/2\) \|/);
 });
 
+// Breaks if the usage pi-daddy records for the model calls it makes itself (decision 2026-12-01) stops reaching the
+// session's total: observe.mjs's extensionUsage not reading `pi-daddy:model-usage:v1` entries from the session file,
+// run.mjs not handing it the session, or a recorded call without usage being summed as zero.
+test("the usage pi-daddy records for its own model calls is added, and a call without usage stays unknown", async (t) => {
+  const script = {
+    "ambitious/1": {
+      ...{ solution: "reference", says: "success", usage: "known", tokens: 8000 },
+      ...{ meteredReview: 300, coldReview: 700 },
+    },
+    "ambitious/2": { solution: "reference", says: "success", usage: "known", tokens: 8000, coldReview: "missing" },
+  };
+  const run = await runBenchmark(options(t, ["--tasks", "order-total", "--arms", "ambitious", "--reps", "2"]), {
+    ...nothingLive(),
+    behaviour: ({ arm, rep }) => script[`${arm.id}/${rep}`],
+  });
+  const row = (rep) => run.report.sessions.find((session) => session.rep === rep);
+  const telemetry = (rep) => JSON.parse(readFileSync(join(run.out, "sealed", row(rep).id, "telemetry.json"), "utf8"));
+  assert.equal(row(1).tokens, 9000, "the root's 8000, quick_review's 300 and the cold review's 700");
+  assert.deepEqual(row(1).unmetered, []);
+  const { costUsd, ...extension } = telemetry(1).usage.extension;
+  assert.deepEqual(extension, { calls: 2, byPurpose: { "quick-review": 1, "cold-review": 1 }, tokens: 1000 });
+  assert.ok(Math.abs(costUsd - 0.0003) < 1e-12, String(costUsd));
+  assert.equal(row(2).tokens, "unknown");
+  assert.deepEqual(row(2).unmetered, ["cold-review"]);
+  assert.equal(telemetry(2).usage.seen.tokens, 8000, "what was seen stays a lower bound");
+  assert.equal(run.report.sets.working.arms.ambitious.sessionsWithUnmeteredCalls, 1);
+});
+
 // Breaks if the time limit stops only the process the runner started and leaves what that process started still
 // running, or if a session stopped at the limit is thrown away instead of being judged on what it left.
 test(

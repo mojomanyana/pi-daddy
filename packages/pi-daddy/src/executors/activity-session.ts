@@ -17,6 +17,7 @@ import {
   addUnansweredCalls,
   DELEGATION_RESULT_TOOLS,
   delegationCallIds,
+  MODEL_USAGE_ENTRY,
   type ObservedChildUsage,
 } from "./child-usage.ts";
 import { tmpdir } from "node:os";
@@ -203,6 +204,8 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
   let delegated: ObservedChildUsage | undefined;
   // This turn's delegation calls still without a result, by id: a child stopped while it waited on its own child.
   const unanswered = new Map<string, number>();
+  // This turn's extension model calls (`MODEL_USAGE_ENTRY`) started and not yet ended.
+  const openCalls = new Set<string>();
   try {
     const read = await readBoundedBytes(resolved, { maxBytes: MAX_USAGE_SESSION_BYTES, timeoutMs: 3000 });
     if (!read.ok)
@@ -243,6 +246,22 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
         }
         usage = object(message.usage);
         if (message.role === "toolResult" && !usage) continue;
+      } else if (entry.type === "custom" && entry.customType === MODEL_USAGE_ENTRY) {
+        // A model call an extension made itself (decision 2026-12-01). One made inside a tool reaches this total as
+        // that tool's result usage, so only a call outside any tool adds its own; any call without usage, or
+        // started and never ended, leaves the child's own usage unknown.
+        const data = object(entry.data);
+        if (data?.kind !== "started" && data?.kind !== "call") continue;
+        const call = data.call;
+        if (typeof call !== "string" || !call) return { unavailable: "session-invalid" };
+        if (data.kind === "started") {
+          openCalls.add(call);
+          continue;
+        }
+        openCalls.delete(call);
+        if (data.usageUnavailable !== undefined || !object(data.usage)) incomplete = true;
+        if (incomplete || data.toolCallId !== undefined) continue;
+        usage = object(data.usage);
       } else if (["usage", "compaction", "branch_summary"].includes(entry.type)) {
         usage = object((entry as unknown as Record<string, unknown>).usage);
         if (!usage) {
@@ -273,6 +292,7 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
         return { unavailable: "session-invalid" };
       found = true;
     }
+    if (openCalls.size > 0) incomplete = true;
     delegated = addUnansweredCalls(
       delegated,
       [...unanswered.values()].reduce((sum, waiting) => sum + waiting, 0),

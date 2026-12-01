@@ -42,6 +42,7 @@ import { workModeLabel } from "../src/kernel/work-mode.ts";
 import { setWorkMode, workModeSnapshot } from "./work-mode.ts";
 import { setAutoApproval } from "./session-auto-mode.ts";
 import type { GrantsSession } from "./session.ts";
+import { usageMeter } from "./model-usage.ts";
 
 const MAX_EVENTS = 60;
 const MAX_TASKS = 30;
@@ -89,6 +90,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
   const classifierSettings = createClassifierSettings(
     () => lastCtx,
     () => session.depth === 0,
+    pi,
   );
   let harvestGeneration = 0;
   let retryHarvest: (() => void) | undefined;
@@ -544,12 +546,18 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
         ctx as unknown as { sessionManager?: { getSessionFile?: () => string | undefined } }
       ).sessionManager?.getSessionFile?.();
       reportActivity("Harvest · checking whether to keep this turn", ctx);
+      // The classifier's model call is recorded in the session file (decision 2026-12-01).
       void classifyHarvestCandidate({
         signals,
-        registry,
+        registry: usageMeter(pi).registry(registry, "harvest-classifier"),
         fallbackModel,
         ...(cfg?.harvest?.classifier
-          ? { classifier: { model: cfg.harvest.classifier, registry: ctx.modelRegistry } }
+          ? {
+              classifier: {
+                model: cfg.harvest.classifier,
+                registry: usageMeter(pi).registry(ctx.modelRegistry, "harvest-classifier"),
+              },
+            }
           : {}),
         minConfidence: cfg?.harvest?.classifier
           ? thresholdFor(cfg.harvest, cfg.harvest.classifier)

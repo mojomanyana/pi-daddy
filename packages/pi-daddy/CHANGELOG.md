@@ -1,5 +1,17 @@
 # Changelog — pi-daddy
 
+## 1.5.0 - 2026-12-01
+
+- Model calls pi-daddy makes itself now record their usage in the session file. The automatic cold review, escalation reviews, `quick_review`, a tournament's judge and each candidate, the harvest classifier, routing-classifier predictions and the dashboard's classifier test append `pi-daddy:model-usage:v1` custom session entries: a `started` entry before the request, a `call` entry with Pi's reported usage and the answering model (or `usageUnavailable`: `not-reported`, `call-failed`, `stopped`), and a `tool` entry when a metered tool's execution ends. The governance ledger and its contract are unchanged.
+
+- `quick_review` and `delegate_tournament` return the sum of their calls' reported usage as the tool result's `usage`, so Pi's session statistics, footer and cost include them. A governed child's usage reader counts these calls as the child's own, and a call that reports no usage, or starts and never ends, leaves the child's usage unknown instead of counting it as zero.
+
+- Tournament candidates run their `pi` process in JSON mode so their usage can be read. Candidate results, verification and the judge are otherwise unchanged.
+
+- The ambition benchmark adds these records to each session's total and marks a session unmetered only when a recorded call lacks usage, a call started without ending, or `quick_review` or a tournament ran without its `tool` entry (an older pi-daddy).
+
+- Not covered: a tool that throws after its calls ran returns no result `usage`, so Pi's totals miss those calls while the session entries still hold them; the OpenRouter direct classifier path is recorded as `not-reported`.
+
 ## 1.4.0 - 2026-11-30
 
 - `delegate_tournament` can select by a measured number. Pass `score` with a command, a direction and the protected paths; Daddy measures the starting state and each verified candidate one at a time, restores protected paths after each, and lets only a strictly better score win. The result carries the baseline, each candidate's score and the target status. A score run whose cleanup cannot be confirmed stops the tournament.

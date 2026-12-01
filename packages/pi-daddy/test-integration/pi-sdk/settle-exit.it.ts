@@ -114,7 +114,19 @@ test("a request whose final review is blocked by provider errors settles and the
     .filter((event) => event.type === "entry_appended")
     .map((event) => event.entry?.customType)
     .filter(Boolean);
-  assert.deepEqual(appended, ["pi-daddy-final-review", "pi-daddy-final-review-blocked"], stderr);
+  // The cold review's model call is recorded too (decision 2026-12-01): started, then ended with no usable answer.
+  const metered = events
+    .filter((event) => event.type === "entry_appended" && event.entry?.customType === "pi-daddy:model-usage:v1")
+    .map((event) => [event.entry.data.kind, event.entry.data.purpose]);
+  assert.deepEqual(metered, [
+    ["started", "cold-review"],
+    ["call", "cold-review"],
+  ]);
+  assert.deepEqual(
+    appended.filter((type) => type !== "pi-daddy:model-usage:v1"),
+    ["pi-daddy-final-review", "pi-daddy-final-review-blocked"],
+    stderr,
+  );
   assert.equal(
     events.filter((event) => event.type === "message_end" && event.message.stopReason === "error").length,
     2,

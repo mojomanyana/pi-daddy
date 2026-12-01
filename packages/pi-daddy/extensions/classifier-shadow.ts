@@ -7,6 +7,7 @@ import { readEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
 import { askClassifier } from "../src/products/decision-classifier.ts";
 import { redactHarvestText } from "../src/products/session-harvest.ts";
 import type { GrantsSession } from "./session.ts";
+import { usageMeter } from "./model-usage.ts";
 
 export const shadowLog = () => join(userStateDir(), "classifier-routing.jsonl");
 type Row = { sessionId: string; toolCallId: string; kind: string };
@@ -56,7 +57,8 @@ export function registerClassifierShadow(
     const start = performance.now();
     const sessionSignal = lifetime.signal;
     void askClassifier(
-      ctx.modelRegistry,
+      // Each routing prediction's model call is recorded in the session file (decision 2026-12-01).
+      usageMeter(pi).registry(ctx.modelRegistry, "classifier-routing"),
       model,
       evidence,
       {

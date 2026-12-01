@@ -35,6 +35,7 @@ import {
 import { registerWorkModeCommand } from "./work-mode-command.ts";
 import { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope } from "./review-scope.ts";
 import { createSkillHarnessGate } from "./skill-harness-gate.ts";
+import { usageMeter } from "./model-usage.ts";
 import {
   beginRequestSnapshot,
   forgetRequestSnapshot,
@@ -260,6 +261,7 @@ async function runColdDiffReview(
   onAttempt?: (scope: ReviewScope) => void,
   explicitRoots?: readonly string[],
   since?: RequestSnapshot,
+  purpose: "cold-review" | "escalation-review" = "cold-review",
 ): Promise<{ pass: boolean; feedback?: string; scope: ReviewScope }> {
   const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
   try {
@@ -274,8 +276,10 @@ async function runColdDiffReview(
       roots: scope.roots,
       detail: `Principal · cold review started (${scope.label})`,
     });
-    const registry = (ctx as any).modelRegistry;
-    if (!model || typeof registry?.streamSimple !== "function") throw Error("Review model unavailable");
+    const found = (ctx as any).modelRegistry;
+    if (!model || typeof found?.streamSimple !== "function") throw Error("Review model unavailable");
+    // Recorded in the session file, the one place a call made outside any tool can be seen (decision 2026-12-01).
+    const registry = usageMeter(pi).registry(found, purpose);
     const clippedDiff = trimmed.length > 24_000 ? `${trimmed.slice(0, 24_000)}\n...[truncated]` : trimmed;
     const reviewPrompt = [
       "You are an independent, cold senior engineer reviewing ONLY this git diff against",
@@ -377,6 +381,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       noteColdReview,
       undefined,
       requestSnapshot(session, lastCtx.cwd),
+      "escalation-review",
     );
     const send = (pi as any).sendUserMessage;
     if (!verdict.pass && verdict.feedback && typeof send === "function") {

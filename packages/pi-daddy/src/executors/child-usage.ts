@@ -27,6 +27,12 @@
  */
 import type { ChildUsageTotals } from "../governance/ledger-events.ts";
 
+/**
+ * The custom session entry recording a model call an extension made itself (`extensions/model-usage.ts`, decision
+ * 2026-12-01). Defined here so a child's usage reader, in this layer, can count it.
+ */
+export const MODEL_USAGE_ENTRY = "pi-daddy:model-usage:v1";
+
 /** The tools whose results report children's usage. `delegate_describe` starts nothing. */
 export const DELEGATION_RESULT_TOOLS: ReadonlySet<string> = new Set(["delegate", "delegate_all", "delegate_chain"]);
 

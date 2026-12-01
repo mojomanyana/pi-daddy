@@ -171,7 +171,7 @@ async function runCell(cell, context) {
       finalReviewPassed: session.finalReviewPassed,
       finalReviewBlocked: session.finalReviewBlocked,
       tools: events.tools,
-      usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem }),
+      usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem, session }),
       eventsTruncated: process.eventsTruncated,
       stderrTail: process.stderrTail,
     },
