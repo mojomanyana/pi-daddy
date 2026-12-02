@@ -1,6 +1,5 @@
 import {
   beginReviewedRequest,
-  finalReviewHold,
   forgetReviewedRequest,
   noteReviewRequest,
   recordColdReviewBlocker,
@@ -10,16 +9,11 @@ import {
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
+import { createReviewBudget } from "./review-budget.ts";
 import {
-  ambitiousEffortRefusal,
   delegationUnits,
   ENV_WORK_MODE,
-  MAX_REVIEW_ROUNDS,
   parseWorkMode,
-  reviewRoundRefusal,
-  startsReviewRound,
-  statedTaskSize,
-  type TaskSize,
   standardWorkMode,
   workModeGuidance,
   type WorkModeSelection,
@@ -345,11 +339,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let lastCtx: ExtensionContext | undefined;
   let coldReviewRanForTurn = false;
   let escalatedForTurn = false;
-  // Per-request effort bound in Ambitious: the size the model (or the prompt) last stated and the child units started.
-  let statedSize: TaskSize | undefined;
-  let delegatedUnits = 0;
-  // Review rounds in this root request, either mode; the automatic cold review counts as one.
-  let reviewRounds = 0;
+  // Per-request review budget (either mode) and Ambitious child bound, by the size the model or prompt stated.
+  const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
 
   pi.events?.on?.("skill-harness:eval-result:v1", (payload: unknown) => {
@@ -434,9 +425,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     lastPrompt = "";
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
-    statedSize = undefined;
-    delegatedUnits = 0;
-    reviewRounds = 0;
+    budget.reset();
     skillHarnessGate.resetSession();
   };
 
@@ -451,9 +440,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     escalatedForTurn = false;
     skillHarnessGate.resetTurn();
     lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
-    statedSize = statedTaskSize(lastPrompt);
-    delegatedUnits = 0;
-    reviewRounds = 0;
+    // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
+    budget.begin(lastPrompt);
     const selected = beginWorkModeRequest(session, true);
     if (current(session)?.inherited) return;
     const guidance = workModeGuidance(selected, "parent");
@@ -512,45 +500,25 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     }
   });
 
-  // Mechanical lever 1c: Ambitious delegation follows the stated task size. Only the owning parent is bounded;
-  // Standard and inherited child sessions are untouched. The model may restate the size to raise or lower it.
+  // Mechanical lever 1c: the owning parent's review budget and, in Ambitious, delegation by stated size
+  // (extensions/review-budget.ts). Inherited child sessions are untouched. The model may restate the size.
   const ambitiousParent = () => !current(session)?.inherited && capturedWorkMode(session)?.mode === "ambitious";
   pi.on("message_end", (event) => {
     const message = (event as { message?: { role?: string; content?: unknown } }).message;
     if (message?.role !== "assistant" || !Array.isArray(message.content)) return;
-    const text = message.content
-      .filter((part: any) => part?.type === "text" && typeof part.text === "string")
-      .map((part: any) => part.text)
-      .join("\n");
-    statedSize = statedTaskSize(text) ?? statedSize;
+    budget.noteText(
+      message.content
+        .filter((part: any) => part?.type === "text" && typeof part.text === "string")
+        .map((part: any) => part.text)
+        .join("\n"),
+    );
   });
   pi.on("tool_call", (event, ctx) => {
     const call = event as { toolName: string; input?: unknown };
     const state = current(session);
     if (!state || state.inherited || delegationUnits(call.toolName, call.input) === undefined) return;
-    // A pending final sign-off asks for exactly this call; refusing it would hold the request until it is BLOCKED.
-    // It is neither bounded nor counted, matching the predicate run-delegation.ts uses to attach the assignment.
-    // Its own bound is the sign-off review count in final-review.ts.
-    const input = (call.input ?? {}) as { agent?: unknown; workspace?: unknown };
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
-    const hold = call.toolName === "delegate" && input.agent === "review" && !input.workspace && cwd;
-    if (hold && finalReviewHold(session, cwd) === "open") return;
-    if (hold && finalReviewHold(session, cwd) === "spent")
-      return {
-        block: true,
-        reason:
-          "delegate did not run: every final sign-off review this request allows has run. Do not change the delivery " +
-          "further; report the remaining blockers to the user. The delivery settles as unverified.",
-      };
-    const review = startsReviewRound(call.toolName, call.input);
-    if (review && reviewRounds >= MAX_REVIEW_ROUNDS)
-      return { block: true, reason: reviewRoundRefusal(call.toolName, reviewRounds) };
-    if (ambitiousParent()) {
-      const reason = ambitiousEffortRefusal(statedSize, delegatedUnits, call.toolName, call.input);
-      if (reason) return { block: true, reason };
-      delegatedUnits += delegationUnits(call.toolName, call.input)!;
-    }
-    if (review) reviewRounds++;
+    return budget.toolCall(call.toolName, call.input, cwd, ambitiousParent());
   });
 
   // Mechanical lever 2: Skill Harness failure gate (tracked by skill + scenario; bounded
@@ -602,8 +570,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         ) ?? { entries, continue: false }
       );
     }
-    // Two review rounds already ran: the remaining gate is the final sign-off, not another round.
-    if (coldReviewRanForTurn || !lastPrompt || reviewRounds >= MAX_REVIEW_ROUNDS) return;
+    // The review rounds this request allows already ran, or a sign-off passed: the remaining gate is the sign-off.
+    if (coldReviewRanForTurn || !lastPrompt || !budget.coldReviewMayRun()) return;
     const active = capturedWorkMode(session);
     const ambitiousBalanced = active?.mode === "ambitious" && active.emphases.length === 0;
     const explicitDepth = active?.mode === "ambitious" && active.emphases.includes("depth");
@@ -625,7 +593,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       if (fileCount < 2 && lineCount < 60) return;
     }
     coldReviewRanForTurn = true;
-    reviewRounds++;
+    budget.countColdReview();
     const verdict = await runColdDiffReview(
       ctx,
       lastPrompt,

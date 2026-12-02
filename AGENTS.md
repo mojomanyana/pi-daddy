@@ -218,6 +218,32 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-02 — One review budget per user request; after a passing sign-off a fix gets a change check
+
+The rule: the owning parent's review budget (`extensions/review-budget.ts`, called from the `tool_call` hook in
+`extensions/work-mode.ts`) lives from `before_agent_start` to `agent_settled`, and Pi's settle continuations keep it.
+Review rounds follow the stated size in Standard and Ambitious (the size table in `src/kernel/work-mode.ts`):
+none at small, one at medium, two at large or unsized. The automatic cold review is a round from the same budget. A
+`delegate` to `review` that a pending sign-off asks for is no round, but `claimSignoffReview`
+(`extensions/final-review.ts`) counts every such call toward the sign-off limit of two whether or not it returns a
+verdict; a third is refused and the request settles BLOCKED. A passing sign-off verdict keeps the tree it reviewed:
+a later change gets a change check of only the files changed since, not another complete review, and any other review
+call in that request is refused with a request to finish. Standard keeps its guidance no-op; only the bound reads the
+size line, which Principal's bootstrap asks for. What forces it: the 2026-12-01 release benchmark (144 sessions,
+pi-daddy 1.4.0, Principal 7.1.0, gpt-5.6-sol). Complex tasks cost plain Pi 5 to 12 turns and $0.11 to $0.23; Standard
+took 15 to 25 turns and $0.57 to $1.29 with 3 to 5 review delegates per request (floor-area Standard ran five with
+one sign-off hold), Ambitious the same. Root causes: a review `delegate` while a sign-off hold was pending was exempt
+from every bound and uncounted, and sign-off counted only complete verdicts, so a reviewer that returned no bindable
+verdict could be asked again without limit inside one continuation; and a change after a passing sign-off asked for a
+complete review again, because only a FAIL kept the reviewed tree. The round counter was not reset by continuations:
+Pi 1.6.1 emits `before_agent_start` only when a prompt starts a run (`_startRun`), and settle continuations call
+`agent.continue()`. Pinned by `test-integration/pi-sdk/review-budget.it.ts` (real continuation path, five reviews ran
+before), `test/work-mode-effort.test.ts` and `test/final-review.test.ts`.
+Not established: that live sessions now cost less or keep their quality (no live run); a sign-off call that fails for
+reasons outside the reviewer (spawn failure, grant refusal) now spends one of the two; a medium request whose one
+review and two sign-off checks still find blockers settles BLOCKED where a further review might have passed; a size
+the model understates lowers the budget until it restates the size; children's own reviews are not counted.
+
 ### 2026-12-01 — Model calls pi-daddy makes itself record their usage in the session file
 
 The rule: every model call an extension makes on the session's behalf, rather than the session's own assistant turns
@@ -288,6 +314,9 @@ Not established: that the sessions now finish inside the limit or keep their qua
 were not available here); a sign-off whose fix check still fails now ends BLOCKED where a third full review might have
 passed; the fix check trusts that the complete review listed every blocker it saw; children's own reviews are not
 counted.
+2026-12-02: reversed in part. Sign-off review calls the owning parent starts now count whether or not they return a
+verdict, review rounds follow the stated size, and a change after a passing sign-off gets a change check; see the
+2026-12-02 decision.
 
 ### 2026-11-30 — Delegation tool text is measured from the captured request and kept under ceilings
 

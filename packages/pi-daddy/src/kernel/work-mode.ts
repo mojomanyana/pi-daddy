@@ -88,8 +88,15 @@ export function delegationUnits(toolName: string, input: unknown): number | unde
   return undefined;
 }
 
-/** Review rounds per root request in either mode, counting the automatic cold review. */
+/** Review rounds per root request in either mode, counting the automatic cold review; the most any size allows. */
 export const MAX_REVIEW_ROUNDS = 2;
+/**
+ * Review rounds by the size the model (or the prompt) stated, in Standard and Ambitious. A request with no stated
+ * size keeps MAX_REVIEW_ROUNDS. The final sign-off review Daddy asks for is not a round; final-review.ts bounds it.
+ */
+export const REVIEW_ROUNDS_BY_SIZE: Record<TaskSize, number> = { small: 0, medium: 1, large: MAX_REVIEW_ROUNDS };
+export const reviewRoundLimit = (size: TaskSize | undefined) =>
+  size ? REVIEW_ROUNDS_BY_SIZE[size] : MAX_REVIEW_ROUNDS;
 const REVIEW_AGENTS = new Set(["review", "review-perf", "review-security"]);
 
 /**
@@ -107,12 +114,29 @@ export function startsReviewRound(toolName: string, input: unknown): boolean {
   return false;
 }
 
-export function reviewRoundRefusal(toolName: string, used: number): string {
+export function reviewRoundRefusal(toolName: string, used: number, size?: TaskSize): string {
+  const limit = reviewRoundLimit(size);
+  const allows = size
+    ? `\`Size: ${size}\` allows ${limit} review round${limit === 1 ? "" : "s"} per request`
+    : `a request allows ${limit} review rounds`;
   return (
-    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"} and allows ` +
-    `${MAX_REVIEW_ROUNDS} (the automatic review counts as one). Do not start another review. Fix only the verified ` +
-    "blockers the last review reported, rerun the affected tests, and list its remaining findings in your final " +
-    "reply. A final sign-off review that Daddy asks for is still allowed."
+    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"} and ${allows} ` +
+    "(the automatic review counts as one). Do not start another review. " +
+    (used
+      ? "Fix only the verified blockers the last review reported, rerun the affected tests, and list its remaining " +
+        "findings in your final reply. "
+      : "Edit directly and run the covering test. ") +
+    "A final sign-off review that Daddy asks for is still allowed." +
+    (size && size !== "large" ? " If the task is bigger, state the new size on its own line and call again." : "")
+  );
+}
+
+/** A complete sign-off review of this request passed: later changes get a check of only what changed, not a review. */
+export function reviewAfterPassRefusal(toolName: string): string {
+  return (
+    `${toolName} did not run: a complete independent sign-off review of this request already passed. Do not start ` +
+    "another review. Rerun the affected tests and give your final reply. If you changed code since that review, " +
+    "Daddy asks one reviewer to check only the changed files."
   );
 }
 
@@ -159,8 +183,9 @@ export function workModeGuidance(value: WorkModeSelection | undefined, role: "pa
         "a shared boundary, or depth the user asked for). Small: edit directly and run the covering test once, " +
         "with no skill file or delegation. Medium: one skill, at most one review. A question needs no size. " +
         "Delegation follows the stated size: none at small, two children at medium or unsized, tournaments only at " +
-        "large; a requested final sign-off review is always allowed. At most two review rounds run per request: " +
-        "after a review, fix its blockers, rerun the tests and report the rest instead of reviewing again.",
+        "large. Reviews follow it too: none at small, one at medium, two at large. A requested final sign-off review " +
+        "is always allowed; after a passing review, a later fix gets a check of only what changed. After a review, " +
+        "fix its blockers, rerun the tests and report the rest instead of reviewing again.",
     );
   if (selected.length === 0) {
     lines.push(

@@ -5,12 +5,14 @@ import { execFileSync } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { exchange, nativeOutcome } from "./final-review-outcome.ts";
 import { randomUUID } from "node:crypto";
 import { capturedFileReads, ChildFinalCapture } from "../src/executors/child-final.ts";
 import { successfulFileReads } from "../src/executors/child-file-reads.ts";
 import { completelyReadFiles, finalReviewFiles } from "../extensions/final-review-files.ts";
 import {
   beginReviewedRequest,
+  claimSignoffReview,
   finalReviewAssignment,
   finalReviewHold,
   finalReviewTask,
@@ -18,6 +20,7 @@ import {
   noteReviewRequest,
   recordColdReviewBlocker,
   settleReviewedRequest,
+  signoffPassed,
   startIndependentReview,
 } from "../extensions/final-review.ts";
 import type { GrantsSession } from "../extensions/session.ts";
@@ -40,98 +43,6 @@ async function checkout() {
     cwd: dir,
   });
   return dir;
-}
-function exchange(file: string, id: string, args: Record<string, unknown> = {}, error = false, text = "read output") {
-  return [
-    {
-      role: "assistant",
-      content: [{ type: "toolCall", id, name: "read", arguments: { path: file, ...args } }],
-      stopReason: "toolUse",
-      timestamp: 1,
-    },
-    {
-      role: "toolResult",
-      toolName: "read",
-      toolCallId: id,
-      isError: error,
-      content: [{ type: "text", text }],
-      timestamp: 2,
-    },
-  ];
-}
-async function nativeOutcome(cwd: string, paths: string[], verdict = "VERDICT: PASS"): Promise<DelegationOutcome> {
-  const root = await tempDir("final-review-child-");
-  const header = { type: "session", version: 3, id: randomUUID(), timestamp: new Date().toISOString(), cwd: root };
-  const user = { role: "user", content: [{ type: "text", text: "Dedicated review" }], timestamp: 0 };
-  const assistant = { role: "assistant", content: [{ type: "text", text: verdict }], stopReason: "stop", timestamp: 3 };
-  const observed = await Promise.all(
-    paths.map(async (path, i) => exchange(path, "r" + i, {}, false, await readFile(join(cwd, path), "utf8"))),
-  );
-  const messages = [user, ...observed.flat(), assistant];
-  const file = join(root, "session.jsonl");
-  const entries = [
-    header,
-    ...messages.map((message, i) => ({
-      type: "message",
-      id: String(i),
-      parentId: i ? String(i - 1) : null,
-      message,
-      timestamp: header.timestamp,
-    })),
-  ];
-  const serial = (values: unknown[]) => values.map((v) => JSON.stringify(v)).join("\n") + "\n";
-  await writeFile(file, serial(entries));
-  const capture = new ChildFinalCapture();
-  capture.observe(
-    Buffer.from(
-      serial([
-        header,
-        { type: "agent_start" },
-        ...messages.map((message) => ({ type: "message_end", message })),
-        { type: "agent_settled" },
-      ]),
-    ),
-  );
-  const final = await capture.finish(file);
-  assert.equal(final.state, "complete");
-  const identity = {
-    revision: 1 as const,
-    executionId: "exec:test",
-    nonce: "test",
-    root,
-    rootDevice: "1",
-    rootInode: "2",
-    bootId: "test",
-    pidNamespace: "test",
-    helperPid: 100,
-    helperStartTicks: "3",
-    helperSha256: "a".repeat(64),
-    workerPid: 101,
-    ownershipPath: join(root, "ownership"),
-    receiptPath: join(root, "receipt"),
-  };
-  return {
-    ok: true,
-    exitCode: 0,
-    work: "succeeded",
-    text: verdict,
-    final,
-    granted: ["tool:read"],
-    depth: 1,
-    cleanup: {
-      state: "settled",
-      identity,
-      receipt: {
-        state: "settled",
-        identity,
-        workerCode: 0,
-        workerSignal: 0,
-        reason: "worker-exit",
-        reapedAll: true,
-      },
-    },
-    observation: { state: "complete", reasons: [] },
-  };
 }
 test("only a fully observed dedicated reviewer binds a pass, and later edits or cold blockers revoke it", async () => {
   const cwd = await checkout(),
@@ -455,4 +366,65 @@ test("after a complete sign-off review reports blockers, one more review checks 
   await writeFile(join(second.cwd, "app"), "delivered and fixed");
   await second.review(["app"], "VERDICT: PASS");
   assert.equal(typeOf(settleReviewedRequest(second.session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if startIndependentReview stops keeping the tree a passing sign-off review saw (the next assignment after a
+// later change would again be a complete review: floor-area, estimate-async and critical-path in the 2026-12-01
+// release benchmark ran up to five reviews per request) or finalReviewTask stops limiting that check to what changed.
+test("after a passing sign-off review, a later change gets a check of only the changed files", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  await writeFile(join(cwd, "lib"), "library");
+  execFileSync("git", ["add", "lib"], { cwd });
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "lib"], { cwd });
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
+  await writeFile(join(cwd, "lib"), "library changed");
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const complete = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(complete.changeCheck, undefined, "the first sign-off review is complete");
+  startIndependentReview(session, "review", cwd, ["tool:read"], "s1", complete)!.finish(
+    await nativeOutcome(cwd, ["app", "lib"]),
+  );
+  assert.equal(signoffPassed(session), true);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+  await writeFile(join(cwd, "app"), "delivered, tidied after the pass");
+  const hold = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(hold), "pi-daddy-final-review");
+  assert.match((hold?.entries?.at(-1) as { content: string }).content, /Daddy limits the check to the files changed/);
+  const change = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(change.changeCheck, true);
+  assert.equal(change.fixCheck, undefined);
+  assert.deepEqual(JSON.parse(change.files!.material).readInFull, ["app"], "only what changed since the pass");
+  assert.match(finalReviewTask(change), /CHANGE CHECK[\s\S]*already passed[\s\S]*Do not raise findings about code/);
+  assert.doesNotMatch(finalReviewTask(change), /inspect the complete delivered code/);
+  startIndependentReview(session, "review", cwd, ["tool:read"], "s2", change)!.finish(
+    await nativeOutcome(cwd, ["app"]),
+  );
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if claimSignoffReview stops counting sign-off review calls that return no usable verdict: the 2026-12-01
+// release benchmark's model could repeat a pending sign-off review without bound inside one continuation.
+test("sign-off review calls count toward the cap whether or not they return a verdict", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(claimSignoffReview(session, cwd), undefined, "no hold yet: an ordinary review, not a sign-off");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  for (let call = 1; call <= 2; call++) {
+    assert.equal(claimSignoffReview(session, cwd), "open", `sign-off call ${call}`);
+    const assignment = finalReviewAssignment(session, "review", cwd);
+    assert.ok(assignment, "the claimed call carries the sign-off assignment");
+    startIndependentReview(session, "review", cwd, ["tool:read"], "partial", assignment)!.finish(
+      await nativeOutcome(cwd, [], "VERDICT: PASS"),
+    );
+  }
+  assert.equal(claimSignoffReview(session, cwd), "spent");
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.match((blocked?.entries?.at(-1) as { content: string }).content, /all 2 sign-off reviews/);
 });
