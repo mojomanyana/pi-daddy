@@ -8,7 +8,7 @@ const task = (id, set) => ({ id, set, checks: CHECKS });
 /** One session as readResults returns it. `failed` lists the sub-checks that failed; none means a pass. */
 function session(taskId, arm, rep, given = {}) {
   const { failed = [], unscored = null, claim = "success", reviewPassed = false, reviewBlocked = false } = given;
-  const { tokens = 1000, costUsd = 0.01, wallMs = 1000, outcome = "completed" } = given;
+  const { tokens = 1000, costUsd = 0.01, wallMs = 1000, outcome = "completed", coldReviewsUnavailable } = given;
   const status =
     unscored === "verifier-error" ? "verifier-error" : unscored ? "not-run" : failed.length ? "fail" : "pass";
   return {
@@ -29,6 +29,7 @@ function session(taskId, arm, rep, given = {}) {
       wallMs,
       finalReviewPassed: reviewPassed,
       finalReviewBlocked: reviewBlocked,
+      ...(coldReviewsUnavailable === undefined ? {} : { coldReviewsUnavailable }),
       usage: { total: { tokens, costUsd }, unmetered: [], childModels: [] },
     },
   };
@@ -330,4 +331,22 @@ test("within each set, passed / scored is summarised per arm per tier", () => {
 
   const old = buildReport({ manifest: manifest([task("s1", "working")], ["standard", "ambitious"], 1), sessions });
   assert.deepEqual(Object.keys(old.sets.working.tiers), ["untiered"]);
+});
+
+// Breaks if summariseArm or renderMarkdown (report.mjs) stops counting the automatic reviews pi-daddy recorded as
+// unavailable (decision 2026-12-02): in the 2026-12-02 run all five timed out and the report said nothing.
+test("automatic reviews that gave no verdict are counted per arm and named in the report", () => {
+  const tasks = [task("t1", "working"), task("t2", "working")];
+  const sessions = [
+    session("t1", "standard", 1),
+    session("t2", "standard", 1),
+    session("t1", "ambitious", 1, { coldReviewsUnavailable: 2 }),
+    session("t2", "ambitious", 1, { coldReviewsUnavailable: 1 }),
+  ];
+  const report = buildReport({ manifest: manifest(tasks, ["standard", "ambitious"], 1), sessions });
+  assert.deepEqual(report.sets.working.arms.ambitious.coldReviewsUnavailable, { reviews: 3, sessions: 2 });
+  assert.deepEqual(report.sets.working.arms.standard.coldReviewsUnavailable, { reviews: 0, sessions: 0 });
+  assert.match(renderMarkdown(report), /gave no verdict[^\n]*`standard` 0 in 0 of 2 sessions; `ambitious` 3 in 2 of 2/);
+  const quiet = buildReport({ manifest: manifest(tasks, ["standard"], 1), sessions: sessions.slice(0, 2) });
+  assert.doesNotMatch(renderMarkdown(quiet), /gave no verdict/, "nothing to say when none was recorded");
 });

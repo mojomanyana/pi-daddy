@@ -53,6 +53,11 @@ export interface EcosystemDelegationConfig {
   roleTiers?: Record<string, EcosystemModelTier>;
   /** Configurable tournament candidate timeout in seconds (30..1800). Default 180. */
   tournamentTimeoutSec?: number;
+  /**
+   * Seconds the automatic cold review and an escalation review wait for the review model (30..1800). Default 120
+   * (`REVIEW_TIMEOUT_SEC`, extensions/review-deadline.ts; decision 2026-12-02).
+   */
+  reviewTimeoutSec?: number;
   /** Opt-in extra child extensions remembered per trusted workspace path -> role name -> extension paths. */
   childExtensions?: Record<string, Record<string, string[]>>;
 }
@@ -139,6 +144,13 @@ export function readEcosystemConfig(env: NodeJS.ProcessEnv = process.env): Ecosy
         (d.tournamentTimeoutSec as number) > 1800)
     )
       throw Error(`Expected delegation.tournamentTimeoutSec to be an integer from 30 to 1800 in ${file}.`);
+    if (
+      "reviewTimeoutSec" in d &&
+      (!Number.isInteger(d.reviewTimeoutSec) ||
+        (d.reviewTimeoutSec as number) < 30 ||
+        (d.reviewTimeoutSec as number) > 1800)
+    )
+      throw Error(`Expected delegation.reviewTimeoutSec to be an integer from 30 to 1800 in ${file}.`);
     if ("roleModels" in d) {
       if (
         !record(d.roleModels) ||

@@ -238,6 +238,19 @@ test("final review outcomes are read from the session file", (t) => {
   assert.equal(readSession(join(dir, "missing.jsonl")).present, false);
 });
 
+// Breaks if readSession stops counting pi-daddy's `pi-daddy-cold-review-unavailable` entries
+// (extensions/review-deadline.ts, decision 2026-12-02): a review that timed out would again leave no trace in a run.
+test("automatic reviews that gave no verdict are counted from the session file", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ambition-unavailable-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "s.jsonl");
+  const unavailable = { type: "custom", customType: "pi-daddy-cold-review-unavailable", data: { reason: "timeout" } };
+  const entries = [{ type: "session" }, unavailable, { ...unavailable, type: "custom_message" }, unavailable];
+  writeFileSync(path, entries.map((entry) => JSON.stringify(entry) + "\n").join(""));
+  assert.equal(readSession(path).coldReviewsUnavailable, 2);
+  assert.equal(readSession(join(dir, "missing.jsonl")).coldReviewsUnavailable, 0);
+});
+
 // Breaks if the reader of pi-daddy's own model-call records (`pi-daddy:model-usage:v1`, decision 2026-12-01) counts
 // a call without usage, a call that never ended, a stopped candidate's partial usage, or a metered tool execution
 // without its `tool` entry (every older pi-daddy) as known; or stops adding the recorded calls to the total.

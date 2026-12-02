@@ -157,7 +157,10 @@ export function readModelUsage(entries) {
   return { calls: [...calls.values()], tools: Object.fromEntries(tools) };
 }
 
-/** The session file after the run. The review entries are the ones extensions/final-review.ts appends. */
+/**
+ * The session file after the run. The review entries are the ones extensions/final-review.ts and
+ * extensions/review-deadline.ts append.
+ */
 export function readSession(path) {
   if (!path || !existsSync(path))
     return {
@@ -166,6 +169,7 @@ export function readSession(path) {
       finalText: "",
       finalReviewPassed: false,
       finalReviewBlocked: false,
+      coldReviewsUnavailable: 0,
       modelUsage: { calls: [], tools: {} },
     };
   const { entries } = jsonLines(path);
@@ -182,6 +186,11 @@ export function readSession(path) {
     finalReviewBlocked: entries.some(
       (e) => e?.type === "custom_message" && e.customType === "pi-daddy-final-review-blocked",
     ),
+    // An automatic cold or escalation review that started and gave no verdict (extensions/review-deadline.ts,
+    // pi-daddy's decision of 2026-12-02). Older pi-daddy wrote nothing, so zero there means not recorded.
+    coldReviewsUnavailable: entries.filter(
+      (e) => e?.type === "custom" && e.customType === "pi-daddy-cold-review-unavailable",
+    ).length,
     modelUsage: readModelUsage(entries),
   };
 }

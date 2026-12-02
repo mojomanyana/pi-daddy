@@ -170,6 +170,7 @@ async function runCell(cell, context) {
       finalMessageFrom: events.finalText ? "event stream" : session.finalText ? "session file" : "none",
       finalReviewPassed: session.finalReviewPassed,
       finalReviewBlocked: session.finalReviewBlocked,
+      coldReviewsUnavailable: session.coldReviewsUnavailable,
       tools: events.tools,
       usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem, session }),
       eventsTruncated: process.eventsTruncated,

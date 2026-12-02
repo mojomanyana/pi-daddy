@@ -47,6 +47,7 @@ export function sessionRow(session) {
     tokens: telemetry.usage?.total?.tokens ?? UNKNOWN,
     costUsd: telemetry.usage?.total?.costUsd ?? UNKNOWN,
     unmetered: telemetry.usage?.unmetered ?? [],
+    coldReviewsUnavailable: telemetry.coldReviewsUnavailable ?? 0,
     childModels: telemetry.usage?.childModels ?? [],
   };
 }
@@ -120,6 +121,11 @@ export function summariseArm(rows, tasks, reps) {
     tokens: measured(scored, "tokens"),
     costUsd: measured(scored, "costUsd"),
     sessionsWithUnmeteredCalls: rows.filter((row) => row.unmetered.length > 0).length,
+    // Automatic reviews pi-daddy started that gave no verdict: the request went on unreviewed.
+    coldReviewsUnavailable: {
+      reviews: rows.reduce((sum, row) => sum + row.coldReviewsUnavailable, 0),
+      sessions: rows.filter((row) => row.coldReviewsUnavailable > 0).length,
+    },
   };
 }
 
@@ -324,6 +330,16 @@ export function renderMarkdown(report) {
     if (unscored.length) lines.push(`Not scored, and left out of every count above: ${unscored.join("; ")}.`, "");
     if (timedOut.length)
       lines.push(`Stopped at the time limit and judged on what was there: ${timedOut.join("; ")}.`, "");
+    if (report.arms.some((arm) => set.arms[arm].coldReviewsUnavailable.reviews > 0)) {
+      const per = report.arms.map((arm) => {
+        const { reviews, sessions } = set.arms[arm].coldReviewsUnavailable;
+        return `\`${arm}\` ${reviews} in ${sessions} of ${set.arms[arm].sessions} sessions`;
+      });
+      lines.push(
+        `Automatic reviews that started and gave no verdict (timeout, provider error or no model; those sessions went on unreviewed): ${per.join("; ")}. Recorded by pi-daddy since its decision of 2026-12-02; an older pi-daddy records none.`,
+        "",
+      );
+    }
     const tiers = Object.entries(set.tiers ?? {});
     if (tiers.length) {
       lines.push(

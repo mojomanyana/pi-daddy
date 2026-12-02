@@ -13,8 +13,9 @@
  *
  * `usage` is Pi's own `Usage` shape as the provider reported it, validated as a child's is (`usageTotals`), with
  * `cost.totalFromProvider` kept. `usageUnavailable` says why there is no figure: `not-reported` (the answer had no
- * valid usage), `call-failed` (the request threw), `stopped` (a candidate process was stopped; `usage` then holds what
- * it had reported, a lower bound). A `started` entry without its `call` entry means the process ended during the
+ * valid usage), `call-failed` (the request threw, or answered `stopReason: "error"`), `stopped` (a candidate process
+ * was stopped, or a request answered `stopReason: "aborted"`; `usage` then holds what it had reported when that is
+ * not zero, a lower bound; decision 2026-12-02). A `started` entry without its `call` entry means the process ended during the
  * call. A metered tool without its `tool` entry did not finish. Readers count unknown as unknown, never as zero.
  *
  * A tool also returns the sum of its calls' reported usage as its result `usage`, which Pi adds to the session's
@@ -138,6 +139,21 @@ export function usageMeter(pi: Recorder, toolCallId?: string): UsageMeter {
 }
 
 type Stream = { result?: () => Promise<unknown> };
+type Answer = { usage?: unknown; stopReason?: unknown } | undefined;
+
+/**
+ * An answer's usage as recorded (decision 2026-12-02). A provider stopped by the caller's signal answers
+ * `stopReason: "aborted"`, and a failed request `"error"`, often with all-zero usage: recording that as the call's
+ * usage said a call that may have been billed cost nothing. Such a call is `stopped` or `call-failed`, and only usage
+ * with something in it is kept, as a lower bound.
+ */
+export function answeredUsage(answer: Answer): Pick<CallOutcome, "usage" | "unavailable"> {
+  const stop = answer?.stopReason;
+  if (stop !== "aborted" && stop !== "error") return { usage: answer?.usage };
+  const partial = recordedUsage(answer?.usage);
+  const some = partial && (partial.totalTokens > 0 || partial.cost.total > 0);
+  return { unavailable: stop === "aborted" ? "stopped" : "call-failed", ...(some ? { usage: partial } : {}) };
+}
 
 function meteredRegistry<T>(registry: T, meter: UsageMeter, purpose: ModelUsagePurpose): T {
   if (registry === null || typeof registry !== "object") return registry;
@@ -162,8 +178,8 @@ function meteredRegistry<T>(registry: T, meter: UsageMeter, purpose: ModelUsageP
         return async (model: unknown, ...rest: unknown[]) => {
           const end = meter.start(purpose);
           try {
-            const result = (await value.call(object, model, ...rest)) as { usage?: unknown } | undefined;
-            end({ model: modelLabel(result) ?? modelLabel(model), usage: result?.usage });
+            const result = (await value.call(object, model, ...rest)) as Answer | undefined;
+            end({ model: modelLabel(result) ?? modelLabel(model), ...answeredUsage(result) });
             return result;
           } catch (error) {
             end({ model: modelLabel(model), unavailable: "call-failed" });
@@ -188,7 +204,7 @@ function meteredStream(stream: Stream, model: unknown, end: (outcome: CallOutcom
         return () =>
           (settled ??= (value.call(object) as Promise<unknown>).then(
             (message) => {
-              end({ model: modelLabel(message) ?? modelLabel(model), usage: (message as { usage?: unknown })?.usage });
+              end({ model: modelLabel(message) ?? modelLabel(model), ...answeredUsage(message as Answer) });
               return message;
             },
             (error: unknown) => {

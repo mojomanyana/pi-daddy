@@ -218,6 +218,30 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
+
+The rule: the automatic cold review and an escalation review wait 120 s (a named constant in
+`extensions/review-deadline.ts`; `delegation.reviewTimeoutSec` in `ecosystem.json`, 30 to 1800, overrides it), the
+tournament judge 60 s, each through a timer cleared when the call ends. A review that started and
+gave no verdict (timeout, provider error or stop, no answer text, no review model, anything thrown) appends a
+`pi-daddy-cold-review-unavailable` session entry with its purpose, reason, scope and limit, warns in the UI and, in
+print mode, on stderr; it is not a review round, and only a review that gave a verdict calls `countColdReview`. It
+still activates the final sign-off gate for that checkout, as before. The meter (`extensions/model-usage.ts`) records
+an answer with `stopReason: "aborted"` as `usageUnavailable: "stopped"` and `"error"` as `"call-failed"`, keeping its
+usage only when it is not zero, as a lower bound; the same for `classify`. The benchmark counts the unavailable
+entries per arm and names them under the set's table. What forces it: in the 2026-12-02 live run (gpt-5.6-sol through
+openai-codex, pi-daddy 1.5.0 plus the review budget) every automatic cold review, five of five, ended exactly 15.0 s
+after it started with a zero-usage `cold-review` call and no `pi-daddy-cold-review` entry. The provider answers a
+stopped request with `stopReason: "aborted"` rather than throwing, the review threw "Review model unavailable", the
+catch warned only with a UI, and the round was already counted, so the request went on unreviewed with one review
+round fewer and nothing in print or JSON mode said so. Why 120 s: the prompt is up to 24,000 characters of diff plus
+the request, answered at low reasoning by whatever strong model is configured; 15 s finished for 1.4.0's smaller
+whole-diff prompts only sometimes, and two minutes is several times what a short verdict needs while staying far
+inside a session. The judge has a deterministic fallback, so it gets less. Pinned by
+`test/cold-review-deadline.test.ts` and the benchmark's `observe.test.mjs` and `report.test.mjs`.
+Not established: that 120 s is enough for every provider and model (no live run since); how long the reviews in the
+2026-12-02 run would have taken; an escalation review's unavailability is recorded but never was a round.
+
 ### 2026-12-02 — One review budget per user request; after a passing sign-off a fix gets a change check
 
 The rule: the owning parent's review budget (`extensions/review-budget.ts`, called from the `tool_call` hook in

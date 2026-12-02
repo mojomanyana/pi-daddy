@@ -31,6 +31,13 @@ import { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type Re
 import { createSkillHarnessGate } from "./skill-harness-gate.ts";
 import { usageMeter } from "./model-usage.ts";
 import {
+  deadline,
+  recordReviewUnavailable,
+  reviewTimeoutSec,
+  type Deadline,
+  type ReviewUnavailableReason,
+} from "./review-deadline.ts";
+import {
   beginRequestSnapshot,
   forgetRequestSnapshot,
   preexistingWorkNotice,
@@ -246,6 +253,15 @@ export function capturedWorkMode(session: GrantsSession): WorkModeSelection | un
   return selected?.mode === "ambitious" ? clone(selected) : undefined;
 }
 
+/** `reviewed` when a model gave a verdict; `unavailable` when a review started and gave none. */
+type ColdReviewVerdict = {
+  pass: boolean;
+  feedback?: string;
+  scope: ReviewScope;
+  reviewed?: true;
+  unavailable?: ReviewUnavailableReason;
+};
+
 async function runColdDiffReview(
   ctx: ExtensionContext,
   originalPrompt: string,
@@ -256,8 +272,21 @@ async function runColdDiffReview(
   explicitRoots?: readonly string[],
   since?: RequestSnapshot,
   purpose: "cold-review" | "escalation-review" = "cold-review",
-): Promise<{ pass: boolean; feedback?: string; scope: ReviewScope }> {
+): Promise<ColdReviewVerdict> {
   const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
+  const timeoutSec = reviewTimeoutSec();
+  let limit: Deadline | undefined;
+  // No verdict: recorded where print/JSON mode and the benchmark see it, and not a review round (decision 2026-12-02).
+  const unavailable = (reason: ReviewUnavailableReason, detail?: string): ColdReviewVerdict => {
+    recordReviewUnavailable(pi, ctx as Parameters<typeof recordReviewUnavailable>[1], {
+      purpose,
+      reason,
+      scope: scope.label,
+      timeoutSec,
+      ...(detail ? { detail } : {}),
+    });
+    return { pass: false, scope, unavailable: reason };
+  };
   try {
     const banner = formatReviewScopeBanner(scope);
     if (ctx.hasUI) ctx.ui?.notify?.(banner, "info");
@@ -271,7 +300,7 @@ async function runColdDiffReview(
       detail: `Principal · cold review started (${scope.label})`,
     });
     const found = (ctx as any).modelRegistry;
-    if (!model || typeof found?.streamSimple !== "function") throw Error("Review model unavailable");
+    if (!model || typeof found?.streamSimple !== "function") return unavailable("no-model");
     // Recorded in the session file, the one place a call made outside any tool can be seen (decision 2026-12-01).
     const registry = usageMeter(pi).registry(found, purpose);
     const clippedDiff = trimmed.length > 24_000 ? `${trimmed.slice(0, 24_000)}\n...[truncated]` : trimmed;
@@ -291,14 +320,13 @@ async function runColdDiffReview(
       clippedDiff,
       ...(since ? ["", preexistingWorkNotice(since)] : []),
     ].join("\n");
-    const timeoutSignal = AbortSignal.timeout(15_000);
-    const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    limit = deadline(timeoutSec, signal);
     const stream = registry.streamSimple(
       model,
       {
         messages: [{ role: "user", content: [{ type: "text", text: reviewPrompt }], timestamp: Date.now() }],
       },
-      { signal: effectiveSignal, reasoning: "low" },
+      { signal: limit.signal, reasoning: "low" },
     );
     const message = await stream.result();
     const text = (message?.content ?? [])
@@ -306,29 +334,31 @@ async function runColdDiffReview(
       .map((c: any) => c.text)
       .join("\n")
       .trim();
-    if (!text || message?.stopReason === "error" || message?.stopReason === "aborted")
-      throw Error("Review model unavailable");
+    // A provider stopped by the signal answers `stopReason: "aborted"` instead of throwing (the 2026-12-02 run).
+    if (limit.timedOut) return unavailable("timeout");
+    if (signal?.aborted) return unavailable("stopped");
+    if (message?.stopReason === "error" || message?.stopReason === "aborted")
+      return unavailable("provider-error", String(message?.errorMessage ?? message.stopReason));
+    if (!text) return unavailable("no-answer");
     if (text === "VERDICT: PASS") {
       pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
         producer: "principal",
         kind: "review-completed",
         detail: `Principal · review passed (${scope.label})`,
       });
-      return { pass: true, scope };
+      return { pass: true, scope, reviewed: true };
     }
     pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
       producer: "principal",
       kind: "review-failed",
       detail: `Principal · review found blocker(s) (${scope.label})`,
     });
-    return { pass: false, feedback: text.slice(0, 2500), scope };
-  } catch {
-    if (!signal?.aborted && ctx.hasUI)
-      ctx.ui?.notify?.(
-        "Independent review could not finish. Choose a connected STRONG model in /dashboard settings, then use Escalate to retry.",
-        "warning",
-      );
-    return { pass: false, scope };
+    return { pass: false, feedback: text.slice(0, 2500), scope, reviewed: true };
+  } catch (error) {
+    const reason = limit?.timedOut ? "timeout" : signal?.aborted ? "stopped" : "failed";
+    return unavailable(reason, error instanceof Error ? error.message : String(error));
+  } finally {
+    limit?.clear();
   }
 }
 
@@ -593,7 +623,6 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       if (fileCount < 2 && lineCount < 60) return;
     }
     coldReviewRanForTurn = true;
-    budget.countColdReview();
     const verdict = await runColdDiffReview(
       ctx,
       lastPrompt,
@@ -604,6 +633,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       undefined,
       since,
     );
+    // Only a review that gave a verdict spends a round; one that could not finish is recorded instead.
+    if (verdict.reviewed) budget.countColdReview();
     if (verdict.pass || !verdict.feedback) return;
     recordColdReviewBlocker(session);
     const content = [

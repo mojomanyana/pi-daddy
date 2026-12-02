@@ -4,7 +4,8 @@
  * (agent_before_settle → continue) belong to the same request and keep it.
  *
  * - Review rounds follow the stated size (REVIEW_ROUNDS_BY_SIZE): a review delegate, a parallel review call, a
- *   `quick_review` in the review role and the automatic cold review each count as one.
+ *   `quick_review` in the review role and the automatic cold review each count as one. A cold review that gave no
+ *   verdict (timeout, provider error, no model) is not a round (decision 2026-12-02).
  * - The sign-off review a settle hold asks for is not a round; every call that starts one counts toward
  *   MAX_SIGNOFF_REVIEWS (final-review.ts), verdict or not.
  * - After a sign-off review passed, any other review call is refused: a later change gets a check of only what
@@ -74,6 +75,7 @@ export function createReviewBudget(session: GrantsSession) {
     coldReviewMayRun(): boolean {
       return rounds < reviewRoundLimit(size) && !signoffPassed(session);
     },
+    /** Called only for a cold review that gave a verdict: one that could not finish is no round (2026-12-02). */
     countColdReview() {
       rounds++;
     },
