@@ -14,7 +14,7 @@ import {
   settleReviewedRequest,
   startIndependentReview,
 } from "../extensions/final-review.ts";
-import { nativeOutcome } from "./final-review-outcome.ts";
+import { nativeOutcome } from "./final-review-harness.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import { initializeSessionAutoMode, closeSessionAutoMode } from "../extensions/session-auto-mode.ts";
 import { initializeWorkMode, registerWorkMode, setWorkMode } from "../extensions/work-mode.ts";

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { exchange, nativeOutcome } from "./final-review-outcome.ts";
+import { exchange, nativeOutcome } from "./final-review-harness.ts";
 import { randomUUID } from "node:crypto";
 import { capturedFileReads, ChildFinalCapture } from "../src/executors/child-final.ts";
 import { successfulFileReads } from "../src/executors/child-file-reads.ts";
