@@ -302,6 +302,27 @@ behaves the same when the session's own model writes its task, or in an Ambitiou
 reach the child (the check uses the request as the task, in a Standard session); a released pi-daddy older than this
 decision writes the same values, but nothing pins that.
 
+### 2026-12-03 — A session socket whose path is too long to bind moves to a private short directory
+
+The rule: the Auto owner's socket (`governance/auto-mode-policy.ts`) and the dashboard's session socket
+(`extensions/dashboard-session-server.ts`) are placed by `governance/local-socket.ts`. A path of at most 100 bytes
+stays in the temp directory as before. A longer one goes into a directory created with `mkdtemp` under `/tmp`
+(`/tmp/pi-daddy-XXXXXX/`, mode 0700, this uid), which holds that one socket and is removed with it on close and on
+process exit. The socket keeps its random name and its 0600 mode, and every request still carries the owner's token;
+the directory is an added wall. If the directory cannot be created the owner fails as before, with an error that names
+the path, the limit and the TMPDIR variable. Windows named pipes are not moved.
+Why: `sockaddr_un.sun_path` holds 108 bytes on Linux and 104 on macOS. TMPDIR is the operator's, and a benchmark
+that gave each session its own temp directory produced a 146-byte path: `listen` answered EINVAL, the root session
+recorded "Daddy Auto mode unavailable", and in print mode every approval was then refused. Node 22 on the development
+machine does not answer EINVAL for the same path (it binds a truncated name, or reports EADDRINUSE), so the rule and
+its tests are about the length of the published path, not about the error.
+Forced by `test/local-socket.test.ts` (five cases; with the two callers reverted, three fail): under a temp directory
+shaped like the failing one, the published path is at most 100 bytes, its directory is 0700 and the socket 0600, both
+owned by this uid, a reader built from the parsed `PI_DADDY_AUTO_MODE_REF` is answered and a wrong token is refused,
+and the directory is gone after close and after an exit without close.
+Not established: behaviour on macOS, on Windows, or on a host with no writable `/tmp` (the refusal is tested with an
+injected missing root, not on such a host); the EINVAL itself was not reproduced here.
+
 ### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
 
 The rule: the automatic cold review and an escalation review wait 120 s (a named constant in
