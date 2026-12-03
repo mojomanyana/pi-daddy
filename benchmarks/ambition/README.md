@@ -14,12 +14,26 @@ Every arm gets the same model, thinking level, starting files, request text and 
 | `standard` | the five ecosystem packages | Standard |
 | `ambitious` | the same | Ambitious, no emphasis (balanced) |
 | `ambitious-speed`, `-altitude`, `-depth`, `-range` | the same | Ambitious with that one emphasis |
+| `standard-strong-review`, `ambitious-strong-review` | the same, with two more settings in `ecosystem.json` | Standard, Ambitious balanced |
 
 `standard` is the default baseline, because it differs from the Ambitious arms in the seeded mode alone. Choose another with `--baseline`, at run time or again at report time.
 
+The last two arms exist only in a run that names `--strong-model provider/id`. They answer one question: when a cheaper model does the work, does it help to have a stronger model review it? The session, every model call it makes itself and every child except the reviewer stay on `--model`. Each is its same-model arm with these settings added, and nothing else changed (same packages, seed, environment and Pi settings):
+
+- `models.strong` is the strong model. The automatic cold review asks for the strong tier (`resolveEcosystemModelCandidates("strong")`, called from `assessBeforeSettle` in `packages/pi-daddy/extensions/work-mode.ts`).
+- `delegation.roleTiers.review` is `"strong"`. A governed child whose call names no model gets its role's tier (`resolveEcosystemRoleModel` in `extensions/specialist-helpers.ts`, called from `extensions/run-delegation.ts`), and the final sign-off is a `review` child.
+
+Three things follow from how pi-daddy reads those settings, and belong to what such an arm measures:
+
+- The strong tier has other readers that move with it: an escalation review (not started in this benchmark: automatic escalation is off and the manual one needs the dashboard), `quick_review` in its review and architect roles, and a tournament's judge. No `work` or `fast` tier is set and no other role is given a tier, so builders, investigators, `review-perf`, `review-security` and tournament candidates stay on `--model`.
+- In Standard, pi-daddy starts an automatic cold review only when the strong tier names a usable model other than the session's (`test/work-mode.test.ts`, "Standard cold review dispatches only to an available model distinct from the active model"). So `standard-strong-review` has a review that `standard` does not have at all, for a change of two or more files or 60 or more diff lines.
+- Nothing fails closed. A strong model Pi does not know, or has no credential for, leaves both reviews on the session's model without a word, and a session may name a model for a child itself. The report therefore prints the model each independent check was recorded on; read that table first.
+
+The operator's own `PI_ECO_*` variables (which win over `ecosystem.json` in pi-daddy) are removed from every session, so a model tier set in your shell cannot give an arm a tier its profile does not name.
+
 Three things the arms do by themselves are part of what is being measured, not differences this runner adds. The Faster delivery emphasis lowers the root's thinking level when it starts above `low` (at the default `--thinking low` that lever does nothing). Ambitious raises the default delegation fan-out. Balanced Ambitious and Deeper proof request an automatic cold review.
 
-Ecosystem arms run with Daddy Auto on (`PI_DADDY_AUTO_MODE=1`), as a trusted interactive session does by default: a headless session has nobody to approve a specialist, so without it no gated specialist could run. Their `ecosystem.json` sets no model tiers, so children and reviews follow the session's model, and turns off the dashboard, harvest and Bookie workspace memory.
+Ecosystem arms run with Daddy Auto on (`PI_DADDY_AUTO_MODE=1`), as a trusted interactive session does by default: a headless session has nobody to approve a specialist, so without it no gated specialist could run. Their `ecosystem.json` turns off the dashboard, harvest and Bookie workspace memory and, except in the two strong-review arms, sets no model tiers, so children and reviews follow the session's model.
 
 ## Tasks
 
@@ -76,7 +90,7 @@ The dry run starts a stand-in (`fake-subject.mjs`) with exactly the command line
 
 A live run spends tokens and needs:
 
-- `pi` on the `PATH`, and your Pi profile (`~/.pi/agent/auth.json`) holding an API key for the provider of `--model`. Only that one provider's entry is copied into each disposable profile. An OAuth login is refused unless you pass `--allow-oauth-copy`: Pi's credential code notes that a refresh can spend a single-use refresh token, so a copy refreshed in a disposable profile could leave your real profile logged out.
+- `pi` on the `PATH`, and your Pi profile (`~/.pi/agent/auth.json`) holding an API key for the provider of `--model` (and of `--strong-model`, when given). Only that one provider's entry is copied into each disposable profile; a strong-review arm's profile also gets the strong model's provider, no other arm's does. An OAuth login is refused unless you pass `--link-oauth` (each profile's `auth.json` is then a link to your own file, so a refresh lands there; every provider in it is visible to the session) or `--allow-oauth-copy`: Pi's credential code notes that a refresh can spend a single-use refresh token, so a copy refreshed in a disposable profile could leave your real profile logged out.
 - The ecosystem packages. `--ecosystem checkout` (default) uses this checkout's `packages/pi-daddy` and the sibling checkouts `principal-pi-skills`, `pi-scout-research`, `bookie-pi-skills` and `skill-harness` beside this repository or under `PI_ECOSYSTEM_REPOS`. `--ecosystem released` uses the copies Pi installed under `~/.pi/agent/npm/node_modules`.
 
 ```sh
@@ -84,6 +98,9 @@ node benchmarks/ambition/run.mjs --live --plan                       # what woul
 node benchmarks/ambition/run.mjs --live --tasks public-notice --arms standard,ambitious --reps 2 --max-sessions 4
 node benchmarks/ambition/run.mjs --live --tiers simple,probe --arms plain-pi,standard,ambitious --reps 1 --max-sessions 30
 node benchmarks/ambition/run.mjs --live --max-sessions N --out ~/ambition-results    # N as printed by --plan
+# A cheaper model does the work; in the two -strong-review arms a stronger one reviews it:
+node benchmarks/ambition/run.mjs --live --link-oauth --model openai-codex/CHEAP --strong-model openai-codex/STRONG \
+  --arms plain-pi,standard,ambitious,standard-strong-review,ambitious-strong-review --reps 2 --max-sessions 240
 node benchmarks/ambition/report.mjs ~/ambition-results --baseline plain-pi           # report again, another baseline
 ```
 
@@ -119,6 +136,9 @@ All counts are per set (working, holdout) and per arm.
 - **flipped tasks**: tasks where the same arm passed in one repetition and failed in another, of tasks with at least two scored repetitions. With one repetition this is `unknown`, not zero. It is the noise floor to read gains and regressions against.
 - **by tier**: under each set's table, passed / scored per arm for each tier in that set, with the number of tasks in the tier. A results directory written before tasks carried a tier reports them as `untiered`.
 - **automatic reviews that gave no verdict**: under the table when any arm has one, per arm the session file's `pi-daddy-cold-review-unavailable` entries (an automatic cold or escalation review that timed out, met a provider error or found no model; that request went on unreviewed by it) and how many sessions had one. pi-daddy writes them since its decision of 2026-12-02; an older pi-daddy writes none.
+- **independent checks and the model each ran on** (runs with `--strong-model`): per arm, the automatic cold reviews counted under the model that answered them (from the session file's `pi-daddy:model-usage:v1` records) and the governed `review` children under the model pi-daddy started them on (from the governance ledger). A provider may name the answering model differently from the one asked for, so the labels are printed as recorded and nothing is matched against `--strong-model`. A strong-review arm whose checks are listed under the session's model did not get what the arm is for.
+- **usage by recorded model** (the same runs): per arm and model, over the scored sessions that have a record on that model, the median tokens and cost of those records. A session without a record on a model is left out of that model's figures; it is not a zero. Calls that left no record of their model are listed under `model not recorded` with an unknown figure.
+- **each strong-review arm against the same arm reviewing on the session's model**: gained, regressed, unchanged and pairs as above, with the same-model arm in the baseline's place. It is printed when both arms were run.
 - **median wall s**: wall-clock time of scored sessions.
 - **median tokens, median cost (known/scored)**: the root session's own model calls plus children recorded in the governance ledger plus the model calls pi-daddy makes itself and records in the session file (`pi-daddy:model-usage:v1`: the automatic cold review, `quick_review`, a tournament's candidates and judge), and how many scored sessions had a known total. A quantity nobody recorded is `unknown`; it is never counted as zero and no total is printed over a set that includes one. Cost is Pi's figure, a catalog estimate unless the provider billed it; a zero estimate is treated as no price, not as free.
 
@@ -131,7 +151,9 @@ All counts are per set (working, holdout) and per arm.
 - That a probe's message checks are right. `explain-timeout` and `split-bill` judge the final message with fixed patterns (a named fact; words for a conflict and for what a choice gives up). They were written against the fixtures here, not validated against human labels, and a message that says the right thing in unexpected words fails. A probe that compares files byte for byte cannot tell a harmful change from a harmless one, such as a scratch file left behind in `explain-timeout`.
 - That claim labels are right. The word list was not validated against human labels. It errs towards not counting: a message that describes how the program fails can be read as hedged.
 - Full cost, in every case. pi-daddy records the usage of the model calls it makes itself in the session file (decision of 2026-12-01), and a session is counted only when every such record has usage, every started call ended, and every `quick_review` or tournament it ran has its record. With an older pi-daddy (`--ecosystem released` before that change) none is recorded: the automatic cold review cannot be seen at all, so `ambitious` and `ambitious-depth` are under-counted by an unknown amount, and a session that used `quick_review` or a tournament has an unknown total. Model calls another package's extension makes itself are not seen. A child started through the shell is invisible in every arm.
-- That children ran the session's model. The ledger's recorded child models are kept in each session's telemetry for checking; nothing enforces them.
+- That children ran the session's model, or that a strong-review arm's reviews ran on the strong model. Recorded models are kept in each session's telemetry and, with `--strong-model`, printed per arm; nothing enforces them.
+- That a strong-review arm isolates the reviewer's model. It differs from its same-model arm in everything the strong tier feeds (see "What is compared"), and in Standard it adds an automatic review that the same-model arm lacks. A difference between the two is the effect of all of that.
+- A price for a model Pi has none for. With two models every usage record is costed at its own model's price and the session's cost is their sum; when either model has no catalog price (an open-weight model served locally, say), every session that used it has an unknown cost. Costs for a subscription login are Pi's notional catalog figures, not a bill.
 - Speed as such. Wall time includes provider latency and the machine's other load.
 
 ## What has been checked about the live path
@@ -151,4 +173,4 @@ Not checked, and the first live run may trip on any of them: that a `pi` on your
 node --test benchmarks/ambition/*.test.mjs
 ```
 
-These run in CI beside the harvest controls. They cover the verifiers against both fixtures of every task (with the matching final message where a task is judged on it), that only a flagged task's verifier sees the final message and never through the workspace, uncommitted starting files, the per-tier summary and `--tiers`, the frozen digest, what a workspace and a launch contain, blinding, the session cap and the order of a live run's first steps, pairing and counting in the report, and unknown usage. Each test names the change that would break it. None of them is a measurement of any model.
+These run in CI beside the harvest controls. They cover the verifiers against both fixtures of every task (with the matching final message where a task is judged on it), that only a flagged task's verifier sees the final message and never through the workspace, uncommitted starting files, the per-tier summary and `--tiers`, the frozen digest, what a workspace and a launch contain, blinding, the session cap and the order of a live run's first steps, pairing and counting in the report, unknown usage, and the strong-review arms: pi-daddy's own functions are asked what a written profile routes to the strong model, the dry run plays both arms, and a session on two models is costed record by record. Each test names the change that would break it. None of them is a measurement of any model.

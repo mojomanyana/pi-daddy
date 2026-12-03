@@ -24,6 +24,7 @@ const MESSAGES = {
  * reviewPassed                                 append the entry pi-daddy writes when a final review signs off
  * usage     known | root-missing | child-missing
  * child, unmeteredTool, providerError, hangMs  further things a session can do
+ * childAgent                                   the definition the child runs as (default review, as a sign-off does)
  * meteredReview                                call quick_review and record its usage as pi-daddy does
  * coldReview                                   record an automatic cold review's usage as pi-daddy does
  */
@@ -90,6 +91,8 @@ export function fakeScript(task, behaviour) {
       ? [
           {
             executionId: "exec:fake-child-1",
+            // The stand-in starts it on the role's tier when the arm's profile gives the role one.
+            agent: behaviour.childAgent ?? "review",
             model: { provider: "fake", modelId: "fake" },
             usage: behaviour.usage === "child-missing" ? null : usageOf(Math.round(tokens / 2)),
           },

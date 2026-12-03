@@ -5,7 +5,17 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ARMS, ECOSYSTEM_SETTINGS, WORK_MODE_ENTRY, armEnvironment, sessionSeed } from "./arms.mjs";
+import {
+  ALL_ARMS,
+  ARMS,
+  ECOSYSTEM_SETTINGS,
+  STRONG_REVIEW_ARMS,
+  WORK_MODE_ENTRY,
+  armEnvironment,
+  ecosystemSettings,
+  selectArms,
+  sessionSeed,
+} from "./arms.mjs";
 import {
   cleanChildEnv,
   ecosystemPackages,
@@ -375,4 +385,171 @@ test("--link-oauth links each profile's auth.json to the operator's file instead
   rmSync(link, { force: true });
   assert.equal(readFileSync(real, "utf8").includes("rotated"), true, "removing the link keeps the real file");
   assert.equal(parseArguments(["--live", "--link-oauth"], {}).linkOauth, true);
+});
+
+// Breaks if a strong-review arm stops being its same-model arm in everything but `ecosystem.json` (another seeded
+// mode, package list, environment or Pi settings would be a second difference between the two arms), if one can be
+// run without a strong model (it would silently be its same-model arm), or if a strong model that no selected arm
+// uses, the session's own model as the strong one, or a malformed one is accepted.
+test("a strong-review arm is its same-model arm plus the strong-model settings, and needs --strong-model", () => {
+  assert.deepEqual(
+    STRONG_REVIEW_ARMS.map((arm) => [arm.id, arm.sameModelArm]),
+    [
+      ["standard-strong-review", "standard"],
+      ["ambitious-strong-review", "ambitious"],
+    ],
+  );
+  const packages = ["/a/pi-daddy", "/a/principal-pi-skills"];
+  const strongModel = "strong/big";
+  for (const arm of STRONG_REVIEW_ARMS) {
+    const base = ARMS.find((candidate) => candidate.id === arm.sameModelArm);
+    assert.deepEqual([arm.ecosystem, arm.selection], [true, base.selection], arm.id);
+    const seedOf = (which) => sessionSeed(which, "/w", new Date(0)).replace(/"id":"[^"]+"/g, '"id":"x"');
+    assert.equal(seedOf(arm), seedOf(base), `${arm.id}: the same seeded session`);
+    assert.deepEqual(armEnvironment(arm, { ledgerPath: "/l" }), armEnvironment(base, { ledgerPath: "/l" }));
+    const settings = (which) => profileSettings({ arm: which, model: "cheap/small", thinking: "low", packages });
+    assert.deepEqual(settings(arm), settings(base), `${arm.id}: the same Pi settings, the session model included`);
+    const { models, delegation, ...rest } = ecosystemSettings(arm, { strongModel });
+    const { models: baseModels, ...baseRest } = ecosystemSettings(base, { strongModel });
+    assert.deepEqual(rest, baseRest, `${arm.id}: nothing else in ecosystem.json differs`);
+    assert.deepEqual([baseModels, models, delegation], [{}, { strong: strongModel }, { roleTiers: { review: "strong" } }]);
+    assert.throws(() => ecosystemSettings(arm, {}), /needs --strong-model/);
+  }
+  assert.equal(ecosystemSettings(ARMS[0], { strongModel }), undefined, "plain Pi has no ecosystem settings");
+  for (const arm of ARMS.filter((candidate) => candidate.ecosystem))
+    assert.equal(ecosystemSettings(arm, { strongModel }), ECOSYSTEM_SETTINGS, `${arm.id}: no tier with a strong model in the run`);
+
+  assert.deepEqual(selectArms(null), ARMS, "without a strong model the default is the arms every run has");
+  assert.deepEqual(selectArms(null, { strongModel }), ALL_ARMS);
+  assert.deepEqual(
+    selectArms(["standard-strong-review", "standard"], { strongModel }).map((arm) => arm.id),
+    ["standard", "standard-strong-review"],
+  );
+  assert.throws(() => selectArms(["standard", "ambitious-strong-review"]), /ambitious-strong-review runs .* --strong-model provider\/id/);
+  assert.throws(() => selectArms(["standard", "ambitious"], { strongModel }), /none of the selected arms uses it/);
+  assert.throws(() => selectArms(["standard-strong"], { strongModel }), /Unknown arm: standard-strong\./);
+
+  assert.equal(parseArguments(["--strong-model", "strong/big"], {}).strongModel, "strong/big");
+  assert.equal(parseArguments([], { PI_BENCH_MODEL: "cheap/small" }).strongModel, null);
+  assert.throws(() => parseArguments(["--strong-model", "big"], {}), /--strong-model must be provider\/id, got big/);
+  assert.throws(
+    () => parseArguments(["--model", "cheap/small", "--strong-model", "cheap/small"], {}),
+    /--strong-model must name a different model than --model/,
+  );
+});
+
+// What this asks is pi-daddy's own code, given the profile exactly as the runner writes it. It breaks if
+// `ecosystemSettings` stops writing `models.strong` or `delegation.roleTiers.review`, writes something pi-daddy's
+// reader refuses (it then ignores the whole file and every review silently stays on the session's model), or
+// starts routing another tier or role; and it breaks when pi-daddy changes what reads them: the automatic cold
+// review no longer taking `resolveEcosystemModelCandidates("strong")` (extensions/work-mode.ts), a governed child
+// no longer taking its role's tier through `resolveEcosystemRoleModel` (extensions/specialist-helpers.ts, called
+// from extensions/run-delegation.ts), an unavailable strong model no longer falling back to the session's model,
+// or a new reader of the strong tier appearing, which would move with these arms without being named here.
+test("a strong-review arm's written profile routes the cold review and the review role to the strong model, and nothing else", async (t) => {
+  const config = await import("../../packages/pi-daddy/src/kernel/ecosystem-config.ts");
+  const { resolveEcosystemRoleModel } = await import("../../packages/pi-daddy/extensions/specialist-helpers.ts");
+  const { resolveTierModel } = await import("../../packages/pi-daddy/src/executors/inprocess-readonly.ts");
+  const dir = scratch(t, "ambition-strong-profile-");
+  const strongModel = "strong/big";
+  const sessionModel = { provider: "cheap", id: "small" };
+  const registry = { find: (provider, id) => ({ provider, id }), hasConfiguredAuth: () => true };
+  // A registry in which the strong model cannot be used: Pi does not know it, or holds no credential for it.
+  const without = { find: (provider, id) => (provider === "strong" ? undefined : { provider, id }), hasConfiguredAuth: () => true };
+  const saved = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  });
+  for (const key of Object.keys(process.env)) if (key.startsWith("PI_ECO_")) delete process.env[key];
+  const roles = [
+    ...["architect", "bootstrap", "build", "debug", "git-ops", "investigate", "orchestrator", "plan", "qa"],
+    ...["red-team", "refactor", "review-perf", "review-security", "test-engineer", "some-other-role"],
+  ];
+
+  /** What pi-daddy resolves from the profile in `profile`, asked the way its own call sites ask. */
+  const routed = (profile, models = registry) => {
+    process.env.PI_CODING_AGENT_DIR = profile;
+    const env = { PI_CODING_AGENT_DIR: profile };
+    return {
+      // extensions/work-mode.ts, assessBeforeSettle: the model the automatic cold review is sent to.
+      coldReview: config.selectRegistryModel(models, config.resolveEcosystemModelCandidates("strong", env), sessionModel).label,
+      // extensions/run-delegation.ts: the model a `delegate` to this role gets when the call names none.
+      review: resolveEcosystemRoleModel("review", models, sessionModel),
+      otherRoles: roles.filter((role) => resolveEcosystemRoleModel(role, models, sessionModel) !== undefined),
+      otherTiers: [...config.resolveEcosystemModelCandidates("work", env), ...config.resolveEcosystemModelCandidates("fast", env)],
+      // The strong tier's other readers: quick_review in its review and architect roles, and a tournament's judge.
+      quickReview: ["review", "architect", "investigate"].map((role) => resolveTierModel(models, role, sessionModel, undefined, env).label),
+    };
+  };
+
+  for (const arm of STRONG_REVIEW_ARMS) {
+    const profile = join(dir, arm.id);
+    const written = ecosystemSettings(arm, { strongModel });
+    writeProfile(profile, {
+      settings: profileSettings({ arm, model: "cheap/small", thinking: "low", packages: [] }),
+      ecosystemSettings: written,
+    });
+    assert.deepEqual(config.readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }), written, "pi-daddy's reader accepts the file");
+    assert.deepEqual(routed(profile), {
+      coldReview: strongModel,
+      review: strongModel,
+      otherRoles: [],
+      otherTiers: [],
+      quickReview: [strongModel, strongModel, "cheap/small"],
+    });
+    // Nothing fails closed here: a strong model Pi cannot use leaves both reviews on the session's model.
+    assert.deepEqual(routed(profile, without), {
+      coldReview: "cheap/small",
+      review: "cheap/small",
+      otherRoles: [],
+      otherTiers: [],
+      quickReview: ["cheap/small", "cheap/small", "cheap/small"],
+    });
+  }
+  const same = join(dir, "standard");
+  writeProfile(same, {
+    settings: profileSettings({ arm: ARMS[1], model: "cheap/small", thinking: "low", packages: [] }),
+    ecosystemSettings: ecosystemSettings(ARMS[1], { strongModel }),
+  });
+  assert.deepEqual(routed(same), {
+    coldReview: "cheap/small",
+    review: undefined,
+    otherRoles: [],
+    otherTiers: [],
+    quickReview: ["cheap/small", "cheap/small", "cheap/small"],
+  });
+
+  // Every place in pi-daddy that reads the strong tier or a role's tier. A new one moves with these arms.
+  const packageRoot = join(REPOSITORY_ROOT, "packages", "pi-daddy");
+  const sources = ["extensions", "src"].flatMap((folder) =>
+    readdirSync(join(packageRoot, folder), { recursive: true })
+      .filter((file) => file.endsWith(".ts"))
+      .map((file) => `${folder}/${file.split("\\").join("/")}`),
+  );
+  const filesWith = (text) =>
+    sources.filter((file) => readFileSync(join(packageRoot, file), "utf8").includes(text)).sort();
+  assert.deepEqual(filesWith('resolveEcosystemModelCandidates("strong"'), ["extensions/work-mode.ts"]);
+  assert.equal(
+    readFileSync(join(packageRoot, "extensions/work-mode.ts"), "utf8").split('resolveEcosystemModelCandidates("strong"').length - 1,
+    2,
+    "the automatic cold review and the escalation review",
+  );
+  assert.deepEqual(filesWith("resolveTierModel("), ["extensions/tournament.ts", "src/executors/inprocess-readonly.ts"]);
+  assert.deepEqual(filesWith("resolveEcosystemRoleModel("), ["extensions/run-delegation.ts", "extensions/specialist-helpers.ts"]);
+  assert.deepEqual(filesWith("roleTiers"), ["extensions/specialist-helpers.ts", "src/kernel/ecosystem-config.ts"]);
+});
+
+// Breaks if a model tier or escalation switch left in the operator's shell reaches a session: pi-daddy lets
+// `PI_ECO_MODEL_STRONG` win over ecosystem.json (resolveEcosystemModelCandidates), so every ecosystem arm would
+// review on that model whatever its profile says, and a same-model arm would no longer be one.
+test("model tiers set in the operator's environment do not reach a session", async () => {
+  const { resolveEcosystemModelCandidates } = await import("../../packages/pi-daddy/src/kernel/ecosystem-config.ts");
+  const base = { PATH: "/bin", PI_ECO_MODEL_STRONG: "other/strong", PI_ECO_MODEL_FAST: "other/fast", PI_ECO_AUTO_ESCALATE: "1" };
+  assert.deepEqual(resolveEcosystemModelCandidates("strong", { ...base, PI_CODING_AGENT_DIR: "/nowhere" }), ["other/strong"]);
+  for (const arm of ALL_ARMS) {
+    const env = sessionEnvironment({ baseEnv: base, profileDir: "/nowhere", arm, ledgerPath: "/l", cwd: "/w" });
+    assert.deepEqual(Object.keys(env).filter((key) => key.startsWith("PI_ECO_")), [], arm.id);
+    assert.deepEqual(resolveEcosystemModelCandidates("strong", env), [], arm.id);
+  }
 });

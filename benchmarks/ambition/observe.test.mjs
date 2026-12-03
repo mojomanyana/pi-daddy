@@ -320,3 +320,95 @@ test("model calls pi-daddy makes itself are added, and only fully recorded ones 
     "the tool made a call that is not recorded",
   );
 });
+
+// Breaks if a session that used two models stops being costed record by record: observe.mjs taking one price for
+// the whole session, dropping the model a ledger child or a `pi-daddy:model-usage:v1` call names, counting a model
+// without a catalog price (a zero estimate) as free, or losing which model each of pi-daddy's independent checks
+// ran on (`sessionUsage().reviews`, from the cold review's call record and the `review` child's ledger records).
+test("a session on two models is costed record by record, and each independent check keeps its model", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ambition-two-models-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const usage = (tokens, cost) => ({ input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: tokens, cost: { total: cost } });
+  const reader = createEventReader();
+  // The session's own turns on the cheap model: 1,000 tokens for 2^-10 dollars each (binary fractions add exactly).
+  for (let turn = 0; turn < 3; turn++) {
+    reader.line(
+      JSON.stringify({
+        type: "message_end",
+        message: {
+          ...{ role: "assistant", content: [{ type: "text", text: "x" }], provider: "p", model: "cheap" },
+          ...{ usage: usage(1000, 2 ** -10), stopReason: "stop" },
+        },
+      }),
+    );
+  }
+  const events = reader.result();
+  const body = (more) => JSON.stringify({ v: 1, body: { ledgerVersion: 3, ...more } }) + "\n";
+  const child = (executionId, agent, modelId, used) =>
+    body({ event: "capability_decision", executionId, agentType: agent }) +
+    body({ event: "child_lifecycle", executionId, state: "running" }) +
+    body({ event: "child_lifecycle", executionId, state: "completed", resolvedModel: { provider: "p", modelId }, usage: used });
+  const ledgerOf = (name, strongChildUsage) => {
+    // The sign-off review on the strong model (the same 1,000 tokens cost 64 times as much there), and a builder
+    // that stayed on the cheap one.
+    writeFileSync(
+      join(dir, name),
+      child("exec:1", "review", "strong", strongChildUsage) + child("exec:2", "build", "cheap", usage(2000, 2 ** -9)),
+    );
+    return readLedger(join(dir, name));
+  };
+  const sessionOf = (name, coldUsage) => {
+    const entry = (data) => ({ type: "custom", customType: MODEL_USAGE_ENTRY, data: { v: 1, ...data } });
+    const entries = [
+      entry({ kind: "started", call: "c", purpose: "cold-review" }),
+      entry({ kind: "call", call: "c", purpose: "cold-review", model: "p/strong", usage: coldUsage }),
+    ];
+    writeFileSync(join(dir, name), entries.map((e) => JSON.stringify(e) + "\n").join(""));
+    return readSession(join(dir, name));
+  };
+
+  const priced = sessionUsage({
+    events,
+    ledger: ledgerOf("priced.jsonl", usage(1000, 2 ** -4)),
+    ecosystem: true,
+    session: sessionOf("priced-session.jsonl", usage(500, 2 ** -5)),
+  });
+  assert.deepEqual(priced.byModel, {
+    "p/cheap": { records: 4, tokens: 5000, costUsd: 5 * 2 ** -10 },
+    "p/strong": { records: 2, tokens: 1500, costUsd: 2 ** -4 + 2 ** -5 },
+  });
+  // Each record at its own model's price: the strong model's 1,500 tokens cost 19 times the cheap model's 5,000.
+  assert.deepEqual(priced.total, { tokens: 6500, costUsd: 5 * 2 ** -10 + 2 ** -4 + 2 ** -5 });
+  assert.deepEqual(priced.reviews, [
+    { kind: "cold-review", model: "p/strong" },
+    { kind: "review-child", model: "p/strong" },
+  ]);
+
+  // The strong model has no catalog price: Pi estimates zero, which is no price, not free.
+  const unpriced = sessionUsage({
+    events,
+    ledger: ledgerOf("unpriced.jsonl", usage(1000, 0)),
+    ecosystem: true,
+    session: sessionOf("unpriced-session.jsonl", usage(500, 0)),
+  });
+  assert.deepEqual(unpriced.byModel["p/strong"], { records: 2, tokens: 1500, costUsd: "unknown" });
+  assert.deepEqual(
+    unpriced.byModel["p/cheap"],
+    { records: 4, tokens: 5000, costUsd: 5 * 2 ** -10 },
+    "the priced model keeps its figure",
+  );
+  assert.deepEqual(unpriced.total, { tokens: 6500, costUsd: "unknown" });
+
+  // A metered tool that left no record ran on a model nobody recorded: the labelled figures are not the whole.
+  const unrecorded = sessionUsage({
+    events: { ...events, tools: { quick_review: 1 }, toolCalls: [{ toolName: "quick_review", toolCallId: "q" }] },
+    ledger: readLedger(join(dir, "none.jsonl")),
+    ecosystem: true,
+    session: readSession(join(dir, "none-session.jsonl")),
+  });
+  assert.deepEqual(unrecorded.byModel, {
+    "model not recorded": { records: 1, tokens: "unknown", costUsd: "unknown" },
+    "p/cheap": { records: 3, tokens: 3000, costUsd: 3 * 2 ** -10 },
+  });
+  assert.deepEqual(unrecorded.reviews, []);
+});

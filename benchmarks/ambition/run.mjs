@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ECOSYSTEM_SETTINGS, selectArms, sessionSeed } from "./arms.mjs";
+import { ecosystemSettings, selectArms, sessionSeed } from "./arms.mjs";
 import { FAKE_SUBJECT, defaultBehaviour, fakeScript } from "./dry-run.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import {
@@ -71,15 +71,27 @@ function prepareLive(options, arms, deps) {
       );
     }
   }
-  const { provider } = splitModel(options.model);
-  const selected = selectProviderCredential(deps.readOperatorAuth(), provider, {
-    allowOauthCopy: options.allowOauthCopy,
-    linkOauth: options.linkOauth,
-  });
+  const auth = deps.readOperatorAuth();
+  const credentialOf = (model) =>
+    selectProviderCredential(auth, splitModel(model).provider, {
+      allowOauthCopy: options.allowOauthCopy,
+      linkOauth: options.linkOauth,
+    });
+  const selected = credentialOf(options.model);
+  // Only a strong-review arm's profile also holds the strong model's provider; every other arm keeps the one.
+  const strong = arms.some((arm) => arm.strongReview) ? credentialOf(options.strongModel) : null;
   const pi = deps.resolvePi(deps.env);
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
-  return { packages, pi, piVersion: version.stdout.trim(), ...selected, linkAuth: options.linkOauth ? deps.authPath ?? operatorAuthPath() : undefined };
+  return {
+    packages,
+    pi,
+    piVersion: version.stdout.trim(),
+    ...selected,
+    strongCredential: strong ? { ...strong.credential, ...selected.credential } : undefined,
+    strongKeep: strong ? [...new Set([...selected.keep, ...strong.keep])] : undefined,
+    linkAuth: options.linkOauth ? (deps.authPath ?? operatorAuthPath()) : undefined,
+  };
 }
 
 function removeCredentialCopies(scratch) {
@@ -105,8 +117,8 @@ async function runCell(cell, context) {
   prepareWorkspace(task, workspace);
   writeProfile(profileDir, {
     settings: profileSettings({ arm, model: options.model, thinking: options.thinking, packages: context.packages }),
-    ecosystemSettings: arm.ecosystem ? ECOSYSTEM_SETTINGS : undefined,
-    credential: context.credential,
+    ecosystemSettings: ecosystemSettings(arm, { strongModel: options.strongModel }),
+    credential: arm.strongReview ? context.strongCredential : context.credential,
     linkAuth: context.linkAuth,
   });
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
@@ -126,7 +138,7 @@ async function runCell(cell, context) {
       profileDir,
       arm,
       ledgerPath,
-      keep: context.keep,
+      keep: arm.strongReview ? context.strongKeep : context.keep,
       extra,
       cwd: workspace,
     }),
@@ -208,7 +220,7 @@ export async function runBenchmark(options, overrides = {}) {
   };
   const live = options.live === true;
   const tasks = selectTasks(options.tasks, options.tiers);
-  const arms = selectArms(options.arms);
+  const arms = selectArms(options.arms, { strongModel: options.strongModel });
   const plan = planRun({
     tasks,
     arms,
@@ -222,6 +234,7 @@ export async function runBenchmark(options, overrides = {}) {
   deps.log(
     live
       ? `LIVE RUN: about to start ${plan.sessions} Pi sessions (${plan.shape}) on ${options.model}, thinking ${options.thinking}, ` +
+          (options.strongModel ? `reviews of the -strong-review arms on ${options.strongModel}, ` : "") +
           `up to ${options.timeoutSec} s each. This spends tokens.`
       : `Dry run: ${plan.sessions} scripted sessions (${plan.shape}). No model is called and no credential is read.`,
   );
@@ -247,6 +260,9 @@ export async function runBenchmark(options, overrides = {}) {
     startedAt: new Date().toISOString(),
     model: options.model,
     thinking: options.thinking,
+    // The model the -strong-review arms run pi-daddy's reviews on, and which arms those are; null without one.
+    strongModel: options.strongModel ?? null,
+    strongReviewArms: arms.filter((arm) => arm.strongReview).map((arm) => ({ id: arm.id, sameModelArm: arm.sameModelArm })),
     timeoutSec: options.timeoutSec,
     reps: options.reps,
     seed: live ? null : options.seed,

@@ -49,6 +49,10 @@ export function sessionRow(session) {
     unmetered: telemetry.usage?.unmetered ?? [],
     coldReviewsUnavailable: telemetry.coldReviewsUnavailable ?? 0,
     childModels: telemetry.usage?.childModels ?? [],
+    // Per recorded model, and pi-daddy's independent checks with the model each ran on. A results directory
+    // written before these were kept has neither, which reads as nothing recorded.
+    byModel: telemetry.usage?.byModel ?? {},
+    reviews: telemetry.usage?.reviews ?? [],
   };
 }
 
@@ -69,6 +73,28 @@ function measured(rows, field) {
     // A sum is given only when every session reported; a partial sum would read as a total and is not one.
     sum: known.length === rows.length && rows.length > 0 ? known.reduce((a, b) => a + b, 0) : UNKNOWN,
   };
+}
+
+/** How many of an arm's independent checks of one kind ran on each recorded model. */
+function checksByModel(rows, kinds) {
+  const counts = {};
+  for (const row of rows)
+    for (const review of row.reviews) if (kinds.includes(review.kind)) counts[review.model] = (counts[review.model] ?? 0) + 1;
+  return counts;
+}
+
+/**
+ * Per recorded model: the scored sessions with a record on it, and the median and sum of what those records
+ * came to. A session without a record on a model is not in that model's figures: it is not a zero.
+ */
+function usageByModel(scored) {
+  const models = [...new Set(scored.flatMap((row) => Object.keys(row.byModel)))].sort();
+  return Object.fromEntries(
+    models.map((model) => {
+      const mine = scored.filter((row) => row.byModel[model]).map((row) => row.byModel[model]);
+      return [model, { sessions: mine.length, tokens: measured(mine, "tokens"), costUsd: measured(mine, "costUsd") }];
+    }),
+  );
 }
 
 export function summariseArm(rows, tasks, reps) {
@@ -126,6 +152,13 @@ export function summariseArm(rows, tasks, reps) {
       reviews: rows.reduce((sum, row) => sum + row.coldReviewsUnavailable, 0),
       sessions: rows.filter((row) => row.coldReviewsUnavailable > 0).length,
     },
+    // Where the independent checks ran, as recorded: the evidence that a strong-review arm's routing took effect.
+    independentChecks: {
+      coldReviews: checksByModel(rows, ["cold-review"]),
+      escalationReviews: checksByModel(rows, ["escalation-review"]),
+      reviewChildren: checksByModel(rows, ["review-child"]),
+    },
+    usageByModel: usageByModel(scored),
   };
 }
 
@@ -214,6 +247,18 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
       }
     }
     summary.tiers = tierSummary(tasks, inSet, arms);
+    // A strong-review arm against the arm it differs from only in where the reviews run, when both were run.
+    summary.strongReviewComparisons = {};
+    for (const { id, sameModelArm } of manifest.strongReviewArms ?? []) {
+      if (!arms.includes(id) || !arms.includes(sameModelArm)) continue;
+      summary.strongReviewComparisons[id] = {
+        against: sameModelArm,
+        ...pairOutcomes(
+          inSet.filter((row) => row.arm === id),
+          inSet.filter((row) => row.arm === sameModelArm),
+        ),
+      };
+    }
     sets[set] = summary;
   }
   const planned = manifest.planned ?? sessions.length;
@@ -227,6 +272,8 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
     run: {
       model: manifest.model,
       thinking: manifest.thinking,
+      strongModel: manifest.strongModel ?? null,
+      strongReviewArms: (manifest.strongReviewArms ?? []).filter((arm) => arms.includes(arm.id)),
       timeoutSec: manifest.timeoutSec,
       repetitions: manifest.reps,
       ecosystem: manifest.ecosystem,
@@ -266,6 +313,13 @@ function doesNotEstablish(manifest, sets) {
     "Wall time includes provider latency and whatever else the machine was doing; sessions run one at a time in rotated order, which spreads drift across arms but does not remove it.",
   );
   if (manifest.reps < 2) notes.push("With one repetition, whether a verdict repeats was not measured at all.");
+  if (manifest.strongModel) {
+    notes.push(
+      `A -strong-review arm is its same-model arm with two more settings: the strong model tier is \`${manifest.strongModel}\` and the \`review\` role follows that tier. That moves more than the model of two reviews. In Standard, pi-daddy starts an automatic cold review only when a strong tier differs from the session's model, so \`standard-strong-review\` also has a review that \`standard\` does not have at all (for a change of two or more files or 60 or more diff lines). The strong tier also carries an escalation review, \`quick_review\` in its review and architect roles and a tournament's judge. A difference between the two arms is the effect of all of that together.`,
+      "Where a review ran is a setting pi-daddy resolves, not something this runner enforces: a strong model that Pi cannot find or has no credential for falls back to the session's model without a word, and a session may name a model for a child itself. The table of independent checks shows the models as recorded; read it before reading the arms' results. A cold review is recorded under the model that answered, which a provider may name differently from the model asked for.",
+      "Cost with two models: every usage record carries the cost Pi computed for that record's own model from its catalog price (or the provider's bill), and a session's cost is their sum, so models with different prices are added at their own prices. When either model has no catalog price, its records have no known cost and every session that used it has an unknown total; no price is assumed.",
+    );
+  }
   return notes;
 }
 
@@ -287,11 +341,30 @@ export function renderMarkdown(report) {
     );
   }
   const run = report.run;
+  const strongArms = new Set((run.strongReviewArms ?? []).map((arm) => arm.id));
   lines.push(
     `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.`,
+    ...(run.strongModel
+      ? [
+          `Strong model: \`${run.strongModel}\`. In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's reviews (the automatic cold review and the governed \`review\` child) are set to run on it; the session and everything else stay on \`${run.model}\`.`,
+        ]
+      : []),
     `Repetitions: ${run.repetitions}. Baseline: \`${report.baseline}\`. Frozen digest of these tasks: \`${run.tasksDigest.slice(0, 16)}\`. Harness commit: \`${run.harness?.commit ?? UNKNOWN}\`${run.harness?.dirty ? " (with uncommitted changes)" : ""}.`,
     "",
   );
+  const armCell = (arm) =>
+    arm === report.baseline
+      ? `\`${arm}\` (baseline)`
+      : strongArms.has(arm)
+        ? `\`${arm}\` (reviews on \`${run.strongModel}\`)`
+        : `\`${arm}\``;
+  const byModelCell = (counts) =>
+    Object.keys(counts).length
+      ? Object.entries(counts)
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([model, n]) => `\`${model}\` x${n}`)
+          .join(", ")
+      : "none";
   for (const [name, set] of Object.entries(report.sets)) {
     const perArm = set.tasks.length * run.repetitions;
     lines.push(
@@ -308,7 +381,7 @@ export function renderMarkdown(report) {
       const flips = own.flips === UNKNOWN ? UNKNOWN : `${own.flips.tasksThatFlipped} of ${own.flips.tasksMeasured}`;
       lines.push(
         `| ${[
-          arm === report.baseline ? `\`${arm}\` (baseline)` : `\`${arm}\``,
+          armCell(arm),
           `${own.passed} / ${own.scored}`,
           ...(versus ? [versus.gained, versus.regressed, versus.unchanged, versus.pairs].map(count) : ["", "", "", ""]),
           String(own.missedSubChecks),
@@ -339,6 +412,50 @@ export function renderMarkdown(report) {
         `Automatic reviews that started and gave no verdict (timeout, provider error or no model; those sessions went on unreviewed): ${per.join("; ")}. Recorded by pi-daddy since its decision of 2026-12-02; an older pi-daddy records none.`,
         "",
       );
+    }
+    if (run.strongModel) {
+      const models = [...new Set(report.arms.flatMap((arm) => Object.keys(set.arms[arm].usageByModel ?? {})))].sort();
+      lines.push(
+        "Independent checks and the model each ran on, as recorded (cold reviews in the session file under the model that answered, `review` children in the governance ledger under the model they were started on):",
+        "",
+        "| arm | automatic cold reviews | `review` children |",
+        "| --- | --- | --- |",
+        ...report.arms.map((arm) => {
+          const checks = set.arms[arm].independentChecks;
+          return `| \`${arm}\` | ${byModelCell(checks.coldReviews)} | ${byModelCell(checks.reviewChildren)} |`;
+        }),
+        "",
+      );
+      if (models.length) {
+        const cell = (entry) =>
+          entry
+            ? `${entry.tokens.known ? tokens(entry.tokens.median) : UNKNOWN}, ${entry.costUsd.known ? dollars(entry.costUsd.median) : UNKNOWN} (${entry.costUsd.known}/${entry.sessions})`
+            : "no record";
+        lines.push(
+          "Usage by recorded model over the scored sessions with a record on it: median tokens, median cost USD (sessions with a known cost / sessions with a record). Each record is costed at its own model's price:",
+          "",
+          `| arm | ${models.map((model) => `\`${model}\``).join(" | ")} |`,
+          `| --- | ${models.map(() => "---").join(" | ")} |`,
+          ...report.arms.map(
+            (arm) => `| \`${arm}\` | ${models.map((model) => cell(set.arms[arm].usageByModel[model])).join(" | ")} |`,
+          ),
+          "",
+        );
+      }
+      const versus = Object.entries(set.strongReviewComparisons ?? {});
+      if (versus.length) {
+        lines.push(
+          "Each strong-review arm against the same arm reviewing on the session's model, paired by task and repetition:",
+          "",
+          "| arm | against | gained | regressed | unchanged | pairs |",
+          "| --- | --- | --- | --- | --- | --- |",
+          ...versus.map(
+            ([arm, pair]) =>
+              `| \`${arm}\` | \`${pair.against}\` | ${pair.gained} | ${pair.regressed} | ${pair.unchanged} | ${pair.pairs} |`,
+          ),
+          "",
+        );
+      }
     }
     const tiers = Object.entries(set.tiers ?? {});
     if (tiers.length) {

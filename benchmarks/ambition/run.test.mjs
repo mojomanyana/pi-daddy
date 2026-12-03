@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ARMS } from "./arms.mjs";
+import { ALL_ARMS, ARMS } from "./arms.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import { DEFAULT_LIVE_CAP, SessionCapError, parseArguments } from "./plan.mjs";
 import { runBenchmark, selectTasks } from "./run.mjs";
@@ -461,5 +461,168 @@ test("--tiers narrows the tasks like --tasks, and the manifest records each task
   assert.deepEqual(
     manifest.tasks.map((task) => [task.id, task.tier]),
     [["order-total", "medium"]],
+  );
+});
+
+// Breaks if the mixed arms stop reaching a session through `ecosystem.json` alone (the stand-in reads the tiers
+// where pi-daddy reads them, and everything else it sees must equal the same-model arm), if the model each
+// independent check ran on stops reaching telemetry and the report (observe.mjs `reviews` and `byModel`, report.mjs
+// `independentChecks`, `usageByModel` and `strongReviewComparisons`), if run.json or the report header stop naming
+// the strong model, or if the arm's name or the strong model's leaks into what a judge reads.
+test("the dry run covers the strong-review arms: only the reviews move to the strong model, and the report says where they ran", async (t) => {
+  const strongModel = "strong/big";
+  const arms = ["standard", "ambitious", "standard-strong-review", "ambitious-strong-review"];
+  const run = await runBenchmark(
+    options(t, ["--tasks", "order-total", "--arms", arms.join(","), "--reps", "2", "--strong-model", strongModel]),
+    {
+      ...nothingLive(),
+      // Repetition 1: a sign-off review child and an automatic cold review. Repetition 2: a builder child.
+      behaviour: ({ rep }) => ({
+        ...{ solution: "reference", says: "success", usage: "known", tokens: 8000, child: true },
+        ...(rep === 1 ? { coldReview: 700 } : { childAgent: "build" }),
+      }),
+    },
+  );
+  const manifest = JSON.parse(readFileSync(join(run.out, "run.json"), "utf8"));
+  assert.equal(manifest.strongModel, strongModel);
+  assert.deepEqual(manifest.strongReviewArms, [
+    { id: "standard-strong-review", sameModelArm: "standard" },
+    { id: "ambitious-strong-review", sameModelArm: "ambitious" },
+  ]);
+  assert.deepEqual(manifest.arms, arms);
+
+  const row = (arm, rep) => run.report.sessions.find((session) => session.arm === arm && session.rep === rep);
+  for (const [arm, same] of [
+    ["standard-strong-review", "standard"],
+    ["ambitious-strong-review", "ambitious"],
+  ]) {
+    const { modelTiers, roleTiers, ...saw } = observationOf(run.out, row(arm, 1).id);
+    const { modelTiers: sameTiers, roleTiers: sameRoles, ...sawSame } = observationOf(run.out, row(same, 1).id);
+    assert.deepEqual([modelTiers, roleTiers], [{ strong: strongModel }, { review: "strong" }], arm);
+    assert.deepEqual([sameTiers, sameRoles], [{}, null], same);
+    // Each session has its own scratch folder; nothing else the subject can see tells the two arms apart.
+    const comparable = ({ cwd, sessionCwd, workingDirectoryVariable, ...rest }) => rest;
+    assert.deepEqual(comparable(saw), comparable(sawSame), `${arm} and ${same} differ in ecosystem.json alone`);
+
+    assert.deepEqual(row(arm, 1).reviews, [
+      { kind: "cold-review", model: strongModel },
+      { kind: "review-child", model: strongModel },
+    ]);
+    assert.deepEqual(row(same, 1).reviews, [
+      { kind: "cold-review", model: "fake/fake" },
+      { kind: "review-child", model: "fake/fake" },
+    ]);
+    const perModel = (session) =>
+      Object.fromEntries(Object.entries(session.byModel).map(([model, { records, tokens }]) => [model, [records, tokens]]));
+    assert.deepEqual(perModel(row(arm, 1)), { "fake/fake": [1, 8000], [strongModel]: [2, 4700] });
+    assert.deepEqual(perModel(row(same, 1)), { "fake/fake": [3, 12700] });
+    const cost = (session) => Object.values(session.byModel).reduce((sum, entry) => sum + entry.costUsd, 0);
+    assert.ok(Math.abs(cost(row(arm, 1)) - row(arm, 1).costUsd) < 1e-12, "the models' costs add up to the session's");
+    assert.equal(row(arm, 1).tokens, 12700, "the root's 8000, the review child's 4000 and the cold review's 700");
+    assert.equal(row(arm, 1).tokens, row(same, 1).tokens, "routing moves records between models, it adds none");
+    // A child that is not a review stays on the session's model in a strong-review arm too.
+    assert.deepEqual(row(arm, 2).reviews, []);
+    assert.deepEqual(Object.keys(row(arm, 2).byModel), ["fake/fake"]);
+
+    const summary = run.report.sets.working.arms[arm];
+    assert.deepEqual(summary.independentChecks, {
+      coldReviews: { [strongModel]: 1 },
+      escalationReviews: {},
+      reviewChildren: { [strongModel]: 1 },
+    });
+    assert.deepEqual(run.report.sets.working.arms[same].independentChecks.reviewChildren, { "fake/fake": 1 });
+    assert.deepEqual(summary.usageByModel[strongModel].tokens, { known: 1, sessions: 1, median: 4700, sum: 4700 });
+    assert.equal(summary.usageByModel["fake/fake"].sessions, 2);
+    const versus = run.report.sets.working.strongReviewComparisons[arm];
+    assert.deepEqual([versus.against, versus.pairs, versus.unchanged], [same, 2, 2]);
+  }
+  assert.equal(run.report.run.strongModel, strongModel);
+  assert.match(run.markdown, /^Strong model: `strong\/big`\. In `standard-strong-review` and `ambitious-strong-review` pi-daddy's reviews/m);
+  assert.match(run.markdown, /\| `standard-strong-review` \(reviews on `strong\/big`\) \| 2 \/ 2 \|/);
+  assert.match(run.markdown, /\| `standard-strong-review` \| `strong\/big` x1 \| `strong\/big` x1 \|/);
+  assert.match(run.markdown, /\| `standard` \| `fake\/fake` x1 \| `fake\/fake` x1 \|/);
+  assert.match(run.markdown, /\| `ambitious-strong-review` \| `ambitious` \| 0 \| 0 \| 2 \| 2 \|/);
+  assert.match(run.markdown, /also has a review that `standard` does not have at all/);
+
+  const blinded = join(run.out, "blinded");
+  for (const path of tree(blinded)) {
+    assert.doesNotMatch(path.slice(blinded.length), /strong/i);
+    if (statSync(path).isFile()) assert.doesNotMatch(readFileSync(path, "utf8"), /strong-review|strong\/big/, path);
+  }
+});
+
+// Breaks if a strong-review arm can be started without the strong model, if a strong model that no arm would use
+// is accepted, or if either is noticed only after sessions have started.
+test("a strong-review arm without a strong model, or a strong model without such an arm, starts nothing", async (t) => {
+  const started = { ...nothingLive(), launch: () => assert.fail("a session was started") };
+  await assert.rejects(
+    runBenchmark(options(t, ["--tasks", "order-total", "--arms", "standard,standard-strong-review"]), started),
+    /standard-strong-review runs pi-daddy's reviews on a second model: name it with --strong-model provider\/id/,
+  );
+  await assert.rejects(
+    runBenchmark(options(t, ["--tasks", "order-total", "--arms", "standard", "--strong-model", "strong/big"]), started),
+    /--strong-model is given but none of the selected arms uses it/,
+  );
+  // Without --arms a strong model adds the two arms to every arm a run has.
+  const planned = await runBenchmark(options(t, ["--tasks", "order-total", "--reps", "1", "--strong-model", "strong/big", "--plan"]), started);
+  assert.equal(planned.plan.sessions, ALL_ARMS.length);
+  assert.equal((await runBenchmark(options(t, ["--tasks", "order-total", "--reps", "1", "--plan"]), started)).plan.sessions, ARMS.length);
+});
+
+// Breaks if a live strong-review profile lacks the strong model's provider (its reviews would fall back to the
+// session's model), if every other arm's profile is also given that provider (a second difference between arms),
+// if the strong provider's own key variable is stripped from the session, or if the live announcement stops
+// naming the strong model before anything is spent.
+test("a live strong-review profile holds both providers' credentials, every other profile only the session's", async (t) => {
+  const repos = scratch(t, "ambition-repos-");
+  for (const sibling of ["principal-pi-skills", "pi-scout-research", "bookie-pi-skills/packages/pi-extension", "skill-harness/packages/skill-harness"])
+    mkdirSync(join(repos, sibling), { recursive: true });
+  const stored = {
+    cheap: { type: "api_key", key: "not-a-real-key" },
+    strong: { type: "api_key", key: "STRONG_API_KEY" },
+    unused: { type: "api_key", key: "another" },
+  };
+  const log = [];
+  const seen = {};
+  const run = await runBenchmark(
+    options(t, [
+      ...["--live", "--tasks", "order-total", "--arms", "standard,standard-strong-review", "--reps", "1"],
+      ...["--model", "cheap/small", "--strong-model", "strong/big"],
+    ]),
+    {
+      log: (line) => log.push(line),
+      env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos, STRONG_API_KEY: "k", OTHER_API_KEY: "k" },
+      readOperatorAuth: () => stored,
+      // `--version` is asked of this; the sessions themselves are the launcher below.
+      resolvePi: () => ({ cmd: process.execPath, prefix: ["-e", "0"] }),
+      onPlan(plan, cell) {
+        const profile = plan.env.PI_CODING_AGENT_DIR;
+        seen[cell.arm.id] = {
+          auth: JSON.parse(readFileSync(join(profile, "auth.json"), "utf8")),
+          ecosystem: JSON.parse(readFileSync(join(profile, "ecosystem.json"), "utf8")),
+          keyVariable: plan.env.STRONG_API_KEY,
+          otherKey: plan.env.OTHER_API_KEY,
+          model: plan.args[plan.args.indexOf("--model") + 1],
+        };
+      },
+      launch: async () => ({ exitCode: 0, signal: null, spawnError: null, timedOut: false, wallMs: 1, stderrTail: "", eventsTruncated: false }),
+    },
+  );
+  assert.match(log[0], /^LIVE RUN: about to start 2 Pi sessions .* on cheap\/small, thinking low, reviews of the -strong-review arms on strong\/big, /);
+  assert.deepEqual(seen.standard.auth, { cheap: stored.cheap });
+  assert.deepEqual(seen["standard-strong-review"].auth, { strong: stored.strong, cheap: stored.cheap });
+  assert.deepEqual([seen.standard.keyVariable, seen["standard-strong-review"].keyVariable], [undefined, "k"]);
+  assert.deepEqual([seen.standard.otherKey, seen["standard-strong-review"].otherKey], [undefined, undefined]);
+  assert.deepEqual([seen.standard.model, seen["standard-strong-review"].model], ["cheap/small", "cheap/small"]);
+  assert.deepEqual(seen.standard.ecosystem.models, {});
+  assert.deepEqual(seen["standard-strong-review"].ecosystem.models, { strong: "strong/big" });
+  assert.equal(run.report.status, "partial", "two sessions without an answer: the stand-in launcher played no model");
+  // A provider the operator has not configured is refused before any session, as for the session's own model.
+  await assert.rejects(
+    runBenchmark(
+      options(t, ["--live", "--tasks", "order-total", "--arms", "standard-strong-review", "--model", "cheap/small", "--strong-model", "absent/big"]),
+      { ...nothingLive(), env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos }, readOperatorAuth: () => stored, launch: () => assert.fail("a session was started") },
+    ),
+    /Provider "absent" not configured in auth\.json/,
   );
 });

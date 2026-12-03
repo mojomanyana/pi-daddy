@@ -1,5 +1,5 @@
 /** What will run, decided before anything is started: the options, the matrix, its order and the session cap. */
-import { ARMS, DEFAULT_BASELINE } from "./arms.mjs";
+import { ARMS, DEFAULT_BASELINE, STRONG_REVIEW_ARMS } from "./arms.mjs";
 import { DEFAULT_MODEL, DEFAULT_THINKING, THINKING_LEVELS, splitModel } from "./pi-session.mjs";
 
 /** Two repetitions is the least that shows whether a verdict repeats. */
@@ -16,17 +16,21 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   Without --live this is a dry run: a scripted stand-in plays the subject, no model is called and no
   credential is read. Its numbers are synthetic.
 
-  --live                 run real Pi sessions (spends tokens; reads your Pi credentials for one provider)
+  --live                 run real Pi sessions (spends tokens; reads your Pi credentials for the provider of --model,
+                         and of --strong-model when given)
   --plan                 print what would run and stop, starting nothing and reading nothing
   --tasks a,b            only these tasks (default: all)
   --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (default: all; combines with --tasks)
-  --arms a,b             only these arms (default: all; ${ARMS.map((arm) => arm.id).join(", ")})
+  --arms a,b             only these arms (default: all; ${ARMS.map((arm) => arm.id).join(", ")};
+                         with --strong-model also ${STRONG_REVIEW_ARMS.map((arm) => arm.id).join(", ")})
   --reps N               repetitions of every task in every arm (default ${DEFAULT_REPS})
   --max-sessions N       refuse to start more than N sessions (live default ${DEFAULT_LIVE_CAP}; dry run: no cap)
   --baseline ARM         the arm the others are compared with (default ${DEFAULT_BASELINE})
   --out DIR              results directory, which must not hold a run already (default: a new temporary folder)
   --model PROVIDER/ID    default $PI_BENCH_MODEL or ${DEFAULT_MODEL}
   --thinking LEVEL       default $PI_BENCH_THINKING or ${DEFAULT_THINKING}
+  --strong-model PROVIDER/ID  the model pi-daddy's reviews run on in the -strong-review arms (the automatic cold
+                         review and the governed review child); the session and everything else stay on --model
   --timeout-sec N        time limit for one session, the same for every arm (default ${DEFAULT_TIMEOUT_SEC})
   --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
@@ -59,6 +63,7 @@ export function parseArguments(argv, env = {}) {
     out: null,
     model: env.PI_BENCH_MODEL || DEFAULT_MODEL,
     thinking: env.PI_BENCH_THINKING || DEFAULT_THINKING,
+    strongModel: null,
     timeoutSec: DEFAULT_TIMEOUT_SEC,
     ecosystem: "checkout",
     allowOauthCopy: false,
@@ -86,6 +91,7 @@ export function parseArguments(argv, env = {}) {
     "--out": (v) => (options.out = v),
     "--model": (v) => (options.model = v),
     "--thinking": (v) => (options.thinking = v),
+    "--strong-model": (v) => (options.strongModel = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
@@ -100,6 +106,12 @@ export function parseArguments(argv, env = {}) {
     } else throw new Error(`Unknown option: ${argument}`);
   }
   splitModel(options.model);
+  if (options.strongModel !== null) {
+    splitModel(options.strongModel, "--strong-model");
+    // The same model twice is the base arm again, and Standard starts no automatic review on its own model.
+    if (options.strongModel === options.model)
+      throw new Error("--strong-model must name a different model than --model");
+  }
   if (!THINKING_LEVELS.includes(options.thinking))
     throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(", ")}`);
   if (!["checkout", "released"].includes(options.ecosystem))

@@ -58,6 +58,13 @@ export function cleanChildEnv(baseEnv, profileDir, extra = {}) {
  */
 const CREDENTIAL_SHAPED = /(?:API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIALS)$|^(?:AWS|AZURE|VERTEX|GOOGLE_CLOUD)_/i;
 const HARNESS_PREFIX = "AMBITION_BENCH_";
+/**
+ * Also added here. pi-daddy lets `PI_ECO_MODEL_FAST|WORK|STRONG` (and `PI_ECO_AUTO_ESCALATE`) in the environment
+ * win over `ecosystem.json` (src/kernel/ecosystem-config.ts, resolveEcosystemModelCandidates). One left in the
+ * operator's shell would give every ecosystem arm a model tier its profile does not name, so an arm would no
+ * longer be its profile, its seed and its environment.
+ */
+const ECOSYSTEM_OVERRIDE_PREFIX = "PI_ECO_";
 
 /** Variables a shell leaves behind that say where the runner was started, which is where the verifiers are. */
 const WHERE_THE_RUNNER_IS = ["OLDPWD", "INIT_CWD"];
@@ -67,14 +74,15 @@ export function sessionEnvironment({ baseEnv, profileDir, arm, ledgerPath, cwd, 
   for (const key of Object.keys(env)) {
     if (keep.includes(key)) continue;
     if (CREDENTIAL_SHAPED.test(key) || key.startsWith(HARNESS_PREFIX) || key.startsWith("PI_BENCH_")) delete env[key];
+    if (key.startsWith(ECOSYSTEM_OVERRIDE_PREFIX)) delete env[key];
     if (WHERE_THE_RUNNER_IS.includes(key) || key.startsWith("npm_")) delete env[key];
   }
   return { ...env, PWD: cwd, ...extra };
 }
 
-export function splitModel(model) {
+export function splitModel(model, option = "--model") {
   const slash = typeof model === "string" ? model.indexOf("/") : -1;
-  if (slash <= 0 || slash === model.length - 1) throw new Error(`--model must be provider/id, got ${String(model)}`);
+  if (slash <= 0 || slash === model.length - 1) throw new Error(`${option} must be provider/id, got ${String(model)}`);
   return { provider: model.slice(0, slash), id: model.slice(slash + 1) };
 }
 
