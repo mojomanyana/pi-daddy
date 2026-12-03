@@ -20,6 +20,12 @@ import {
 } from "./request-snapshot.ts";
 import type { GrantsSession } from "./session.ts";
 import { REVIEW_MIN_FILES, REVIEW_MIN_LINES } from "../src/kernel/work-mode.ts";
+import {
+  FINAL_REVIEW_BLOCKED_MESSAGE,
+  FINAL_REVIEW_PASSED_ENTRY,
+  FINAL_REVIEW_REQUIRED_MESSAGE,
+  SIGNOFF_REASONS,
+} from "./review-records.ts";
 
 const MAX_CONTINUATIONS = 3;
 /**
@@ -102,7 +108,7 @@ export function beginReviewedRequest(
     byDelivery: standard,
     epoch: 0,
     continuations: 0,
-    reason: "an independent review of the delivered candidate is missing",
+    reason: SIGNOFF_REASONS.missing,
   });
 }
 export function forgetReviewedRequest(session: GrantsSession): void {
@@ -115,7 +121,7 @@ function invalidate(request: ReviewedRequest, reason: string) {
 }
 export function recordColdReviewBlocker(session: GrantsSession): void {
   const request = requests.get(session);
-  if (request?.applicable) invalidate(request, "a later independent cold review reported a blocker");
+  if (request?.applicable) invalidate(request, SIGNOFF_REASONS.coldBlocker);
 }
 
 /**
@@ -257,7 +263,7 @@ export function startIndependentReview(
         Boolean(capturedFinalSession(final));
       const verdict = completed ? final.text.trim() : "";
       if (!start || !completed || (verdict !== "VERDICT: PASS" && !verdict.startsWith("VERDICT: FAIL"))) {
-        invalidate(request, "a full read-only review has not returned a completed affirmative verdict");
+        invalidate(request, SIGNOFF_REASONS.noVerdict);
         return;
       }
       const paths = completelyReadFiles(request.cwd, capturedFileReads(final));
@@ -269,15 +275,12 @@ export function startIndependentReview(
         (!paths.size && !files.deleted.length) ||
         files.present.some((path) => !paths.has(path))
       ) {
-        invalidate(
-          request,
-          "the reviewer lacked complete native reads of the delivered files or their original deletion evidence",
-        );
+        invalidate(request, SIGNOFF_REASONS.incompleteReads);
         return;
       }
       const end = reviewCandidateObservation(request.cwd);
       if (!end || end.identity !== start.identity || end.revision !== start.revision) {
-        invalidate(request, "the candidate changed or could not be verified during its review");
+        invalidate(request, SIGNOFF_REASONS.candidateChanged);
         return;
       }
       // A verdict on the fully read candidate counts against the request's sign-off reviews; failures to review do not.
@@ -285,7 +288,7 @@ export function startIndependentReview(
       if (verdict !== "VERDICT: PASS") {
         // A complete review that reported blockers: the next sign-off review checks only the fix for them.
         if (reviewed) request.findings = { base: reviewed, text: verdict.slice(0, 2_000) };
-        invalidate(request, "the final sign-off review reported blockers");
+        invalidate(request, SIGNOFF_REASONS.blockers);
         return;
       }
       // A conflicting sibling result or later cold blocker requires a subsequent review.
@@ -349,7 +352,7 @@ export function settleReviewedRequest(
   const receipt = request.receipt;
   const current = event.outcome === "completed" && candidate && receipt?.candidate === candidate;
   if (current && !terminalBlocker) {
-    return { entries: [...entries, { type: "custom", customType: "pi-daddy-final-review-passed", data: receipt }] };
+    return { entries: [...entries, { type: "custom", customType: FINAL_REVIEW_PASSED_ENTRY, data: receipt }] };
   }
   const spent = request.signoffs >= MAX_SIGNOFF_REVIEWS || request.signoffCalls >= MAX_SIGNOFF_REVIEWS;
   const reviewReason = !candidate
@@ -384,7 +387,7 @@ export function settleReviewedRequest(
       ...entries,
       {
         type: "custom_message",
-        customType: blocked ? "pi-daddy-final-review-blocked" : "pi-daddy-final-review",
+        customType: blocked ? FINAL_REVIEW_BLOCKED_MESSAGE : FINAL_REVIEW_REQUIRED_MESSAGE,
         content,
         display: blocked,
         details: { candidate: candidate ?? null, reason, continuations: request.continuations },

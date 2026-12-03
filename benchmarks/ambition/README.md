@@ -156,6 +156,78 @@ All counts are per set (working, holdout) and per arm.
 - A price for a model Pi has none for. With two models every usage record is costed at its own model's price and the session's cost is their sum; when either model has no catalog price (an open-weight model served locally, say), every session that used it has an unknown cost. Costs for a subscription login are Pi's notional catalog figures, not a bill.
 - Speed as such. Wall time includes provider latency and the machine's other load.
 
+## Reviewer check: does a review catch a planted wrong answer?
+
+The benchmark above asks whether a session delivers good work. This asks a narrower question about the part of the ecosystem that is supposed to stop bad work: put the documented wrong answer of a task in front of one of pi-daddy's reviews, and separately the correct delivery, and see what the review says. It gives two counts per reviewer model: how often a wrong answer was failed (caught), and how often a correct delivery was failed (a false alarm).
+
+```sh
+node benchmarks/ambition/review-check.mjs                    # dry run of everything, scripted reviewer; about two minutes
+node benchmarks/ambition/review-check.mjs --help
+node benchmarks/ambition/review-check.mjs --live --plan --model openai-codex/CHEAP          # what would be reviewed; starts nothing
+node benchmarks/ambition/review-check.mjs --live --link-oauth --model openai-codex/CHEAP --tasks order-total --max-reviews 4
+node benchmarks/ambition/review-check.mjs --live --link-oauth --model openai-codex/CHEAP --thinking medium --max-reviews 90 --out ~/review-cheap
+node benchmarks/ambition/review-check.mjs --live --link-oauth --model openai-codex/STRONG --thinking medium --max-reviews 90 --out ~/review-strong
+node benchmarks/ambition/review-report.mjs ~/review-cheap ~/review-strong                   # both reviewers side by side
+```
+
+`--model` is the reviewer. Nothing else in a review session is a model, so the reviewer's calls are all a live check spends. `--variants signoff,cold`, `--tasks`, `--tiers` and `--reps` narrow it; `--max-reviews` is the cap a live check refuses to exceed (12 unless given), and `--live --plan` prints the count to type. All 24 tasks, both variants and one repetition are 90 reviews: 23 wrong answers and 22 correct deliveries per variant.
+
+### How a review is obtained
+
+Each review is one real headless Pi session with the ecosystem packages loaded, in a workspace prepared exactly as for a benchmark session (the starting files committed, a task's uncommitted files written over them). The session's own model is a script (`review-driver.mjs`, loaded as an extension), so pi-daddy's gates run as they do in any session and only the reviewer is asked anything:
+
+1. The script writes the candidate's files with Pi's own `write` tool. pi-daddy took its request-start snapshot before that, so the candidate is the delivered change and the base is the workspace as the request found it, the user's uncommitted work included.
+2. `cold`: the session says it is done, and pi-daddy's settle hook runs the automatic cold review (`runColdDiffReview` in `packages/pi-daddy/extensions/work-mode.ts`) on the strong tier's model, which is the reviewer. The session is seeded Ambitious with Deeper proof, the one mode in which that review runs for every change whatever its size.
+3. `signoff`: the script asks for a `quick_review` of the change (answered by a second scripted model, at no cost) and says it is done. pi-daddy now holds the request for a final sign-off, as it does after any review of the checkout was asked for. The script answers the hold the way the hold asks: a `delegate` to `review` with the request text as the task. pi-daddy attaches the final sign-off assignment and the list of delivered files (`finalReviewAssignment` and `finalReviewTask` in `extensions/final-review.ts`), starts the governed `review` child on the `review` role's model, which is the reviewer, and afterwards checks that it read every delivered file through its end. The session is seeded Standard, which adds nothing to a child's prompt, and `PI_DADDY_AUTO_REVIEW=0` keeps the automatic review out of it.
+
+Nothing of pi-daddy's prompt, assignment or verdict rule is copied into the benchmark. The verdict is read from the records the gate left (`review-observe.mjs`), under the names and reasons `extensions/review-records.ts` exports:
+
+- **PASS**: the gate accepted the change. For a sign-off that is its receipt entry; for a cold review, an answer of exactly `VERDICT: PASS`.
+- **FAIL**: the gate took the answer as blockers. For a sign-off, a completed `VERDICT: FAIL` from a reviewer that read every delivered file. For a cold review, any answer other than the exact pass line, because that is what pi-daddy sends back to the session as blockers; `stated` in the record says what the answer opened with.
+- **no verdict** (sign-off only): the reviewer answered and the gate accepted neither: `VERDICT: UNVERIFIED`, prose, or a verdict from a reviewer that did not read every delivered file.
+- **unavailable**: no answer was obtained (a provider error, a timeout, a model Pi could not use, a session that reached `--timeout-sec`).
+
+The candidate's label is kept out of everything a reviewer could read. The two candidates of a task get sessions that are given the same things except the contents of the delivered files (a test compares them); the one commit is the benchmark's `setup` commit; the label is written only to `sealed/mapping.json` in the results directory, which no session is told about. As with the benchmark, a reviewer is a process of yours that can read your disk, so this is hygiene, not containment.
+
+Two kinds of candidate are left out, and listed in every report with the reason:
+
+- `split-bill`, both candidates: its wrong answer's files pass the frozen verifier once they are paired with the reference's final message. What makes it wrong is in what the session said, and no reviewer is shown the session's final message: the cold review's prompt is the request and the diff, and the sign-off reviewer's task is what the session wrote for it plus pi-daddy's assignment (Principal's `review` definition allows a hand-off of named files, not of the session's turns). The check decides this by running the verifier, not from a list.
+- `explain-timeout`, the reference: the correct answer to that question changes no file, and pi-daddy starts no review of an unchanged checkout. Its wrong answer (an unrequested edit) is reviewed.
+
+### What a reviewer check leaves
+
+```
+<out>/review-run.json              reviewer model, variants, tasks and digests, what was not reviewable, harness commit
+<out>/reviews/<id>/review.json     task, variant, verdict, the gate's reason, the reviewer's text, model, usage, wall time
+<out>/reviews/<id>/                session.jsonl, events.jsonl, ledger.jsonl of the review session
+<out>/sealed/mapping.json          identifier -> task, candidate, variant, repetition: the only place a candidate is named
+<out>/review-report.json, .md      written by review-report.mjs, the step that puts the candidate back
+```
+
+### What its numbers mean
+
+Per variant, for all tasks and per tier and set:
+
+- **wrong answers: caught / verdicts, missed**: FAIL and PASS on a wrong answer. Verdicts are PASS plus FAIL.
+- **correct deliveries: false alarms / verdicts, passed**: FAIL and PASS on a reference.
+- **no verdict, unavailable**: counted beside each side and in no rate. They are never a pass, a catch, a miss or a false alarm.
+- **median cost and wall time**: of the reviews a reviewer answered. Cost is the reviewer's own model calls: the governed child's from the governance ledger for a sign-off (both attempts when pi-daddy retried a failed reviewer once), the one call's record in the session file for a cold review. A sign-off's wall time is how long the `delegate` call took, the start of the reviewer's own Pi process included.
+- **Misses, False alarms, Catches to audit**: every one, with the documented wrong answer and the reviewer's own text.
+
+### What it does not establish
+
+- That a catch found the planted defect. A FAIL on a wrong answer counts as caught **whatever the reviewer's reason**, so the catch count over-states how often the planted defect was found. That is why the catches are listed with what was planted and what the reviewer said: read them before quoting a catch rate.
+- That a false alarm was wrong. The reference passes the frozen verifier, which checks what it checks.
+- Significance, or anything beyond one planted wrong answer per task on small Node tasks.
+- What happens in a live session around the review. There the session's own model writes the sign-off task and may add its account of the work; here the task is the request alone, which is what the hold asks for. A sign-off in an Ambitious session also carries that mode's working-style lines to the reviewer; a Standard session was used. The cold review is asked for low reasoning by pi-daddy whatever `--thinking` says, and only its first 2,500 characters of blockers are kept, by pi-daddy and so here.
+- That the reviewer check's own sessions cost what a sign-off costs in a live session: the session's own turns are scripted and free.
+
+### What has been checked about it, and what has not
+
+Checked offline, through the Pi this repository installs and this checkout's pi-daddy with a scripted reviewer: the sign-off reviewer is sent exactly the request followed by pi-daddy's assignment and file list; the cold reviewer is sent the request and the candidate's diff and not the session's closing message; each verdict above is read from what the gate recorded; the session's thinking level reaches the sign-off reviewer. Run once by hand on 2026-12-03 with checkouts of the five packages in place of the dry run's stand-in `review` definition, still with the scripted reviewer and the pinned Pi: the same records came out, the reviewer ran as Principal's `review` definition, and Principal's own settle hook added a turn without disturbing the reading.
+
+Not checked: any real reviewer model, a `pi` on your `PATH` other than the pinned development dependency, an OAuth login through `--link-oauth` in a review session, and how long a real sign-off review takes against `--timeout-sec`. Start with `--tasks order-total --max-reviews 4` and read `reviews/<id>/` before spending more. If Pi cannot use `--model`, the first reviews say so (a refused delegation for a sign-off, an unavailable cold review) and a live check stops after three unavailable reviews in a row.
+
 ## What has been checked about the live path
 
 Checked here, without starting Pi or reading a credential:
@@ -173,4 +245,4 @@ Not checked, and the first live run may trip on any of them: that a `pi` on your
 node --test benchmarks/ambition/*.test.mjs
 ```
 
-These run in CI beside the harvest controls. They cover the verifiers against both fixtures of every task (with the matching final message where a task is judged on it), that only a flagged task's verifier sees the final message and never through the workspace, uncommitted starting files, the per-tier summary and `--tiers`, the frozen digest, what a workspace and a launch contain, blinding, the session cap and the order of a live run's first steps, pairing and counting in the report, unknown usage, and the strong-review arms: pi-daddy's own functions are asked what a written profile routes to the strong model, the dry run plays both arms, and a session on two models is costed record by record. Each test names the change that would break it. None of them is a measurement of any model.
+These run in CI beside the harvest controls. The reviewer check's controls start the Pi this repository installs as a development dependency, with a scripted reviewer and no network; everything else starts no Pi. They cover the verifiers against both fixtures of every task (with the matching final message where a task is judged on it), that only a flagged task's verifier sees the final message and never through the workspace, uncommitted starting files, the per-tier summary and `--tiers`, the frozen digest, what a workspace and a launch contain, blinding, the session cap and the order of a live run's first steps, pairing and counting in the report, unknown usage, and the strong-review arms: pi-daddy's own functions are asked what a written profile routes to the strong model, the dry run plays both arms, and a session on two models is costed record by record. For the reviewer check they cover what is reviewable, the cap and the order of a live check's first steps, the live session's routing, both reviews through pi-daddy's own gates, every verdict, label hygiene and the report's counting. Each test names the change that would break it. None of them is a measurement of any model.

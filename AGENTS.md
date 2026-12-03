@@ -271,6 +271,37 @@ user asks for one. A sign-off the conditions cannot foresee as unobtainable (a `
 spawn failure, more changed paths than the 32,000-byte list holds) now ends BLOCKED for every change over the
 threshold, where before it did so only after a model-initiated review. No operator setting turns the hold off.
 
+### 2026-12-03 — The review gates' records are named in one module; the benchmark reads verdicts from them
+
+The rule: the names of the session records the final sign-off and the automatic cold review leave, and the reasons a
+request has no accepted sign-off, are defined once in `extensions/review-records.ts` (no imports): the hold, blocked
+and receipt records of `extensions/final-review.ts`, the blocker message of `extensions/work-mode.ts` (built by
+`coldReviewBlockerContent`, with `coldReviewFeedback` giving the reviewer's text back) and the unavailable entry of
+`extensions/review-deadline.ts`, which re-exports its name. The values are the ones written before; nothing a session
+or a model sees changed. They are named because a reader outside the package now depends on them: the ambition
+benchmark's reviewer check (`benchmarks/ambition/review-check.mjs`) measures how often a review fails a task's planted
+wrong answer and how often it fails the correct delivery, and it does so by running the gates, not by imitating them.
+A review session is a real headless Pi with pi-daddy loaded whose own model is a script; the script writes the
+candidate with Pi's `write` tool after the request-start snapshot, and the review under test is either the settle
+hook's own `runColdDiffReview` or the governed `review` child that the real `delegate` tool starts with
+`finalReviewAssignment`'s task under a real settle hold. No prompt, assignment or verdict rule is copied: the benchmark
+reads PASS, FAIL, no verdict or unavailable from what the gate recorded. The same run added two benchmark arms in
+which a cheaper model works and a named stronger model reviews (`models.strong` plus `delegation.roleTiers.review`);
+`benchmarks/ambition/README.md` says what moves with those settings. What forces it: every one of the 282 live
+benchmark sessions so far ran on a flagship model, where plain Pi passes nearly every task, so nothing measured said
+whether a review catches a wrong answer at all, on any model; and a benchmark that judged reviewer text by a rule of
+its own would drift from the gate the first time the gate changed. Pinned by `test/review-records.test.ts` (each
+sign-off outcome and the cold review's blockers, through the gates) and `benchmarks/ambition/review-check.test.mjs`
+(the real Pi and this checkout's pi-daddy with a scripted reviewer: the reviewer is sent exactly the request plus the
+assignment and file list, and each verdict is read from the gate's record). To change one of these records, change it
+in `review-records.ts`; a writer whose record or reason no longer matches the module fails the first test, and a gate
+that stops producing the record fails the second.
+Not established: anything about a real reviewer model (no live run was made); that a catch names the planted defect
+(a FAIL for another reason counts, and the report lists every catch for a person to audit); that the sign-off review
+behaves the same when the session's own model writes its task, or in an Ambitious session, whose working-style lines
+reach the child (the check uses the request as the task, in a Standard session); a released pi-daddy older than this
+decision writes the same values, but nothing pins that.
+
 ### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
 
 The rule: the automatic cold review and an escalation review wait 120 s (a named constant in

@@ -39,7 +39,7 @@ import { writeReport } from "./report.mjs";
 import { createResults, randomIdentifier, updateManifest, writeBlinded, writeSealed } from "./results.mjs";
 import { REPOSITORY_ROOT, TASK_TIERS, loadTasks, prepareWorkspace, taskDigest, tasksDigest } from "./tasks.mjs";
 
-function harnessVersion() {
+export function harnessVersion() {
   const git = (args) =>
     execFileSync("git", args, { cwd: REPOSITORY_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {

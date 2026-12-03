@@ -70,7 +70,8 @@ jobs:
       - name: Harvest benchmark offline controls
         run: node --test benchmarks/harvest/*.test.mjs
 
-      # Model-free: a scripted stand-in plays the subject. No Pi process is started and no credential is read.
+      # Model-free and without a credential. A scripted stand-in plays the benchmark's subject and no Pi is started
+      # for it; the reviewer check's controls start the devDependency's real pi with a scripted reviewer.
       - name: Ambition benchmark offline controls
         run: node --test benchmarks/ambition/*.test.mjs
 

@@ -46,6 +46,11 @@ import {
   requestSnapshot,
   type RequestSnapshot,
 } from "./request-snapshot.ts";
+import {
+  COLD_REVIEW_BLOCKERS_MESSAGE,
+  FINAL_REVIEW_BLOCKED_MESSAGE,
+  coldReviewBlockerContent,
+} from "./review-records.ts";
 
 export { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope };
 
@@ -653,18 +658,11 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     if (verdict.reviewed) budget.countColdReview();
     if (verdict.pass || !verdict.feedback) return;
     recordColdReviewBlocker(session);
-    const content = [
-      `Independent cold diff review (${verdict.scope.label}) found concrete blocker(s) against the user's requirements:`,
-      "",
-      verdict.feedback,
-      "",
-      "Fix these verified issues, re-run tests to prove they pass, then provide your final reply. Keep changes that " +
-        "were already uncommitted before this request (the user's work in progress) unless the request asks to change them.",
-    ].join("\n");
+    const content = coldReviewBlockerContent(verdict.scope.label, verdict.feedback);
     return {
       entries: [
         ...(Array.isArray(event?.entries) ? event.entries : []),
-        { type: "custom_message", customType: "pi-daddy-cold-review", content, display: false },
+        { type: "custom_message", customType: COLD_REVIEW_BLOCKERS_MESSAGE, content, display: false },
       ],
       continue: true,
     };
@@ -677,7 +675,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     if (
       ctx?.mode === "print" &&
       entry?.type === "custom_message" &&
-      entry.customType === "pi-daddy-final-review-blocked"
+      entry.customType === FINAL_REVIEW_BLOCKED_MESSAGE
     ) {
       process.stderr.write(String(entry.content) + "\n");
       if (!Number(process.exitCode)) process.exitCode = 1;

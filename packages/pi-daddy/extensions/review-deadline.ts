@@ -10,6 +10,7 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { loadEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
+import { REVIEW_UNAVAILABLE_ENTRY } from "./review-records.ts";
 
 /**
  * The automatic cold review and an escalation review. Their prompt carries up to 24,000 characters of diff plus the
@@ -63,7 +64,7 @@ export function deadline(seconds: number, signal?: AbortSignal): Deadline {
 }
 
 /** Custom session entry, never sent to a model: a cold or escalation review that started and gave no verdict. */
-export const REVIEW_UNAVAILABLE_ENTRY = "pi-daddy-cold-review-unavailable";
+export { REVIEW_UNAVAILABLE_ENTRY };
 
 /**
  * Why no verdict: `no-model` (no review model or registry), `timeout` (the deadline above), `stopped` (the request was
