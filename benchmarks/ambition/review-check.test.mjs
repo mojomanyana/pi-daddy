@@ -338,7 +338,11 @@ test("a live review session is the real pi with the reviewer routed for its vari
       ["auth.json", "ecosystem.json", "settings.json"],
       "no stand-in review definition",
     );
-    assert.deepEqual(session.rootFiles, ["driver.json", "ledger", "profile", "session", "workspace"], "no stand-in pi");
+    assert.deepEqual(
+      session.rootFiles,
+      ["driver.json", "ledger", "profile", "session", "tmp", "workspace"],
+      "no stand-in pi",
+    );
     assert.deepEqual([plan.env.PATH, plan.env.HOME], ["/operator/bin", "/operator/home"]);
     assert.deepEqual([plan.env.PI_OFFLINE, plan.env.PI_ECO_MODEL_STRONG], [undefined, undefined]);
     assert.equal(plan.env.PI_DADDY_AUTO_MODE, "1");
@@ -396,6 +400,7 @@ test(
       "VERDICT: FAIL\n- [BLOCKER] lib/estimate.cjs: a scripted blocker\n\nMinimal fix: none, this is a test.";
     const given = {};
     const left = {};
+    const temporary = {};
     const run = await runReviewCheck(
       options(t, ["--tasks", task.id, "--variants", "signoff", "--thinking", "medium"]),
       {
@@ -422,6 +427,7 @@ test(
           };
         },
         onReview({ cell, root }) {
+          temporary[cell.candidate] = readdirSync(join(root, "tmp"));
           left[cell.candidate] = Object.fromEntries(
             Object.keys(given[cell.candidate].scriptFiles).map((file) => [
               file,
@@ -451,6 +457,13 @@ test(
       }
     }
     assert.notDeepEqual(given.wrong.scriptFiles, given.reference.scriptFiles);
+    // pi-daddy leaves a folder per governed child in the temporary directory. A review session's is inside its
+    // own scratch folder, which the runner removes; were it the system's, every review would leave one there.
+    for (const candidate of REVIEW_CANDIDATES)
+      assert.ok(
+        temporary[candidate].some((name) => name.startsWith("pi-daddy-owner-")),
+        temporary[candidate].join(", "),
+      );
 
     const wrong = reviewOf(run.out, "wrong");
     const reference = reviewOf(run.out, "reference");

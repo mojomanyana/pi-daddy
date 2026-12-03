@@ -402,6 +402,11 @@ async function runReview(cell, context) {
   const scriptPath = join(root, "driver.json");
   mkdirSync(join(root, "session"));
   mkdirSync(join(root, "ledger"));
+  // pi-daddy leaves a folder in the temporary directory for every governed child it starts and never removes it
+  // (src/executors/captured-execution.ts). A review session's temporary directory is inside its own scratch
+  // folder, so what it leaves goes when the folder goes.
+  const temporary = join(root, "tmp");
+  mkdirSync(temporary);
 
   prepareWorkspace(task, workspace);
   const arm = seedArm(variant);
@@ -420,7 +425,11 @@ async function runReview(cell, context) {
   // The script holds the candidate's files by content. Which candidate they are is written nowhere in this folder.
   const files = deliveredFiles(task, candidate);
   const script = { variant, request: task.request, files, signoffHoldMessage: FINAL_REVIEW_REQUIRED_MESSAGE };
-  const extra = { [SCRIPT_VARIABLE]: scriptPath, ...variantEnvironment(variant) };
+  const extra = {
+    [SCRIPT_VARIABLE]: scriptPath,
+    ...variantEnvironment(variant),
+    ...{ TMPDIR: temporary, TMP: temporary, TEMP: temporary },
+  };
   if (!live) {
     script.reviewer = {
       ...deps.behaviour(cell, options.seed),

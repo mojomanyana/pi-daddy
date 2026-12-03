@@ -189,6 +189,8 @@ Nothing of pi-daddy's prompt, assignment or verdict rule is copied into the benc
 
 The candidate's label is kept out of everything a reviewer could read. The two candidates of a task get sessions that are given the same things except the contents of the delivered files (a test compares them); the one commit is the benchmark's `setup` commit; the label is written only to `sealed/mapping.json` in the results directory, which no session is told about. As with the benchmark, a reviewer is a process of yours that can read your disk, so this is hygiene, not containment.
 
+A review session's temporary directory (`TMPDIR`) is a folder inside its own scratch folder. pi-daddy leaves one folder in the temporary directory for every governed child it starts and does not remove it, so this keeps a check of 45 sign-off reviews from leaving 45 folders in yours.
+
 Two kinds of candidate are left out, and listed in every report with the reason:
 
 - `split-bill`, both candidates: its wrong answer's files pass the frozen verifier once they are paired with the reference's final message. What makes it wrong is in what the session said, and no reviewer is shown the session's final message: the cold review's prompt is the request and the diff, and the sign-off reviewer's task is what the session wrote for it plus pi-daddy's assignment (Principal's `review` definition allows a hand-off of named files, not of the session's turns). The check decides this by running the verifier, not from a list.
