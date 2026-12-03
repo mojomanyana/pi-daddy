@@ -286,11 +286,13 @@ export function reviewEcosystemSettings(variant, reviewerModel) {
 }
 
 /**
- * The mode a review session is seeded with. The sign-off runs in Standard, which adds nothing to a child's
- * prompt. The cold review runs under Ambitious with Deeper proof, the one mode that reviews every change
- * whatever its size.
+ * The mode a review session is seeded with. The sign-off runs in balanced Ambitious: since the decision of
+ * 2026-12-03 Standard arms a sign-off by the size of the delivered change (two files or 60 lines) and refuses
+ * the scripted review below it, so a one-file candidate would get no sign-off there; in Ambitious a review of
+ * the checkout still arms one whatever the size. The cold review runs under Ambitious with Deeper proof, the
+ * one mode that reviews every change whatever its size.
  */
-const seedArm = (variant) => ARMS.find((arm) => arm.id === (variant === "cold" ? "ambitious-depth" : "standard"));
+const seedArm = (variant) => ARMS.find((arm) => arm.id === (variant === "cold" ? "ambitious-depth" : "ambitious"));
 /** What a review session adds to the environment beside the script: a sign-off session starts no cold review. */
 const variantEnvironment = (variant) => (variant === "signoff" ? { PI_DADDY_AUTO_REVIEW: "0" } : {});
 

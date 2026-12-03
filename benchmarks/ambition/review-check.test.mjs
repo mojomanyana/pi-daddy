@@ -365,7 +365,9 @@ test("a live review session is the real pi with the reviewer routed for its vari
         [models, delegation],
         [{ strong: "review-driver/arming-review" }, { roleModels: { review: "p/reviewer" } }],
       );
-      assert.deepEqual(session.mode, { mode: "standard", emphases: [] });
+      // Breaks if the sign-off variant is seeded Standard again: Standard (AGENTS.md 2026-12-03) arms a sign-off
+      // only for a change of two files or 60 lines, so small candidates would get no review at all.
+      assert.deepEqual(session.mode, { mode: "ambitious", emphases: [] });
       assert.equal(plan.env.PI_DADDY_AUTO_REVIEW, "0", "a sign-off session starts no automatic review of its own");
     }
     assert.deepEqual(session.ecosystem, reviewEcosystemSettings(session.variant, "p/reviewer"));
