@@ -122,7 +122,7 @@ test("Standard with a review definition: a two-file change is held once for sign
   // that the hold came, from the delivery alone, and that no automatic cold review ran before it.
   assert.deepEqual(run.types, ["pi-daddy-final-review", "pi-daddy-final-review-blocked"], run.stderr);
   assert.match(run.hold, /this request changed 2 files \(100 lines added or removed\) and no independent review/);
-  assert.match(run.hold, /Use one governed delegate with agent "review" in the current checkout/);
+  assert.match(run.hold, /delegate with agent "review" and a task, and no other argument/);
   assert.deepEqual(run.settled, { type: "agent_settled", aborted: false });
 });
 

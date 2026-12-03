@@ -38,7 +38,21 @@ export async function claimWithArtifact(
   const old = store.history(request.operationId, false);
   if (old) {
     if (old.requestDigest !== request.requestDigest) {
-      throw Error("Operation identity conflict with retained request");
+      // A terminal ID is never reused, also when nothing launched under it (decisions of 2026-10-09 and 2026-11-19):
+      // the record is its owner's no-start proof. The refusal says what a corrected call needs instead (2026-12-03).
+      const id = JSON.stringify(request.operationId);
+      const bound = display?.agent && session.definitions?.get(display.agent)?.binding;
+      throw Error(
+        "Operation identity conflict with retained request: " +
+          (old.operation.state !== "not-started"
+            ? `operation ${id} already exists (${old.operation.state}) for a different request. Inspect or recover ` +
+              "that original operation before any new attempt; an intentional new attempt needs a new operation_id."
+            : `operation ${id} is recorded not-started for a different request (nothing was launched under it) and ` +
+              "its ID remains terminal. " +
+              (bound
+                ? "Recover the original operation through its workflow owner, then use the delegation arguments it provides."
+                : "Send the corrected call as one new attempt with a new operation_id, or without one.")),
+      );
     }
     const live = await session.autoMode!.operations!.read(request.operationId);
     if (!live || live.executionId !== old.operation.executionId) return { reused: true, operation: old.operation };

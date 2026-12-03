@@ -46,6 +46,33 @@ export const SIGNOFF_REASONS = {
   blockers: "the final sign-off review reported blockers",
 } as const;
 
+/**
+ * How a settle hold tells the owning parent to make the sign-off call; `settleReviewedRequest` writes it into the
+ * hold's content. The call is spelled out argument by argument because the earlier wording ("use available
+ * read-only tools, including "read"") was read as an invitation to pass a `tools` list, which is refused before
+ * launch (live smoke run of 2026-12-03).
+ *
+ *   complete   the first sign-off review of a request
+ *   fix        after a complete sign-off review reported blockers
+ *   change     after a sign-off review passed and the delivery changed again
+ */
+export function signoffCallInstruction(kind: "complete" | "fix" | "change"): string {
+  return (
+    'Make this call now, once: delegate with agent "review" and a task, and no other argument. Do not pass tools, ' +
+    "workspace, model or anything else: the reviewer's tools are fixed by its definition, so a tools list is " +
+    "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
+    "original requirements and " +
+    (kind === "complete"
+      ? "ask them to inspect the complete delivered implementation and tests, including new files. "
+      : kind === "fix"
+        ? "say what you changed to resolve the blockers the last sign-off review reported; Daddy limits the check " +
+          "to the files changed since it. "
+        : "say what you changed since the sign-off review that passed; Daddy limits the check to the files changed " +
+          "since it. ") +
+    "A call refused before a review starts does not use up a sign-off review: correct it and call again. "
+  );
+}
+
 const COLD_REVIEW_INSTRUCTION =
   "Fix these verified issues, re-run tests to prove they pass, then provide your final reply. Keep changes that " +
   "were already uncommitted before this request (the user's work in progress) unless the request asks to change them.";

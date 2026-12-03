@@ -8,6 +8,10 @@
  * MAX_SIGNOFF_REVIEWS. Forced by the 2026-12-01 release benchmark: Standard floor-area ran five review delegates in
  * one request although 1.4.0 allowed two rounds.
  *
+ * A sign-off call that fails before a review child is launched (the tools-list refusal of the 2026-12-03 live smoke
+ * run) gives its sign-off review back: refusedSignoff below. Breaks if tool_execution_end stops releasing such a
+ * claim (work-mode.ts → review-budget.ts toolEnded → releaseSignoffClaim in final-review.ts).
+ *
  * Since the decision of 2026-12-03 this budget is Ambitious's, and Standard's only where Daddy has no `review` child
  * to ask for sign-off; both run here and must behave alike. A Standard session that can be asked has no rounds below
  * large and one sign-off armed by its delivery: standard-signoff.it.ts. Breaks too if that rule leaks into either.
@@ -119,6 +123,81 @@ async function bounded(mode: (typeof cases)[number]) {
     assert.match(reason("round-3"), /already had 2 review rounds/);
     assert.equal(entries.at(-1), "pi-daddy-final-review-blocked", "the request settles BLOCKED, fail-closed");
     assert.equal(f.errors.length, 0, text(f.errors));
+  } finally {
+    await closeSessionAutoMode(owner);
+    await f.close();
+  }
+}
+
+test("Ambitious: a sign-off call refused before launch gives its sign-off review back across the continuation", () =>
+  refusedSignoff());
+
+async function refusedSignoff() {
+  const owner = {
+    episodeId: "review-budget-refused",
+    ownerBound: true,
+    depth: 0,
+    reloadLifecycle: { root: {} },
+    ...reviewer,
+  } as unknown as GrantsSession;
+  const ran: string[] = [];
+  let cwd = "";
+  const review = { agent: "review", task: "Review the floor-area change against the request" };
+  const script: Step[] = [
+    toolStep("delegate", review, "round-1"),
+    textStep("Size: medium\nDone."),
+    // The hold arrives here. The first sign-off call passes a tools list and is refused before launch.
+    toolStep("delegate", { ...review, tools: ["read", "bash"] }, "signoff-refused"),
+    toolStep("delegate", review, "signoff-1"),
+    toolStep("delegate", review, "signoff-2"),
+    toolStep("delegate", review, "signoff-3"),
+  ];
+  const f = await createFixture({
+    prepare: async (root) => {
+      cwd = root;
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd: root });
+      git("init", "--quiet");
+      writeFileSync(join(root, "area.ts"), "export const area = 0;\n");
+      git("add", "area.ts");
+      git("commit", "-qm", "base");
+    },
+    next: (_request, index) => {
+      writeFileSync(join(cwd, "area.ts"), `export const area = ${index};\n`);
+      return script[index] ?? textStep("Blocked review reported.");
+    },
+    extension: () => (pi) => {
+      registerWorkMode(pi, owner);
+      pi.on("session_start", async (event, ctx) => {
+        await initializeSessionAutoMode(owner, {}, ctx.sessionManager.getSessionId());
+        initializeWorkMode(pi, owner, ctx, event.reason, {});
+        setWorkMode(owner, { mode: "ambitious", emphases: ["range"] }, "session");
+      });
+      pi.registerTool({
+        name: "delegate",
+        label: "delegate",
+        description: "fixture review stub",
+        parameters: Type.Object({}, { additionalProperties: true }),
+        async execute(id, args: { agent?: string; tools?: unknown }, _signal, _update, ctx) {
+          // As run-delegation refuses a definition named with a tools list: an error, and nothing launched.
+          if (args.tools !== undefined)
+            throw new Error('agent "review" was named with a tools list. Nothing was launched.');
+          ran.push(id);
+          noteReviewRequest(owner, args.agent ?? "review", ctx.cwd);
+          return { content: [{ type: "text", text: "VERDICT: FAIL\n- [BLOCKER] area: negative widths" }], details: {} };
+        },
+      });
+    },
+  });
+  try {
+    await f.session.prompt("Build floor area for rooms with negative widths rejected");
+    assert.deepEqual(ran, ["round-1", "signoff-1", "signoff-2"], "the refused call left both sign-off reviews");
+    const results = f.requests.at(-1)!.context.messages.filter((m) => (m as { role: string }).role === "toolResult");
+    const reason = (id: string) => text(results.find((m) => (m as { toolCallId: string }).toolCallId === id));
+    assert.match(reason("signoff-refused"), /tools list/);
+    assert.match(reason("signoff-3"), /every final sign-off review this request allows has run/);
+    const entries = f.manager.getEntries().map((entry) => (entry as { customType?: string }).customType);
+    assert.equal(entries.at(-1), "pi-daddy-final-review-blocked", "two failed sign-offs still settle BLOCKED");
   } finally {
     await closeSessionAutoMode(owner);
     await f.close();

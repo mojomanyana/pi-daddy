@@ -564,12 +564,14 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     );
   });
   pi.on("tool_call", (event, ctx) => {
-    const call = event as { toolName: string; input?: unknown };
+    const call = event as { toolName: string; input?: unknown; toolCallId?: string };
     const state = current(session);
     if (!state || state.inherited || delegationUnits(call.toolName, call.input) === undefined) return;
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
-    return budget.toolCall(call.toolName, call.input, cwd, ambitiousParent());
+    return budget.toolCall(call.toolName, call.input, cwd, ambitiousParent(), call.toolCallId);
   });
+  // A sign-off review call that ended before a review child was launched gives its claim back (2026-12-03).
+  pi.on("tool_execution_end", (event) => budget.toolEnded(event.toolCallId, event.result, event.isError === true));
 
   // Mechanical lever 2: Skill Harness failure gate (tracked by skill + scenario; bounded
   // automatic retries, then explicit unresolved operator decision) + automatic scoped cold diff review.

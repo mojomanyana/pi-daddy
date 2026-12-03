@@ -12,12 +12,21 @@
  *   none at small, medium or unsized, one at large; and one at any size when the user's own request asks for a
  *   review. The automatic cold review never uses that last allowance. When sign-off cannot follow the delivery
  *   (signoffFollowsDelivery), Standard keeps Ambitious's round table.
- * - The sign-off review a settle hold asks for is not a round; every call that starts one counts toward
- *   MAX_SIGNOFF_REVIEWS (final-review.ts), verdict or not.
+ * - The sign-off review a settle hold asks for is not a round; every call that launches a review child counts
+ *   toward MAX_SIGNOFF_REVIEWS (final-review.ts), verdict or not. A call that ended before one was launched (a
+ *   refused tools list, an operation identity conflict, a grant refusal) gives its claim back when the call ends and
+ *   counts toward MAX_UNLAUNCHED_SIGNOFF_CALLS instead (2026-12-03).
  * - After a sign-off review passed, any other review call is refused: a later change gets a check of only what
  *   changed through the next sign-off.
  */
-import { claimSignoffReview, signoffFollowsDelivery, signoffPassed } from "./final-review.ts";
+import {
+  claimSignoffReview,
+  MAX_UNLAUNCHED_SIGNOFF_CALLS,
+  releaseSignoffClaim,
+  signoffFollowsDelivery,
+  signoffPassed,
+  unlaunchedSignoffRefusal,
+} from "./final-review.ts";
 import type { GrantsSession } from "./session.ts";
 import {
   ambitiousEffortRefusal,
@@ -36,6 +45,12 @@ import {
 export const SIGNOFF_SPENT_REFUSAL =
   "delegate did not run: every final sign-off review this request allows has run. Do not change the delivery " +
   "further; report the remaining blockers to the user. The delivery settles as unverified.";
+
+/** `told` is what the last sign-off review call that launched nothing was told. */
+export const signoffUnlaunchedRefusal = (told: string | undefined) =>
+  `delegate did not run: ${MAX_UNLAUNCHED_SIGNOFF_CALLS} sign-off review calls of this request ended before a review ` +
+  "was launched, the most one request allows. Do not call again and do not change the delivery further; report to " +
+  `the user that the delivery is unverified and why. The last call was told: ${told ?? "nothing"}`;
 
 type Refusal = { block: true; reason: string };
 
@@ -67,15 +82,24 @@ export function createReviewBudget(session: GrantsSession) {
       size = statedTaskSize(text) ?? size;
     },
     /** The decision for one tool call of the owning parent: a refusal, or undefined to let it run. */
-    toolCall(toolName: string, input: unknown, cwd: string | undefined, ambitious: boolean): Refusal | undefined {
+    toolCall(
+      toolName: string,
+      input: unknown,
+      cwd: string | undefined,
+      ambitious: boolean,
+      callId?: string,
+    ): Refusal | undefined {
       if (delegationUnits(toolName, input) === undefined) return;
       // A pending final sign-off asks for exactly this call (the predicate run-delegation.ts uses to attach the
-      // assignment). It is no round and no Ambitious child, but it is claimed against MAX_SIGNOFF_REVIEWS.
+      // assignment). It is no round and no Ambitious child, but it is claimed against MAX_SIGNOFF_REVIEWS; toolEnded
+      // gives the claim back when the call launched no review child.
       const args = (input ?? {}) as { agent?: unknown; workspace?: unknown };
       const signoff = toolName === "delegate" && args.agent === "review" && !args.workspace && cwd;
-      const hold = signoff ? claimSignoffReview(session, cwd) : undefined;
+      const hold = signoff ? claimSignoffReview(session, cwd, callId) : undefined;
       if (hold === "open") return;
       if (hold === "spent") return { block: true, reason: SIGNOFF_SPENT_REFUSAL };
+      if (hold === "unlaunched")
+        return { block: true, reason: signoffUnlaunchedRefusal(unlaunchedSignoffRefusal(session)) };
       const review = startsReviewRound(toolName, input);
       if (review && signoffPassed(session)) return { block: true, reason: reviewAfterPassRefusal(toolName) };
       if (review && signoffFollowsDelivery(session)) {
@@ -89,6 +113,14 @@ export function createReviewBudget(session: GrantsSession) {
         units += delegationUnits(toolName, input)!;
       }
       if (review) rounds++;
+    },
+    /** One tool call of the owning parent ended, with `result` and `isError` as Pi reports them (tool_execution_end). */
+    toolEnded(callId: string | undefined, result: unknown, isError: boolean) {
+      const content = (result as { content?: unknown } | undefined)?.content;
+      const told = (Array.isArray(content) ? content : [])
+        .map((part: { text?: unknown }) => (typeof part?.text === "string" ? part.text : ""))
+        .join(" ");
+      if (callId) releaseSignoffClaim(session, callId, told, isError);
     },
     /**
      * The automatic cold review is a round: it runs only while one is left and no sign-off review has passed. In

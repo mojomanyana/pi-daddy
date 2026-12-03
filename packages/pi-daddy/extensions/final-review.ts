@@ -25,14 +25,18 @@ import {
   FINAL_REVIEW_PASSED_ENTRY,
   FINAL_REVIEW_REQUIRED_MESSAGE,
   SIGNOFF_REASONS,
+  signoffCallInstruction,
 } from "./review-records.ts";
 
 const MAX_CONTINUATIONS = 3;
 /**
  * Sign-off reviews per root request: one complete review, then one check of only what changed since it, whether it
- * reported blockers or passed. Both the calls that start one and the verdicts they return count against it.
+ * reported blockers or passed. Both the calls that launch a review child and the verdicts they return count against
+ * it. A call that ended before a review child was launched does not (2026-12-03, releaseSignoffClaim).
  */
 export const MAX_SIGNOFF_REVIEWS = 2;
+/** Sign-off review calls per root request that may end before a review child was launched; then it is BLOCKED. */
+export const MAX_UNLAUNCHED_SIGNOFF_CALLS = 3;
 const READ_TOOLS = new Set([
   "tool:read",
   "tool:grep",
@@ -61,8 +65,13 @@ interface ReviewedRequest {
   head?: string;
   start?: RequestSnapshot;
   signoffs: number;
-  /** Sign-off review calls the owning parent started (claimSignoffReview), verdict or not. */
+  /** Sign-off review calls the owning parent started (claimSignoffReview) and did not give back, verdict or not. */
   signoffCalls: number;
+  /** Claimed calls still open, by tool call ID: whether the executor was entered for the call's review child. */
+  claims: Map<string, boolean>;
+  /** Claimed calls that ended before a review child was launched (releaseSignoffClaim), and what the last was told. */
+  unlaunched: number;
+  lastUnlaunched?: string;
   /** The last sign-off verdict on a fully read candidate, the tree it reviewed, and its blockers when it failed. */
   findings?: { base: string; text?: string };
   /** A sign-off review of this request passed; a later review call is refused (work-mode.ts). */
@@ -104,6 +113,8 @@ export function beginReviewedRequest(
     ...(start ? { start } : {}),
     signoffs: 0,
     signoffCalls: 0,
+    claims: new Map(),
+    unlaunched: 0,
     applicable: false,
     byDelivery: standard,
     epoch: 0,
@@ -148,20 +159,54 @@ export function noteReviewRequest(session: GrantsSession, agent: string | undefi
   if (request && canonical(cwd) === request.cwd && !signoffFollowsDelivery(session)) request.applicable = true;
 }
 
-/** A settle hold awaiting sign-off in `cwd`: "open" while a sign-off review may still start, "spent" after the last. */
-export function finalReviewHold(session: GrantsSession, cwd: string): "open" | "spent" | undefined {
+/**
+ * A settle hold awaiting sign-off in `cwd`: "open" while a sign-off review may still start, "spent" after the last,
+ * "unlaunched" when MAX_UNLAUNCHED_SIGNOFF_CALLS calls for one ended before a review child was launched.
+ */
+export function finalReviewHold(session: GrantsSession, cwd: string): "open" | "spent" | "unlaunched" | undefined {
   const request = requests.get(session);
   if (!request?.continuations || request.receipt || canonical(cwd) !== request.cwd) return undefined;
-  return request.signoffs < MAX_SIGNOFF_REVIEWS && request.signoffCalls < MAX_SIGNOFF_REVIEWS ? "open" : "spent";
+  if (request.signoffs >= MAX_SIGNOFF_REVIEWS || request.signoffCalls >= MAX_SIGNOFF_REVIEWS) return "spent";
+  return request.unlaunched >= MAX_UNLAUNCHED_SIGNOFF_CALLS ? "unlaunched" : "open";
 }
 /**
- * The owning parent's tool_call hook claims a sign-off review call before it runs. A call that returns no usable
- * verdict still spent one, so the model cannot repeat a pending sign-off without bound inside one continuation.
+ * The owning parent's tool_call hook claims a sign-off review call before it runs, so sibling calls cannot pass the
+ * cap together. A call that returns no usable verdict still spent one, so the model cannot repeat a pending sign-off
+ * without bound inside one continuation. `callId` lets releaseSignoffClaim give back a claim that launched nothing.
  */
-export function claimSignoffReview(session: GrantsSession, cwd: string): "open" | "spent" | undefined {
+export function claimSignoffReview(
+  session: GrantsSession,
+  cwd: string,
+  callId?: string,
+): ReturnType<typeof finalReviewHold> {
   const hold = finalReviewHold(session, cwd);
-  if (hold === "open") requests.get(session)!.signoffCalls++;
+  if (hold !== "open") return hold;
+  const request = requests.get(session)!;
+  request.signoffCalls++;
+  if (callId) request.claims.set(callId, false);
   return hold;
+}
+/**
+ * The owning parent's tool_execution_end hook closes a claim (2026-12-03). A call that failed (`failed`: Pi's isError)
+ * before the executor was entered for its review child (a refused tools list, an operation identity conflict, a
+ * grant refusal, a failed setup) launched nothing: it gives its sign-off review back and counts toward
+ * MAX_UNLAUNCHED_SIGNOFF_CALLS instead, and `told` is kept for the BLOCKED message. A call that answered without an
+ * error stays spent even when no child was seen launching (a retained operation's result, a stand-in tool), and so
+ * does a claim that is never closed.
+ */
+export function releaseSignoffClaim(session: GrantsSession, callId: string, told: string, failed: boolean): void {
+  const request = requests.get(session);
+  const launched = request?.claims.get(callId);
+  if (!request || launched === undefined) return;
+  request.claims.delete(callId);
+  if (launched || !failed) return;
+  request.signoffCalls--;
+  request.unlaunched++;
+  request.lastUnlaunched = told.replace(/\s+/g, " ").trim().slice(0, 600) || "nothing";
+}
+/** What the last sign-off review call that launched nothing was told, when such calls closed the hold. */
+export function unlaunchedSignoffRefusal(session: GrantsSession): string | undefined {
+  return requests.get(session)?.lastUnlaunched;
 }
 /** Whether a sign-off review of the current request passed (later changes get a check of only what changed). */
 export function signoffPassed(session: GrantsSession): boolean {
@@ -172,7 +217,7 @@ export function signoffPassed(session: GrantsSession): boolean {
  * Only the single-child delegate selected by the runtime after a settle hold may issue an acceptance receipt. After
  * a complete sign-off review reported blockers, the next one checks the fix: it covers the files changed since.
  */
-export function finalReviewAssignment(session: GrantsSession, agent: string | undefined, cwd: string) {
+export function finalReviewAssignment(session: GrantsSession, agent: string | undefined, cwd: string, callId?: string) {
   const request = requests.get(session);
   if (agent !== "review" || !request || !request.continuations || request.receipt) return undefined;
   // The claimed call itself may be the last one allowed: only calls beyond it and verdicts close the hold here.
@@ -186,6 +231,7 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
     ...(request.findings?.text !== undefined ? { fixCheck: request.findings.text } : {}),
     ...(request.findings && request.findings.text === undefined ? { changeCheck: true } : {}),
     preexisting: preexistingWorkNotice(request.start),
+    ...(callId ? { callId } : {}),
   };
 }
 export const FINAL_REVIEW_ASSIGNMENT =
@@ -244,6 +290,14 @@ export function startIndependentReview(
   const reviewed = start ? captureWorkingTree(request.cwd)?.tree : undefined;
   const epoch = request.epoch;
   return {
+    /** The executor was entered for this review child: its claim, when the hook made one, stays spent. */
+    launched() {
+      // Fail closed: a launch whose call ID matches no open claim keeps the oldest open one spent.
+      const open = [...request.claims].find(([, launched]) => !launched)?.[0];
+      const callId =
+        assignment.callId !== undefined && request.claims.has(assignment.callId) ? assignment.callId : open;
+      if (callId !== undefined) request.claims.set(callId, true);
+    },
     finish(outcome: DelegationOutcome) {
       if (requests.get(session) !== request) return;
       const final = outcome.final;
@@ -355,6 +409,8 @@ export function settleReviewedRequest(
     return { entries: [...entries, { type: "custom", customType: FINAL_REVIEW_PASSED_ENTRY, data: receipt }] };
   }
   const spent = request.signoffs >= MAX_SIGNOFF_REVIEWS || request.signoffCalls >= MAX_SIGNOFF_REVIEWS;
+  // Sign-off review calls that launched nothing closed the hold: the request settles naming what the last was told.
+  const stuck = !spent && request.unlaunched >= MAX_UNLAUNCHED_SIGNOFF_CALLS;
   const reviewReason = !candidate
     ? "the checkout could not be identified completely"
     : receipt && receipt.candidate !== candidate
@@ -367,15 +423,20 @@ export function settleReviewedRequest(
     !candidate ||
     event.outcome !== "completed" ||
     request.continuations >= MAX_CONTINUATIONS ||
-    spent;
-  const exhausted = spent && !current ? ` (all ${MAX_SIGNOFF_REVIEWS} sign-off reviews of this request have run)` : "";
+    spent ||
+    stuck;
+  const exhausted = current
+    ? ""
+    : spent
+      ? ` (all ${MAX_SIGNOFF_REVIEWS} sign-off reviews of this request have run)`
+      : stuck
+        ? ` (${request.unlaunched} sign-off review calls ended before a review was launched; the last was told: ` +
+          `${request.lastUnlaunched})`
+        : "";
   const content = blocked
     ? `BLOCKED — ${current ? "Delivery cannot be accepted" : "Final independent review was not obtained"}: ${reason}${exhausted}. The delivered candidate is unverified.`
-    : `Final independent review is required: ${reason}. Use one governed delegate with agent "review" in the current checkout. ` +
-      'Omit the workspace override and use available read-only tools, including "read". Give the reviewer the applicable original requirements and ' +
-      (request.findings
-        ? "say what you changed since the last sign-off review; Daddy limits the check to the files changed since. "
-        : "ask them to inspect the complete delivered implementation and tests, including new files. ") +
+    : `Final independent review is required: ${reason}. ` +
+      signoffCallInstruction(!request.findings ? "complete" : request.findings.text !== undefined ? "fix" : "change") +
       "A clean result must be exactly VERDICT: PASS. " +
       `At most ${MAX_SIGNOFF_REVIEWS} sign-off reviews run per request: after one, a fix gets one more that checks only ` +
       "what changed. Do not start any other review. List non-blocking findings in your final reply instead of fixing them. " +

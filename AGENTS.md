@@ -354,6 +354,21 @@ the model understates lowers the budget until it restates the size; children's o
 2026-12-03: reversed in part, for Standard. Where Daddy has a request snapshot and a `review` child to ask, Standard's
 review rounds are none below large and one at large, a review no longer arms sign-off, and the delivered change does;
 Ambitious keeps this rule, as does Standard without either. See the 2026-12-03 decision.
+2026-12-03: amended. A sign-off call counts toward the two only when its review child was launched (the executor was
+entered: `startIndependentReview(...).launched()` from `onExecutorEntry` in `extensions/run-delegation.ts`), or when
+the call answered without an error. A call that failed before launch (a refused tools list, an operation identity
+conflict, a grant refusal, a failed setup) gives its claim back in the `tool_execution_end` hook
+(`releaseSignoffClaim`) and counts toward a separate bound of three per request (the unlaunched bound in `final-review.ts`);
+after three the request settles BLOCKED naming what the last call was told. The hold now spells the call out argument
+by argument (`signoffCallInstruction` in `extensions/review-records.ts`): agent "review" and a task, no tools,
+workspace or model. A retried operation ID that is recorded not-started keeps its terminal identity (decisions of
+2026-10-09 and 2026-11-19); the conflict error now says to send the corrected call with a new operation_id or without
+one. What forced it: the 2026-12-03 Luna smoke run. In three sessions the model answered the hold's old wording ("use
+available read-only tools, including "read"") with a tools list; the refusal spent a sign-off review, the corrected
+retry hit the terse identity conflict and spent the second, and one Standard request settled BLOCKED without any
+review child running; two others got no room for the fix check after a correct FAIL. Pinned by
+`test/final-review.test.ts` and `test-integration/pi-sdk/review-budget.it.ts` (refused call through the real settle
+path). Not established: how a live model answers the new wording.
 
 ### 2026-12-01 — Model calls pi-daddy makes itself record their usage in the session file
 

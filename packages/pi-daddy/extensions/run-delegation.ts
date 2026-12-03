@@ -664,6 +664,8 @@ async function runOneDelegationImplementation(
       operationClaim: options.operationClaim,
       onExecutorEntry: () => {
         executorEntered = true;
+        // The point from which a pending sign-off review call counts as a sign-off attempt (2026-12-03).
+        review?.launched();
         if (!options.operationClaim)
           options.taskObservation?.(ids.executionId, "delegation", "started", "Delegation started");
         options.onExecutorEntry?.();
@@ -733,7 +735,9 @@ export async function runOneDelegation(
   const [session, , ids, budget, ctx, signal] = args;
   let spec = args[1];
   const assignment =
-    args[6]?.standalone && !spec.workspace ? finalReviewAssignment(session, spec.agent, ctx.cwd) : undefined;
+    args[6]?.standalone && !spec.workspace
+      ? finalReviewAssignment(session, spec.agent, ctx.cwd, args[6].toolCallId)
+      : undefined;
   if (assignment)
     args[1] = spec = {
       ...spec,

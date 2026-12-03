@@ -164,7 +164,7 @@ test("Standard arms sign-off by the delivered change: two files or sixty changed
     contentOf(hold),
     /this request changed 2 files \(2 lines added or removed\) and no independent review has seen/,
   );
-  assert.match(contentOf(hold), /Use one governed delegate with agent "review" in the current checkout/);
+  assert.match(contentOf(hold), /delegate with agent "review" and a task, and no other argument/);
   assert.equal(finalReviewHold(twoFiles.session, twoFiles.cwd), "open");
 
   const under = await fixture();
