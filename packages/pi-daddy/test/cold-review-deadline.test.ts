@@ -38,6 +38,13 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 type Answer = (signal: AbortSignal) => Promise<Record<string, unknown>>;
 
+/**
+ * A Standard request at `Size: medium` of an owner with no `review` definition to ask for sign-off, so it keeps the
+ * 2026-12-02 budget in which the automatic cold review is medium's one round (decision 2026-12-03 moves Standard's
+ * cold review to large work wherever sign-off can follow the delivery). The deadline and the record are the same
+ * wherever the cold review runs.
+ */
+
 async function settingRequest(t: test.TestContext, answer: Answer) {
   const cwd = await tempDir("cold-deadline-");
   execFileSync("git", ["init", "--quiet"], { cwd });

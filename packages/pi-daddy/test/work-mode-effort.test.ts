@@ -34,6 +34,12 @@ after(cleanupTempDirs);
 
 const balanced = { mode: "ambitious" as const, emphases: [] };
 
+/**
+ * An owning parent with no `review` definition to ask for sign-off. Its Standard requests therefore keep the round
+ * budget of 2026-12-02 (rounds by size, sign-off after a review), which the Standard arms below pin. Standard with a
+ * reviewer has no rounds below large and one sign-off armed by its delivery (decision 2026-12-03):
+ * test/standard-signoff.test.ts.
+ */
 async function fixture(t: { after: (fn: () => unknown) => void }) {
   const session = {
     episodeId: "work-mode-effort",
@@ -149,7 +155,8 @@ test("Ambitious parent guidance asks for a size; Standard stays a no-op", () => 
   assert.match(parent, /none at small, two children at medium or unsized, tournaments only at large/);
   assert.match(parent, /A requested final sign-off review is always allowed/);
   // Breaks if the parent guidance drops the size-proportional review count or the change-only check after a pass
-  // (AGENTS.md decision 2026-12-02); principal-pi-skills says the same in bootstrap/BOOTSTRAP.md.
+  // (AGENTS.md decision 2026-12-02). principal-pi-skills' bootstrap/BOOTSTRAP.md states the change-only check in the
+  // same words; since 2026-12-03 it leaves reviews during the work to large work or Ambitious mode, which is here.
   assert.match(parent, /Reviews follow it too: none at small, one at medium, two at large/);
   assert.match(parent, /after a passing review, a later fix gets a check of only what changed/);
   assert.match(parent, /A question needs no size/);
@@ -247,7 +254,7 @@ test("a pending final sign-off review is allowed and uncounted at any stated siz
   assert.equal(call("delegate", { agent: "review" }), undefined, "and is not counted against the size");
   assert.equal(call("delegate", { agent: "build" })?.block, true, "other children stay bounded");
   assert.equal(call("delegate", { agent: "review", workspace: "elsewhere" })?.block, true, "only the checkout review");
-  // Standard: two review rounds spent still leave the requested sign-off review allowed.
+  // Standard without a reviewer to ask: two review rounds spent still leave the requested sign-off review allowed.
   setWorkMode(f.session, standardWorkMode(), "session");
   f.hooks.get("before_agent_start")!({ prompt: "Fix the app", systemPromptOptions: { sections: {} } }, ctx);
   await writeFile(join(cwd, "app"), "after again");
@@ -279,7 +286,7 @@ test("startsReviewRound counts one round per review call, parallel reviewers inc
 // Breaks if the tool_call hook in registerWorkMode stops counting review rounds, stops applying the bound in
 // Standard or at large size, stops resetting it per request, or if assessBeforeSettle runs the automatic cold
 // review after the rounds are spent. Forced by the 2026-11-30 benchmark's review-fix-review loops to the time limit.
-test("each request allows two review rounds in Standard and Ambitious; the cold review counts and is skipped after", async (t) => {
+test("each request allows two review rounds in Ambitious and reviewer-less Standard; the cold review counts and is skipped after", async (t) => {
   const cwd = await tempDir("effort-rounds-");
   execFileSync("git", ["init", "--quiet"], { cwd });
   const previous = { ...process.env };
@@ -343,9 +350,10 @@ test("each request allows two review rounds in Standard and Ambitious; the cold 
 });
 
 // Breaks if REVIEW_ROUNDS_BY_SIZE is loosened, if the tool_call hook (extensions/review-budget.ts) stops applying it in
-// Standard, or if the automatic cold review stops counting against it. AGENTS.md decision 2026-12-02: in the
-// 2026-12-01 release benchmark every Standard session stated `Size: medium` or `Size: large` and ran 3 to 5 reviews.
-test("review rounds follow the stated size in Standard and Ambitious; the cold review uses the same budget", async (t) => {
+// Ambitious or in a Standard request whose sign-off cannot follow the delivery, or if the automatic cold review
+// stops counting against it. AGENTS.md decision 2026-12-02: in the 2026-12-01 release benchmark every Standard
+// session stated `Size: medium` or `Size: large` and ran 3 to 5 reviews.
+test("review rounds follow the stated size in Ambitious and reviewer-less Standard; the cold review uses the same budget", async (t) => {
   assert.deepEqual(REVIEW_ROUNDS_BY_SIZE, { small: 0, medium: 1, large: 2 });
   const cwd = await tempDir("effort-sized-");
   execFileSync("git", ["init", "--quiet"], { cwd });

@@ -13,11 +13,13 @@ import {
 } from "./review-candidate.ts";
 import {
   captureWorkingTree,
+  changeSinceSnapshot,
   preexistingWorkNotice,
   requestSnapshot,
   type RequestSnapshot,
 } from "./request-snapshot.ts";
 import type { GrantsSession } from "./session.ts";
+import { REVIEW_MIN_FILES, REVIEW_MIN_LINES } from "../src/kernel/work-mode.ts";
 
 const MAX_CONTINUATIONS = 3;
 /**
@@ -59,7 +61,10 @@ interface ReviewedRequest {
   findings?: { base: string; text?: string };
   /** A sign-off review of this request passed; a later review call is refused (work-mode.ts). */
   passed?: boolean;
+  /** Sign-off is owed: a review ran in this checkout, or in Standard the delivered change is large enough. */
   applicable: boolean;
+  /** A Standard request of the owning parent: the delivered change arms sign-off, a review does not (2026-12-03). */
+  byDelivery: boolean;
   epoch: number;
   continuations: number;
   receipt?: ReviewReceipt;
@@ -76,11 +81,13 @@ function canonical(cwd: string) {
 /**
  * `start` is the working copy as the request found it (request-snapshot.ts). With it, the delivery is what changed
  * since then, so uncommitted work that predates the request is neither the agent's delivery nor its to review.
+ * `standard` marks a Standard request of the owning parent (see signoffFollowsDelivery).
  */
 export function beginReviewedRequest(
   session: GrantsSession,
   cwd: string,
   start: RequestSnapshot | undefined = requestSnapshot(session, cwd),
+  standard = false,
 ): void {
   requests.delete(session);
   if (session.depth !== 0 || session.ownExecutionId) return;
@@ -92,6 +99,7 @@ export function beginReviewedRequest(
     signoffs: 0,
     signoffCalls: 0,
     applicable: false,
+    byDelivery: standard,
     epoch: 0,
     continuations: 0,
     reason: "an independent review of the delivered candidate is missing",
@@ -110,11 +118,28 @@ export function recordColdReviewBlocker(session: GrantsSession): void {
   if (request?.applicable) invalidate(request, "a later independent cold review reported a blocker");
 }
 
+/**
+ * Whether Standard's rule of 2026-12-03 governs the current request: the delivered change arms final sign-off (two
+ * or more files, or 60 or more changed lines), a review during the work does not, and review rounds follow
+ * STANDARD_REVIEW_ROUNDS_BY_SIZE. It needs what the rule relies on: a snapshot of the working copy at request start,
+ * so the delivery can be told from work that was already there, and a parent that can start the `review` child the
+ * hold asks for. Without either (no Git, a snapshot that could not be taken, no spawnable `review` definition, no
+ * `tool:delegate`, spawning disabled, or `delegate` not among the active tools, which work-mode.ts checks when it
+ * marks the request) the request keeps the 2026-12-02 rule: rounds by size, sign-off after a review.
+ */
+export function signoffFollowsDelivery(session: GrantsSession): boolean {
+  const request = requests.get(session);
+  if (!request?.byDelivery || !request.start) return false;
+  // An undeclared `allowed-tools` makes a definition an inline skill, not a child that can be spawned.
+  const spawnable = session.definitions?.get("review")?.allowedTools !== undefined;
+  return Boolean(session.mayDelegate && session.maxDepth > 0 && spawnable);
+}
+
 /** A rejected same-checkout named review leaves no receipt. Separate workspace requests are observed only after resolution. */
 export function noteReviewRequest(session: GrantsSession, agent: string | undefined, cwd: string): void {
   if (!agent || !["review", "review-perf", "review-security"].includes(agent)) return;
   const request = requests.get(session);
-  if (request && canonical(cwd) === request.cwd) request.applicable = true;
+  if (request && canonical(cwd) === request.cwd && !signoffFollowsDelivery(session)) request.applicable = true;
 }
 
 /** A settle hold awaiting sign-off in `cwd`: "open" while a sign-off review may still start, "spent" after the last. */
@@ -206,7 +231,7 @@ export function startIndependentReview(
   if (!agent || !["review", "review-perf", "review-security"].includes(agent)) return;
   const request = requests.get(session);
   if (!request || canonical(cwd) !== request.cwd) return;
-  request.applicable = true;
+  if (!signoffFollowsDelivery(session)) request.applicable = true;
   if (!assignment || assignment.request !== request || agent !== "review") return;
   const eligible = capabilities.includes("tool:read") && capabilities.every((c) => READ_TOOLS.has(c));
   const start = eligible ? reviewCandidateObservation(request.cwd) : undefined;
@@ -291,13 +316,32 @@ function deliveredNothing(request: ReviewedRequest): boolean {
   return Boolean(files && !files.present.length && !files.deleted.length);
 }
 
+/**
+ * Standard arms sign-off by what the request delivered, whatever size the model stated: a completed request whose
+ * change since the request-start snapshot is at least REVIEW_MIN_FILES files or REVIEW_MIN_LINES changed lines owes
+ * one sign-off review. A smaller change owes none. A change that can no longer be measured counts as one that does.
+ */
+function armByDelivery(session: GrantsSession, request: ReviewedRequest, event: AgentBeforeSettleEvent): void {
+  if (request.applicable || event.outcome !== "completed" || !signoffFollowsDelivery(session)) return;
+  const change = changeSinceSnapshot(request.start!, request.cwd);
+  if (change && change.files < REVIEW_MIN_FILES && change.lines < REVIEW_MIN_LINES) return;
+  request.applicable = true;
+  const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  request.reason = change
+    ? `this request changed ${plural(change.files, "file")} (${plural(change.lines, "line")} added or removed) ` +
+      "and no independent review has seen the change"
+    : "the size of the delivered change could not be measured and no independent review has seen it";
+}
+
 export function settleReviewedRequest(
   session: GrantsSession,
   event: AgentBeforeSettleEvent,
   terminalBlocker?: string,
 ): AgentBeforeSettleEventResult | undefined {
   const request = requests.get(session);
-  if (!request?.applicable || event.continue) return;
+  if (!request || event.continue) return;
+  armByDelivery(session, request, event);
+  if (!request.applicable) return;
   // A review of an untouched checkout is that request's answer, not a sign-off obligation.
   if (deliveredNothing(request)) return;
   const entries = event.entries ?? [];

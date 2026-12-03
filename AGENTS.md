@@ -60,6 +60,7 @@ is imported by nothing.
 
 ### 2026-11-28 — Final sign-off binds one independently reviewed checkout
 Use the root user's request as the lifecycle boundary, including Pi's automatic continuations. An ordinary named or advisory review activates the gate. Only the native final of a fresh, runtime-designated read-only reviewer can pass. Require the same candidate at dispatch, return and settlement, verify current-branch native file-read coverage, and surface a bounded blocked result when proof is unavailable. Preserve the operator's grants. A child receives the assigned requirements or file references through its normal governed task.
+2026-12-03: in Standard a review no longer activates the gate; a delivered change of at least two files or 60 changed lines does. Ambitious is unchanged. See "Decisions still in force".
 
 ### 2026-11-28 — Cold-start role listings use the current parent’s callable tools
 
@@ -218,6 +219,58 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-03 — Standard gives a delivered change one independent check: the sign-off, armed by the change
+
+The rule: in a Standard request of the owning parent, review rounds are none at small, at medium and when no size is
+stated, and one at large (the Standard size table in `src/kernel/work-mode.ts`, applied by
+`extensions/review-budget.ts`). The automatic cold review is a round, so in Standard it runs only at large. Final
+sign-off is armed by the delivery, not by a review (`armByDelivery` in `extensions/final-review.ts`): when a completed
+request settles having changed at least two files or 60 lines since the request-start snapshot, Daddy holds once and
+asks for the sign-off review, whatever size the model stated. Lines are added plus removed, from `git diff --numstat`
+between the snapshot tree and a tree of the working copy (`changeSinceSnapshot` in `extensions/request-snapshot.ts`),
+so staged, unstaged, untracked and committed changes count and the user's earlier uncommitted work does not. A smaller
+change gets no hold and no review, and in such a request `noteReviewRequest` and `startIndependentReview` no longer arm
+sign-off. After arming, the rules of 2026-11-30 and 2026-12-02 apply unchanged: two sign-off calls per request, a fix
+check of the changed files after a FAIL, a change check after a PASS, BLOCKED after two failures, the pending sign-off
+call exempt from rounds and counted against its cap. A request that itself asks for a review gets one round at any
+size: `asksForReview` looks for the whole word review, reviews, reviewed, reviewer, reviewers or reviewing in the text
+the user typed, taken from Pi's `input` event before a `/skill:name` command or a prompt template is expanded (the
+prompt itself when no such event was seen). The cold review never uses that allowance. A refused round is told that
+Daddy asks for one final sign-off review when the change is large enough and not to start its own; unlike the
+2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
+are unchanged.
+
+What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
+with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition
+that declares `allowed-tools`. Where either is missing, Standard keeps the 2026-12-02 rule entire, rounds by size and
+sign-off after a review. Why: with no Git nothing can be measured; without a snapshot the delivery cannot be told from
+work that was already there, so a dirty checkout would be held on a question (the 2026-11-30 demo); without a reviewer
+the hold asks for a call that cannot run and every two-file change would settle BLOCKED. Arming waits for a completed
+outcome, so an interrupted or failed run settles as it did. A change that cannot be measured at settlement, although
+the request had a snapshot, counts as large enough.
+
+What forces it: live benchmark runs of 2026-12 (pi-daddy 1.4.0 to 1.5.0 and the unreleased review budget, gpt-5.6-sol).
+Complex tasks took plain Pi about 7 model calls, $0.14 and 2 minutes and passed. Standard took 17 to 18 calls, $0.60 to
+$0.85 and 6 to 7 minutes and also passed, in the sequence build, model-initiated review (with findings about three
+times in four), fix, sign-off review, fix, fix check. In both repetitions of one task the two same-model reviews
+contradicted each other: the first demanded stricter behaviour than the request, the sign-off demanded its removal.
+The operator decided that Standard is one independent check of a delivered change and Ambitious keeps the depth, and
+that the check is the governed sign-off review, a `review` child that reads the delivered files, not the automatic
+cold review of a diff. The threshold is the one Standard's cold review already used, now two named constants in
+`src/kernel/work-mode.ts`; the cold review still counts lines of diff text, sign-off counts changed lines.
+
+Pinned by `test/standard-signoff.test.ts`, `test-integration/pi-sdk/standard-signoff.it.ts` (a real Pi through settle
+and continue), `test-integration/pi-sdk/standard-signoff-cli.it.ts` (the real CLI and the session pi-daddy builds)
+and `test-integration/pi-sdk/review-budget.it.ts` (Ambitious, and Standard without a reviewer, keep the older budget).
+
+Not established: that live Standard sessions now cost less or keep their quality (no live run); that a model finishes
+after the refusal instead of stating a large size to get its round; that one sign-off review finds what the earlier
+round found. The word match is not intent: "add a reviews table" allows a round, and a review asked for in a message
+steered into a running request is not seen. A change under the threshold gets no independent check at all unless the
+user asks for one. A sign-off the conditions cannot foresee as unobtainable (a `review` grant refused in print mode, a
+spawn failure, more changed paths than the 32,000-byte list holds) now ends BLOCKED for every change over the
+threshold, where before it did so only after a model-initiated review. No operator setting turns the hold off.
+
 ### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
 
 The rule: the automatic cold review and an escalation review wait 120 s (a named constant in
@@ -267,6 +320,9 @@ Not established: that live sessions now cost less or keep their quality (no live
 reasons outside the reviewer (spawn failure, grant refusal) now spends one of the two; a medium request whose one
 review and two sign-off checks still find blockers settles BLOCKED where a further review might have passed; a size
 the model understates lowers the budget until it restates the size; children's own reviews are not counted.
+2026-12-03: reversed in part, for Standard. Where Daddy has a request snapshot and a `review` child to ask, Standard's
+review rounds are none below large and one at large, a review no longer arms sign-off, and the delivered change does;
+Ambitious keeps this rule, as does Standard without either. See the 2026-12-03 decision.
 
 ### 2026-12-01 — Model calls pi-daddy makes itself record their usage in the session file
 
@@ -445,6 +501,10 @@ did not touch, so narrowing that would weaken the gate. Arming itself is unchang
 2026-11-30, later: whenever a request snapshot exists, changes are measured against the start working copy, not the
 start tree, so an already dirty checkout no longer counts as a delivery by itself ("Automatic reviews start from the
 working copy the request found").
+
+2026-12-03: "Arming itself is unchanged" no longer holds for Standard. Where Daddy has a request snapshot and a
+`review` child to ask, a Standard request's sign-off is armed by a delivery of at least two files or 60 changed lines
+and not by a review; the gate on a delivery above then applies as written. See the 2026-12-03 decision.
 
 ### 2026-11-30 — A governed child can be given one tool of one MCP server, behind a switch
 

@@ -7,6 +7,10 @@
  * tool_call hook, before claimSignoffReview in final-review.ts); or no longer counting sign-off review calls toward
  * MAX_SIGNOFF_REVIEWS. Forced by the 2026-12-01 release benchmark: Standard floor-area ran five review delegates in
  * one request although 1.4.0 allowed two rounds.
+ *
+ * Since the decision of 2026-12-03 this budget is Ambitious's, and Standard's only where Daddy has no `review` child
+ * to ask for sign-off; both run here and must behave alike. A Standard session that can be asked has no rounds below
+ * large and one sign-off armed by its delivery: standard-signoff.it.ts. Breaks too if that rule leaks into either.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -17,18 +21,32 @@ import { Type } from "typebox";
 import type { GrantsSession } from "../../extensions/session.ts";
 import { closeSessionAutoMode, initializeSessionAutoMode } from "../../extensions/session-auto-mode.ts";
 import { noteReviewRequest } from "../../extensions/final-review.ts";
-import { initializeWorkMode, registerWorkMode } from "../../extensions/work-mode.ts";
+import { initializeWorkMode, registerWorkMode, setWorkMode } from "../../extensions/work-mode.ts";
 import { createFixture } from "./fixture-harness.ts";
 import { textStep, toolStep, type Step } from "./scripted-provider.ts";
 
 const text = (value: unknown) => JSON.stringify(value);
 
-test("review rounds and sign-off reviews are bounded across the settle continuation of one request", async () => {
+const reviewer = {
+  mayDelegate: true,
+  maxDepth: 3,
+  definitions: new Map([["review", { allowedTools: "read, grep, find, ls" }]]),
+};
+const cases = [
+  { label: "Ambitious", ambitious: true, extra: reviewer },
+  { label: "Standard without a review definition", ambitious: false, extra: { ...reviewer, definitions: new Map() } },
+];
+for (const mode of cases)
+  test(`${mode.label}: review rounds and sign-off reviews are bounded across the settle continuation`, () =>
+    bounded(mode));
+
+async function bounded(mode: (typeof cases)[number]) {
   const owner = {
     episodeId: "review-budget",
     ownerBound: true,
     depth: 0,
     reloadLifecycle: { root: {} },
+    ...mode.extra,
   } as unknown as GrantsSession;
   const ran: string[] = [];
   let starts = 0;
@@ -64,6 +82,8 @@ test("review rounds and sign-off reviews are bounded across the settle continuat
       pi.on("session_start", async (event, ctx) => {
         await initializeSessionAutoMode(owner, {}, ctx.sessionManager.getSessionId());
         initializeWorkMode(pi, owner, ctx, event.reason, {});
+        // "Broader approaches" alone changes no thinking level and exposes no tool this fixture lacks.
+        if (mode.ambitious) setWorkMode(owner, { mode: "ambitious", emphases: ["range"] }, "session");
       });
       pi.on("before_agent_start", () => {
         starts++;
@@ -103,4 +123,4 @@ test("review rounds and sign-off reviews are bounded across the settle continuat
     await closeSessionAutoMode(owner);
     await f.close();
   }
-});
+}

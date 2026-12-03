@@ -235,6 +235,9 @@ test("parent guidance is per run and explicit Standard restores the original unm
   }
 });
 
+// The fixture's owner has no `review` definition to ask for sign-off, so this unsized Standard request keeps the
+// 2026-12-02 budget and its automatic cold review; with a reviewer, Standard's cold review is for large work only
+// (decision 2026-12-03, test/standard-signoff.test.ts). The model selection under test is the same in both.
 test("Standard cold review dispatches only to an available model distinct from the active model", async (t) => {
   const cwd = await tempDir("standard-review-");
   execFileSync("git", ["init", "--quiet"], { cwd });

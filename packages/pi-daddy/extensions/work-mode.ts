@@ -14,6 +14,8 @@ import {
   delegationUnits,
   ENV_WORK_MODE,
   parseWorkMode,
+  REVIEW_MIN_FILES,
+  REVIEW_MIN_LINES,
   standardWorkMode,
   workModeGuidance,
   type WorkModeSelection,
@@ -369,6 +371,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let lastCtx: ExtensionContext | undefined;
   let coldReviewRanForTurn = false;
   let escalatedForTurn = false;
+  let typed: string | undefined;
   // Per-request review budget (either mode) and Ambitious child bound, by the size the model or prompt stated.
   const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
@@ -463,17 +466,29 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     (pi as any).on(ev, resetLifecycle);
   }
 
+  // What the user typed, before Pi expands a `/skill:name` command or a prompt template into the request.
+  pi.on("input", (event) => {
+    if (!event.streamingBehavior) typed = event.text;
+  });
+
   pi.on("before_agent_start", (event, ctx) => {
-    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd));
     lastCtx = ctx;
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
     skillHarnessGate.resetTurn();
     lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
-    // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
-    budget.begin(lastPrompt);
     const selected = beginWorkModeRequest(session, true);
-    if (current(session)?.inherited) return;
+    const state = current(session);
+    // A Standard request of the owning parent that can call `delegate`, the tool a sign-off hold asks for: its
+    // sign-off follows the delivered change (signoffFollowsDelivery in final-review.ts).
+    const active = (pi as any).getActiveTools;
+    const callable = typeof active !== "function" || active().includes("delegate");
+    const standard = Boolean(state && !state.inherited && selected?.mode === "standard" && callable);
+    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard);
+    // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
+    budget.begin(lastPrompt, lastPrompt ? typed : undefined);
+    typed = undefined;
+    if (state?.inherited) return;
     const guidance = workModeGuidance(selected, "parent");
     if (!guidance) return;
 
@@ -600,7 +615,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         ) ?? { entries, continue: false }
       );
     }
-    // The review rounds this request allows already ran, or a sign-off passed: the remaining gate is the sign-off.
+    // The review rounds this request allows already ran (Standard below large has none), or a sign-off passed: the
+    // remaining gate is the sign-off.
     if (coldReviewRanForTurn || !lastPrompt || !budget.coldReviewMayRun()) return;
     const active = capturedWorkMode(session);
     const ambitiousBalanced = active?.mode === "ambitious" && active.emphases.length === 0;
@@ -620,7 +636,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       const preview = await collectReviewDiff(ctx.cwd, scope, since);
       const fileCount = (preview.match(/^\+\+\+ b\//gm) ?? []).length;
       const lineCount = preview.split("\n").length;
-      if (fileCount < 2 && lineCount < 60) return;
+      if (fileCount < REVIEW_MIN_FILES && lineCount < REVIEW_MIN_LINES) return;
     }
     coldReviewRanForTurn = true;
     const verdict = await runColdDiffReview(

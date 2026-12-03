@@ -130,6 +130,31 @@ export function diffSinceSnapshot(snapshot: RequestSnapshot, cwd: string, wholeR
   }
 }
 
+/**
+ * How much changed under `cwd` since the snapshot: the files that differ (edited, new, deleted or re-moded; staged,
+ * unstaged, untracked or committed) and the lines added plus removed in them. A binary file counts as a file with no
+ * lines. Undefined when the working copy cannot be compared.
+ */
+export function changeSinceSnapshot(
+  snapshot: RequestSnapshot,
+  cwd: string,
+): { files: number; lines: number } | undefined {
+  const now = captureWorkingTree(cwd);
+  if (!now || now.root !== snapshot.root) return undefined;
+  try {
+    const args = ["diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", snapshot.tree, now.tree, "--", "."];
+    const entries = git(cwd, args).split("\0").filter(Boolean);
+    let lines = 0;
+    for (const entry of entries) {
+      const [added, removed] = entry.split("\t");
+      lines += (Number(added) || 0) + (Number(removed) || 0);
+    }
+    return { files: entries.length, lines };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Repository-relative paths whose content differed from HEAD when the request began. */
 export function preexistingChanges(snapshot: RequestSnapshot): string[] {
   try {
