@@ -543,7 +543,7 @@ test("a sign-off call that answered without an error stays spent even when no ch
 // Breaks if settleReviewedRequest words the hold's call differently from signoffCallInstruction
 // (extensions/review-records.ts), or if that wording again mentions tools the caller might pass: "use available
 // read-only tools, including "read"" was answered with a tools list in all three live sessions of 2026-12-03.
-test("the hold spells out the sign-off call: agent review, a task, no other argument, in all three variants", async () => {
+test("the hold spells out the sign-off call: agent review, a task, no other argument, in all four variants", async () => {
   const first = await heldRequest();
   assert.equal(
     contentOf(first.hold),
@@ -553,11 +553,11 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
       "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
       "original requirements and ask them to inspect the complete delivered implementation and tests, including new " +
       "files. A call refused before a review starts does not use up a sign-off review: correct it and call again. " +
-      "A clean result must be exactly VERDICT: PASS. At most 2 sign-off reviews run per request: after one, a fix " +
-      "gets one more that checks only what changed. Do not start any other review. List non-blocking findings in " +
-      "your final reply instead of fixing them. Keep changes that were already uncommitted before this request (the " +
-      "user's work in progress) unless the request asks to change them. If review is unavailable, report delivery " +
-      "blocked.",
+      "A clean result starts with VERDICT: PASS. At most 2 sign-off reviews run in this request; after the first, " +
+      "each checks only what changed or what is still unconfirmed. Do not start any other review. Report the " +
+      "reviews' notes (at most 5, one line each) and any request conflict in your final reply instead of fixing the " +
+      "notes. Keep changes that were already uncommitted before this request (the user's work in progress) unless " +
+      "the request asks to change them. If review is unavailable, report delivery blocked.",
   );
   await first.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\n- [BLOCKER] app" });
   const fix = contentOf(settleReviewedRequest(first.session, boundary));
@@ -569,8 +569,87 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
   const change = contentOf(settleReviewedRequest(second.session, boundary));
   assert.ok(change.includes(signoffCallInstruction("change")), change);
   assert.match(change, /say what you changed since the sign-off review that passed/);
-  for (const content of [contentOf(first.hold), fix, change]) {
+  const third = await heldRequest();
+  await third.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  const evidence = contentOf(settleReviewedRequest(third.session, boundary));
+  assert.ok(evidence.includes(signoffCallInstruction("evidence")), evidence);
+  assert.match(evidence, /It could not confirm:\n- empty input\nRun what shows these/);
+  assert.match(evidence, /At most 3 sign-off reviews run in this request/);
+  for (const content of [contentOf(first.hold), fix, change, evidence]) {
     assert.match(content, /delegate with agent "review" and a task, and no other argument\. Do not pass tools,/);
     assert.doesNotMatch(content, /read-only tools|including "read"|workspace override/);
   }
+});
+
+// Breaks if a complete UNVERIFIED goes back to counting as no verdict, if the round it asks for stops adding a sign-off
+// review, or if the review after it stops being an evidence check of the unconfirmed items. AGENTS.md decision
+// 2026-12-04: in the Luna run 11 of 16 Standard sessions that ended BLOCKED had correct work and an UNVERIFIED review.
+test("a complete UNVERIFIED asks for evidence and adds one review; a PASS after it accepts the delivery", async () => {
+  const { cwd, session, call } = await heldRequest();
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input\nNOTES: none" });
+  const hold = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(hold), "pi-daddy-final-review");
+  assert.match(contentOf(hold), /found no blocker but could not confirm[\s\S]*It could not confirm:\n- empty input/);
+  assert.equal(finalReviewHold(session, cwd), "open");
+  const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS\nNOTES:\n- names could be shorter" });
+  assert.equal(typeof check === "object" && check.evidenceCheck, "- empty input");
+  assert.equal(typeof check === "object" && check.fixCheck, undefined);
+  assert.match(
+    finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>),
+    /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\][\s\S]*WHAT THE COMPLETE REVIEW COULD NOT CONFIRM[\s\S]*- empty input/,
+  );
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if a second complete UNVERIFIED ends BLOCKED again, or settles without saying what was not confirmed, or
+// leaves an acceptance receipt. The decision: reviewed and unconfirmed is neither a pass nor a block.
+test("a second complete UNVERIFIED settles the delivery as reviewed and unconfirmed, not BLOCKED", async () => {
+  const { session, call } = await heldRequest();
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  settleReviewedRequest(session, boundary);
+  await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- leap years" });
+  const settled = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(settled), "pi-daddy-final-review-unconfirmed");
+  assert.equal(settled?.continue, undefined);
+  assert.equal(contentOf(settled), "Sign-off: reviewed, no blockers found; not confirmed by a run:\n- leap years");
+  assert.ok(!settled!.entries!.some((entry: any) => entry.customType === "pi-daddy-final-review-passed"));
+});
+
+// Breaks if the round to produce evidence stops being free: the operator's amendment of 2026-12-04. Without the added
+// review, an UNVERIFIED and then a FAIL left no review for the fix, and the delivery ended BLOCKED.
+test("after the evidence round a FAIL still gets its fix check; a third non-pass then ends BLOCKED", async () => {
+  const { cwd, session, call } = await heldRequest();
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  settleReviewedRequest(session, boundary);
+  await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\nBLOCKERS:\n- [app:1] empty input returns 1" });
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  await writeFile(join(cwd, "app"), "delivered, empty input handled");
+  const fix = await call("c3", { paths: ["app"], verdict: "VERDICT: FAIL\nBLOCKERS:\n- [app:1] still 1" });
+  assert.match(String(typeof fix === "object" && fix.fixCheck), /empty input returns 1/);
+  assert.equal(finalReviewHold(session, cwd), "spent");
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.match(contentOf(blocked), /all 3 sign-off reviews of this request have run/);
+});
+
+// Breaks if a PASS that also lists blockers is accepted, or an UNVERIFIED that lists blockers is not read as a FAIL.
+test("a PASS that lists blockers is no verdict; an UNVERIFIED that lists blockers is a FAIL", async () => {
+  const first = await heldRequest();
+  await first.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: PASS\nBLOCKERS:\n- [app:1] wrong total" });
+  const noVerdict = settleReviewedRequest(first.session, boundary);
+  assert.match(contentOf(noVerdict), /has not returned a completed affirmative verdict/);
+  const second = await heldRequest();
+  await second.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nBLOCKERS:\n- [app:1] wrong total" });
+  assert.match(
+    contentOf(settleReviewedRequest(second.session, boundary)),
+    /the final sign-off review reported blockers/,
+  );
+});
+
+// Breaks if an UNVERIFIED from a review that did not read every delivered file counts as reviewed: only a complete
+// review may settle a delivery as unconfirmed.
+test("an UNVERIFIED without complete reads is no review", async () => {
+  const { session, call } = await heldRequest();
+  await call("c1", { paths: ["app"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  assert.match(contentOf(settleReviewedRequest(session, boundary)), /lacked complete native reads/);
 });

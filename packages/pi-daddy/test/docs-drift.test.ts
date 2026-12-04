@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
-import { GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
+import { ENV_REVIEW_THINKING, GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
 import { ENV_ACTIVITY_CONTENT, ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
 
 /**
@@ -151,6 +151,8 @@ test("every environment variable the documents name is a current one, and no leg
     "PI_DADDY_NATIVE_SESSION_PACKAGE",
     "PI_DADDY_KEEP_TMP",
     "PI_DADDY_PROBE_SESSIONS",
+    // The operator's override of both review gates' thinking level (decision 2026-12-04); read, never propagated.
+    ENV_REVIEW_THINKING,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];
@@ -196,6 +198,11 @@ const NOT_REFUSAL_CODES = new Set([
   // The read-only native tool set behind replay-safe retry (2026-11-17). Named for the same reason: the decision
   // says that list is widened only by another dated decision, and a reader has to be able to find it.
   "REPLAY_SAFE_TOOLS",
+  // The review calibration's definition of a blocker and the sign-off review its evidence round adds (2026-12-04).
+  // Named in the decision because a reader has to find the one text both review gates share, and the number the
+  // operator's amendment changed.
+  "BLOCKER_STANDARD",
+  "EVIDENCE_ROUND_REVIEWS",
 ]);
 
 test("every refusal code the documents name exists", async () => {

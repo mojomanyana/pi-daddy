@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
 import { createReviewBudget } from "./review-budget.ts";
+import { runColdDiffReview } from "./cold-review.ts";
 import {
   announcedPlanOnly,
   delegationUnits,
@@ -32,24 +33,21 @@ import {
 import { registerWorkModeCommand } from "./work-mode-command.ts";
 import { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope } from "./review-scope.ts";
 import { createSkillHarnessGate } from "./skill-harness-gate.ts";
-import { usageMeter } from "./model-usage.ts";
 import {
-  deadline,
-  recordReviewUnavailable,
-  reviewTimeoutSec,
-  type Deadline,
-  type ReviewUnavailableReason,
-} from "./review-deadline.ts";
-import {
-  beginRequestSnapshot,
-  forgetRequestSnapshot,
-  preexistingWorkNotice,
-  requestSnapshot,
-  type RequestSnapshot,
-} from "./request-snapshot.ts";
+  beginReviewEvidence,
+  forgetReviewEvidence,
+  noteReviewFinding,
+  noteToolEnd,
+  noteToolStart,
+  reviewEvidence,
+  reviewHistory,
+} from "./review-evidence.ts";
+import { beginRequestSnapshot, forgetRequestSnapshot, requestSnapshot } from "./request-snapshot.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
+  COLD_REVIEW_NOTES_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
+  FINAL_REVIEW_UNCONFIRMED_MESSAGE,
   coldReviewBlockerContent,
 } from "./review-records.ts";
 
@@ -261,115 +259,6 @@ export function capturedWorkMode(session: GrantsSession): WorkModeSelection | un
   return selected?.mode === "ambitious" ? clone(selected) : undefined;
 }
 
-/** `reviewed` when a model gave a verdict; `unavailable` when a review started and gave none. */
-type ColdReviewVerdict = {
-  pass: boolean;
-  feedback?: string;
-  scope: ReviewScope;
-  reviewed?: true;
-  unavailable?: ReviewUnavailableReason;
-};
-
-async function runColdDiffReview(
-  ctx: ExtensionContext,
-  originalPrompt: string,
-  model: unknown,
-  signal?: AbortSignal,
-  pi?: ExtensionAPI,
-  onAttempt?: (scope: ReviewScope) => void,
-  explicitRoots?: readonly string[],
-  since?: RequestSnapshot,
-  purpose: "cold-review" | "escalation-review" = "cold-review",
-): Promise<ColdReviewVerdict> {
-  const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
-  const timeoutSec = reviewTimeoutSec();
-  let limit: Deadline | undefined;
-  // No verdict: recorded where print/JSON mode and the benchmark see it, and not a review round (decision 2026-12-02).
-  const unavailable = (reason: ReviewUnavailableReason, detail?: string): ColdReviewVerdict => {
-    recordReviewUnavailable(pi, ctx as Parameters<typeof recordReviewUnavailable>[1], {
-      purpose,
-      reason,
-      scope: scope.label,
-      timeoutSec,
-      ...(detail ? { detail } : {}),
-    });
-    return { pass: false, scope, unavailable: reason };
-  };
-  try {
-    const banner = formatReviewScopeBanner(scope);
-    if (ctx.hasUI) ctx.ui?.notify?.(banner, "info");
-    const trimmed = await collectReviewDiff(ctx.cwd, scope, since);
-    if (!trimmed) return { pass: true, scope };
-    onAttempt?.(scope);
-    pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
-      producer: "principal",
-      kind: "review-started",
-      roots: scope.roots,
-      detail: `Principal · cold review started (${scope.label})`,
-    });
-    const found = (ctx as any).modelRegistry;
-    if (!model || typeof found?.streamSimple !== "function") return unavailable("no-model");
-    // Recorded in the session file, the one place a call made outside any tool can be seen (decision 2026-12-01).
-    const registry = usageMeter(pi).registry(found, purpose);
-    const clippedDiff = trimmed.length > 24_000 ? `${trimmed.slice(0, 24_000)}\n...[truncated]` : trimmed;
-    const reviewPrompt = [
-      "You are an independent, cold senior engineer reviewing ONLY this git diff against",
-      "the user's original requirements. Check EVERY explicit requirement: correctness,",
-      "concurrency/race conditions, boundary/edge cases, memory/resource cleanup, and API",
-      "compatibility. If EVERY requirement is solidly satisfied, reply EXACTLY:",
-      "VERDICT: PASS",
-      "Otherwise reply: VERDICT: FAIL followed by a concise bullet list of ONLY concrete,",
-      "verified [BLOCKER] defects (file, exact flaw, minimal fix). No style nitpicks.",
-      "",
-      "=== ORIGINAL REQUEST ===",
-      originalPrompt.slice(0, 4000),
-      "",
-      since ? "=== CHANGES MADE SINCE THIS REQUEST BEGAN ===" : "=== GIT DIFF & NEW FILES ===",
-      clippedDiff,
-      ...(since ? ["", preexistingWorkNotice(since)] : []),
-    ].join("\n");
-    limit = deadline(timeoutSec, signal);
-    const stream = registry.streamSimple(
-      model,
-      {
-        messages: [{ role: "user", content: [{ type: "text", text: reviewPrompt }], timestamp: Date.now() }],
-      },
-      { signal: limit.signal, reasoning: "low" },
-    );
-    const message = await stream.result();
-    const text = (message?.content ?? [])
-      .filter((c: any) => c?.type === "text" && typeof c.text === "string")
-      .map((c: any) => c.text)
-      .join("\n")
-      .trim();
-    // A provider stopped by the signal answers `stopReason: "aborted"` instead of throwing (the 2026-12-02 run).
-    if (limit.timedOut) return unavailable("timeout");
-    if (signal?.aborted) return unavailable("stopped");
-    if (message?.stopReason === "error" || message?.stopReason === "aborted")
-      return unavailable("provider-error", String(message?.errorMessage ?? message.stopReason));
-    if (!text) return unavailable("no-answer");
-    if (text === "VERDICT: PASS") {
-      pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
-        producer: "principal",
-        kind: "review-completed",
-        detail: `Principal · review passed (${scope.label})`,
-      });
-      return { pass: true, scope, reviewed: true };
-    }
-    pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
-      producer: "principal",
-      kind: "review-failed",
-      detail: `Principal · review found blocker(s) (${scope.label})`,
-    });
-    return { pass: false, feedback: text.slice(0, 2500), scope, reviewed: true };
-  } catch (error) {
-    const reason = limit?.timedOut ? "timeout" : signal?.aborted ? "stopped" : "failed";
-    return unavailable(reason, error instanceof Error ? error.message : String(error));
-  } finally {
-    limit?.clear();
-  }
-}
-
 /** Custom message: the request's only reply stated a size and a plan and nothing ran; it is sent on once. */
 export const PLAN_NOT_STARTED_MESSAGE = "pi-daddy-plan-not-started";
 export const PLAN_NOT_STARTED_CONTENT =
@@ -388,6 +277,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let toolRanForRequest = false;
   let lastReply = "";
   let sentOnForRequest = false;
+  // A passing cold review's notes and request conflict, shown when the request settles (decision 2026-12-04).
+  let pendingRemarks: string | undefined;
   // Per-request review budget (either mode) and Ambitious child bound, by the size the model or prompt stated.
   const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
@@ -422,6 +313,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       undefined,
       requestSnapshot(session, lastCtx.cwd),
       "escalation-review",
+      { evidence: reviewEvidence(session), history: reviewHistory(session) },
     );
     const send = (pi as any).sendUserMessage;
     if (!verdict.pass && verdict.feedback && typeof send === "function") {
@@ -477,6 +369,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     toolRanForRequest = false;
     lastReply = "";
     sentOnForRequest = false;
+    pendingRemarks = undefined;
+    forgetReviewEvidence(session);
     budget.reset();
     skillHarnessGate.resetSession();
   };
@@ -507,6 +401,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     const callable = typeof active !== "function" || active().includes("delegate");
     const standard = Boolean(state && !state.inherited && selected?.mode === "standard" && callable);
     if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard);
+    // What this request runs, for both reviews; only the owning parent keeps a record (decision 2026-12-04).
+    beginReviewEvidence(session);
+    pendingRemarks = undefined;
     // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
     budget.begin(lastPrompt, lastPrompt ? typed : undefined);
     typed = undefined;
@@ -589,7 +486,12 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     return budget.toolCall(call.toolName, call.input, cwd, ambitiousParent(), call.toolCallId);
   });
   // A sign-off review call that ended before a review child was launched gives its claim back (2026-12-03).
-  pi.on("tool_execution_end", (event) => budget.toolEnded(event.toolCallId, event.result, event.isError === true));
+  pi.on("tool_execution_end", (event) => {
+    budget.toolEnded(event.toolCallId, event.result, event.isError === true);
+    noteToolEnd(session, event.toolCallId, event.result, event.isError === true);
+  });
+  // The owning parent's shell runs and file edits, recorded for both reviews (review-evidence.ts, 2026-12-04).
+  pi.on("tool_execution_start", (event) => noteToolStart(session, event.toolCallId, event.toolName, event.args));
 
   // Mechanical lever 2: Skill Harness failure gate (tracked by skill + scenario; bounded
   // automatic retries, then explicit unresolved operator decision) + automatic scoped cold diff review.
@@ -673,9 +575,16 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       noteColdReview,
       undefined,
       since,
+      "cold-review",
+      { evidence: reviewEvidence(session), history: reviewHistory(session) },
     );
     // Only a review that gave a verdict spends a round; one that could not finish is recorded instead.
-    if (verdict.reviewed) budget.countColdReview();
+    if (verdict.reviewed) {
+      budget.countColdReview();
+      const said = verdict.pass ? ["VERDICT: PASS", verdict.remarks ?? ""].join("\n") : (verdict.feedback ?? "");
+      noteReviewFinding(session, "automatic review", verdict.pass ? "PASS" : "FAIL", said);
+    }
+    if (verdict.pass && verdict.remarks) pendingRemarks = verdict.remarks;
     if (verdict.pass || !verdict.feedback) return;
     recordColdReviewBlocker(session);
     const content = coldReviewBlockerContent(verdict.scope.label, verdict.feedback);
@@ -708,8 +617,26 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   };
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    const decision =
+    let decision =
       sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+    // A passing cold review's notes reach the user when the request settles, not while it continues.
+    if (pendingRemarks && !decision?.continue) {
+      const notes = {
+        type: "custom_message",
+        customType: COLD_REVIEW_NOTES_MESSAGE,
+        content: `Automatic review passed.\n${pendingRemarks}`,
+        display: true,
+      };
+      const base = decision?.entries ?? (Array.isArray(event?.entries) ? event.entries : []);
+      const last = base.at(-1) as { type?: string; customType?: string } | undefined;
+      // The verdict message stays last, where print mode and the benchmark look for it.
+      const verdictLast =
+        last?.type === "custom_message" &&
+        (last.customType === FINAL_REVIEW_BLOCKED_MESSAGE || last.customType === FINAL_REVIEW_UNCONFIRMED_MESSAGE);
+      const entries = verdictLast ? [...base.slice(0, -1), notes, base.at(-1)] : [...base, notes];
+      decision = { ...(decision ?? {}), entries } as typeof decision;
+      pendingRemarks = undefined;
+    }
     const entry = decision?.entries?.at(-1);
     // Pi plain print emits only the last assistant message. Its CLI preserves a nonzero application exit status.
     if (
@@ -720,12 +647,21 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       process.stderr.write(String(entry.content) + "\n");
       if (!Number(process.exitCode)) process.exitCode = 1;
     }
+    // Reviewed and unconfirmed is no failure: said where print mode shows it, with the exit status left alone.
+    if (
+      ctx?.mode === "print" &&
+      entry?.type === "custom_message" &&
+      entry.customType === FINAL_REVIEW_UNCONFIRMED_MESSAGE
+    )
+      process.stderr.write(String(entry.content) + "\n");
     return decision;
   });
 
   pi.on("agent_settled", () => {
     forgetReviewedRequest(session);
     forgetRequestSnapshot(session);
+    forgetReviewEvidence(session);
+    pendingRemarks = undefined;
     restoreThinking();
     restoreTools();
     finishWorkModeRequest(session);

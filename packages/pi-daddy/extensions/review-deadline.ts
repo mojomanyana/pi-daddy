@@ -9,7 +9,8 @@
  * bounded well inside a session.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { loadEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
+import { loadEcosystemConfig, REVIEW_THINKING_LEVELS } from "../src/kernel/ecosystem-config.ts";
+import { ENV_REVIEW_THINKING } from "../src/kernel/env-names.ts";
 import { REVIEW_UNAVAILABLE_ENTRY } from "./review-records.ts";
 
 /**
@@ -28,6 +29,26 @@ export const JUDGE_TIMEOUT_SEC = 60;
 
 export function reviewTimeoutSec(env: NodeJS.ProcessEnv = process.env): number {
   return loadEcosystemConfig(env).delegation?.reviewTimeoutSec ?? REVIEW_TIMEOUT_SEC;
+}
+
+/**
+ * Thinking level of a review gate (decision 2026-12-04): `PI_DADDY_REVIEW_THINKING`, else
+ * `delegation.reviewThinking`, else high for the sign-off review and medium for the cold review. Until then the cold
+ * review always answered at low and the sign-off review thought at whatever level the session did. The defaults are
+ * interim, to be chosen by the reviewer check at medium and high. `configured` says whether the operator set one, so
+ * a sign-off review's own runtime settings still win over the default but not over the operator's choice.
+ */
+export const DEFAULT_REVIEW_THINKING = { signoff: "high", cold: "medium" } as const;
+export function reviewThinking(
+  gate: "signoff" | "cold",
+  env: NodeJS.ProcessEnv = process.env,
+): { level: string; configured: boolean } {
+  const chosen = env[ENV_REVIEW_THINKING];
+  if (chosen && (REVIEW_THINKING_LEVELS as readonly string[]).includes(chosen))
+    return { level: chosen, configured: true };
+  const set = loadEcosystemConfig(env).delegation?.reviewThinking;
+  if (set && (REVIEW_THINKING_LEVELS as readonly string[]).includes(set)) return { level: set, configured: true };
+  return { level: DEFAULT_REVIEW_THINKING[gate], configured: false };
 }
 
 export interface Deadline {

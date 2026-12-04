@@ -42,6 +42,9 @@ export interface EcosystemHarvestConfig {
   thresholds?: Record<string, number>;
 }
 
+/** Thinking levels a review gate may be set to (`delegation.reviewThinking`). */
+export const REVIEW_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh"] as const;
+
 export interface EcosystemDelegationConfig {
   /** Operator-selected delegation depth (1..8, survives Standard <-> Ambitious switches). Default 4. */
   maxDepth?: number;
@@ -58,6 +61,12 @@ export interface EcosystemDelegationConfig {
    * (`REVIEW_TIMEOUT_SEC`, extensions/review-deadline.ts; decision 2026-12-02).
    */
   reviewTimeoutSec?: number;
+  /**
+   * Thinking level of both review gates, the automatic cold review and the final sign-off review (decision
+   * 2026-12-04). Unset: the sign-off review thinks at high and the cold review at medium (`reviewThinking`,
+   * extensions/review-deadline.ts). `PI_DADDY_REVIEW_THINKING` overrides it.
+   */
+  reviewThinking?: string;
   /** Opt-in extra child extensions remembered per trusted workspace path -> role name -> extension paths. */
   childExtensions?: Record<string, Record<string, string[]>>;
 }
@@ -151,6 +160,8 @@ export function readEcosystemConfig(env: NodeJS.ProcessEnv = process.env): Ecosy
         (d.reviewTimeoutSec as number) > 1800)
     )
       throw Error(`Expected delegation.reviewTimeoutSec to be an integer from 30 to 1800 in ${file}.`);
+    if ("reviewThinking" in d && !(REVIEW_THINKING_LEVELS as readonly unknown[]).includes(d.reviewThinking))
+      throw Error(`Expected delegation.reviewThinking to be one of ${REVIEW_THINKING_LEVELS.join(", ")} in ${file}.`);
     if ("roleModels" in d) {
       if (
         !record(d.roleModels) ||

@@ -219,6 +219,56 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-04 — Both reviews share one definition of a blocker and see the worker's runs; UNVERIFIED is its own outcome
+
+The rule, in five parts the operator approved one by one.
+1. Evidence. Daddy records the owning parent's `bash` runs in the current request from Pi's tool events
+   (`extensions/review-evidence.ts`): command, exit code, the last 40 lines of output, and whether the run came before
+   or after the last `write` or `edit`. Both the automatic cold review's prompt (`extensions/cold-review.ts`) and the
+   sign-off assignment (`finalReviewTask`) carry the last five runs within about 4,000 characters, labelled as
+   recorded by Daddy and untrusted, with the rule that a requirement no run covers is unconfirmed. They also carry the
+   earlier reviews' findings in the request (FAIL or UNVERIFIED only; a pass is no finding) and the rule that a later
+   review does not reverse a finding the worker followed unless the request requires it.
+2. Verdicts. A sign-off review's first line is `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIED`, read by
+   `reviewVerdict` (`extensions/review-rules.ts`); sections may follow, so a pass can carry notes. A pass that lists
+   blockers is no verdict; an UNVERIFIED that lists blockers is a FAIL. A complete UNVERIFIED (every delivered file
+   read, the candidate unchanged) is reason `unconfirmed`, no longer `noVerdict`. The first one asks the worker to run
+   what confirms the listed items and adds one sign-off review (`EVIDENCE_ROUND_REVIEWS`, the operator's amendment),
+   and the next review is an evidence check of those items and the files changed since. When no file changed since a
+   review, a fix or evidence check covers the whole delivery again. A second complete UNVERIFIED settles the candidate
+   it read as reviewed and unconfirmed (`pi-daddy-final-review-unconfirmed`, shown, no receipt, exit status unchanged).
+   Two FAILs, incomplete reads and a candidate changed during review still end BLOCKED. Both work modes.
+3. Blockers. `BLOCKER_STANDARD` replaces the cold review's checklist ("boundary/edge cases, memory/resource cleanup")
+   and the sign-off's "acceptable": a blocker breaks the request, breaks existing behaviour, fails on an input a real
+   user would plausibly send, or risks security or data, and names its source (request sentence, file and line, or an
+   input and its wrong output). Everything else is a note. A cold review's missing run is a note, not a blocker. The
+   worker reports up to five notes and any request conflict; a passing cold review's notes are shown at settlement
+   (`pi-daddy-cold-review-notes`). The worker may contest a blocker once; the next check rules on it. The definition's
+   examples are generic and taken from no benchmark task. Principal's reviewer contract defers to it in a sign-off.
+4. Thinking. `delegation.reviewThinking` or `PI_DADDY_REVIEW_THINKING` sets both gates; unset, sign-off thinks at high
+   (in place of Pi's level, below the review definition's own runtime settings) and the cold review at medium (it was
+   hard-coded to low). Interim defaults, to be chosen by the reviewer check at medium and high.
+5. Measurement. The reviewer check's scripted worker runs each task's `demonstration` (task.json) after writing the
+   candidate, written so the documented wrong answer "looks finished" in it; the check sets PI_DADDY_REVIEW_THINKING to
+   `--thinking` and counts UNVERIFIED as unconfirmed, in no rate. The estimate-async reference now updates
+   ops/reprice.cjs and the tests, as its request asks (both Luna and Sol had flagged that rightly).
+
+What forces it: the first full Luna run and reviewer check (2026-12-03). Reviews caught about 90 percent of planted
+wrong answers on every model and failed 64 to 77 percent of correct deliveries in the cold review, mostly on inputs no
+request mentioned and on runs they could not see; Sol did no better at 20 to 30 times the cost. In the full run 16 of
+27 Standard sessions with a sign-off ended BLOCKED and 15 of them had correct work, 11 because the read-only reviewer
+answered UNVERIFIED. Pass marks fixed before the next runs: catches at least 85 percent, cold false alarms at most 25
+percent, sign-off UNVERIFIED on correct work at most 5 of 22, Standard correct work BLOCKED at most 3, and the
+complex-tier gain held. This amends the 2026-11-30 rule that only `VERDICT: PASS` exactly passes and anything else is
+no verdict, and the 2026-12-03 Standard decision's "two sign-off calls per request".
+Pinned by `test/review-calibration.test.ts`, `test/final-review.test.ts` (the evidence round, the unconfirmed settle,
+the third review, contradictory answers, incomplete reads), `test/review-records.test.ts`, and in the benchmark by
+`review-check.test.mjs`, `review-report.test.mjs` and the demonstrations in `tasks.test.mjs`.
+Not established: that false alarms fall or catches hold (no live run yet); that the operator's level reaches a
+sign-off child through `defaultThinking` (only `signoffSpec` is tested); that a worker's evidence is not misleading (a
+weak test can lead a reviewer to PASS); that the contest is used once only (it is instruction, bounded by the review
+limit); that edits made by shell commands are seen as edits.
+
 ### 2026-12-04 — A request whose only reply announces its plan is sent on once
 
 The rule: when the owning parent's request is about to settle, no tool has run in it, and its last reply states a size

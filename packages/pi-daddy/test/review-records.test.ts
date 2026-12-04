@@ -27,6 +27,7 @@ import {
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_PASSED_ENTRY,
   FINAL_REVIEW_REQUIRED_MESSAGE,
+  FINAL_REVIEW_UNCONFIRMED_MESSAGE,
   SIGNOFF_REASONS,
   coldReviewBlockerContent,
   coldReviewFeedback,
@@ -68,7 +69,7 @@ test("each sign-off outcome reaches the session under its named record and reaso
     const assignment = finalReviewAssignment(session, "review", cwd)!;
     const review = startIndependentReview(session, "review", cwd, ["tool:read"], "exec:signoff", assignment)!;
     review.finish(await nativeOutcome(cwd, read ? ["app"] : [], verdict));
-    return { session, after: last(settleReviewedRequest(session, boundary)) };
+    return { session, cwd, after: last(settleReviewedRequest(session, boundary)) };
   };
 
   const passed = (await signoff("VERDICT: PASS")).after;
@@ -81,8 +82,23 @@ test("each sign-off outcome reaches the session under its named record and reaso
   recordColdReviewBlocker(failed.session);
   assert.equal(last(settleReviewedRequest(failed.session, boundary))?.details?.reason, SIGNOFF_REASONS.coldBlocker);
 
-  for (const answer of ["VERDICT: UNVERIFIED\nI could not run the tests.", "Looks fine to me."])
+  for (const answer of ["Looks fine to me.", "VERDICT: PASS\nBLOCKERS:\n- [app:1] wrong word"])
     assert.equal((await signoff(answer)).after?.details?.reason, SIGNOFF_REASONS.noVerdict, answer);
+  // A complete UNVERIFIED asks for a round to produce evidence; a second one settles reviewed and unconfirmed.
+  const unverified = await signoff("VERDICT: UNVERIFIED\nUNCONFIRMED:\n- I could not run the tests.");
+  assert.equal(unverified.after?.customType, FINAL_REVIEW_REQUIRED_MESSAGE);
+  assert.equal(unverified.after?.details?.reason, SIGNOFF_REASONS.unconfirmed);
+  const again = startIndependentReview(
+    unverified.session,
+    "review",
+    unverified.cwd,
+    ["tool:read"],
+    "exec:again",
+    finalReviewAssignment(unverified.session, "review", unverified.cwd)!,
+  )!;
+  again.finish(await nativeOutcome(unverified.cwd, ["app"], "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- still not run"));
+  const settled = last(settleReviewedRequest(unverified.session, boundary));
+  assert.deepEqual([settled?.type, settled?.customType], ["custom_message", FINAL_REVIEW_UNCONFIRMED_MESSAGE]);
   for (const verdict of ["VERDICT: PASS", "VERDICT: FAIL\n- [BLOCKER] app"])
     assert.equal((await signoff(verdict, false)).after?.details?.reason, SIGNOFF_REASONS.incompleteReads, verdict);
 
