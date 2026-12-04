@@ -152,11 +152,11 @@ test("the evidence record holds the worker's runs with exit codes, output tails 
 
 // Breaks if the thinking level stops following PI_DADDY_REVIEW_THINKING, then delegation.reviewThinking, then the
 // defaults, or if the config accepts a level the gates cannot use.
-test("review thinking follows the environment, then the config, then high for sign-off and medium for cold", async () => {
+test("review thinking follows the environment, then the config, then medium for both gates", async () => {
   const agent = await tempDir("review-thinking-");
   const env = { PI_CODING_AGENT_DIR: agent } as NodeJS.ProcessEnv;
-  assert.deepEqual(DEFAULT_REVIEW_THINKING, { signoff: "high", cold: "medium" });
-  assert.deepEqual(reviewThinking("signoff", env), { level: "high", configured: false });
+  assert.deepEqual(DEFAULT_REVIEW_THINKING, { signoff: "medium", cold: "medium" });
+  assert.deepEqual(reviewThinking("signoff", env), { level: "medium", configured: false });
   assert.deepEqual(reviewThinking("cold", env), { level: "medium", configured: false });
   await writeFile(join(agent, "ecosystem.json"), JSON.stringify({ delegation: { reviewThinking: "low" } }));
   assert.deepEqual(reviewThinking("cold", env), { level: "low", configured: true });
@@ -182,13 +182,13 @@ test("a sign-off delegate thinks at the review gates' level; only an operator's 
   const env = { PI_CODING_AGENT_DIR: cwd } as NodeJS.ProcessEnv;
   const plain = signoffSpec({ agent: "review", task: "Review it" }, assignment, env);
   assert.equal(plain.spec.thinking, undefined);
-  assert.equal(plain.defaultThinking, "high");
+  assert.equal(plain.defaultThinking, "medium");
   assert.ok(plain.spec.task.startsWith("Review it\n\n[DADDY FINAL SIGN-OFF ASSIGNMENT]"));
   const chosen = signoffSpec({ agent: "review", task: "Review it" }, assignment, {
     ...env,
-    PI_DADDY_REVIEW_THINKING: "medium",
+    PI_DADDY_REVIEW_THINKING: "high",
   });
-  assert.equal(chosen.spec.thinking, "medium");
+  assert.equal(chosen.spec.thinking, "high");
   assert.equal(chosen.defaultThinking, undefined);
 });
 

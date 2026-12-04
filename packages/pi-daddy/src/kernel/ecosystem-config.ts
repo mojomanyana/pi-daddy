@@ -63,8 +63,8 @@ export interface EcosystemDelegationConfig {
   reviewTimeoutSec?: number;
   /**
    * Thinking level of both review gates, the automatic cold review and the final sign-off review (decision
-   * 2026-12-04). Unset: the sign-off review thinks at high and the cold review at medium (`reviewThinking`,
-   * extensions/review-deadline.ts). `PI_DADDY_REVIEW_THINKING` overrides it.
+   * 2026-12-04). Unset: both think at medium (`reviewThinking`, extensions/review-deadline.ts).
+   * `PI_DADDY_REVIEW_THINKING` overrides it.
    */
   reviewThinking?: string;
   /** Opt-in extra child extensions remembered per trusted workspace path -> role name -> extension paths. */

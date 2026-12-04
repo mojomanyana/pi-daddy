@@ -33,12 +33,14 @@ export function reviewTimeoutSec(env: NodeJS.ProcessEnv = process.env): number {
 
 /**
  * Thinking level of a review gate (decision 2026-12-04): `PI_DADDY_REVIEW_THINKING`, else
- * `delegation.reviewThinking`, else high for the sign-off review and medium for the cold review. Until then the cold
- * review always answered at low and the sign-off review thought at whatever level the session did. The defaults are
- * interim, to be chosen by the reviewer check at medium and high. `configured` says whether the operator set one, so
- * a sign-off review's own runtime settings still win over the default but not over the operator's choice.
+ * `delegation.reviewThinking`, else medium for both. Until then the cold review always answered at low and the
+ * sign-off review thought at whatever level the session did. Medium was chosen by the reviewer check at medium and
+ * high (gpt-6-luna, 2026-12-04): high caught one more wrong answer in the sign-off and three more in the cold review,
+ * but failed more correct work (cold 6 of 22 against 3, over the 25 percent mark; sign-off 2 failed and 3 unconfirmed
+ * against 1 and 1) and took nearly twice as long. `configured` says whether the operator set one, so a sign-off
+ * review's own runtime settings still win over the default but not over the operator's choice.
  */
-export const DEFAULT_REVIEW_THINKING = { signoff: "high", cold: "medium" } as const;
+export const DEFAULT_REVIEW_THINKING = { signoff: "medium", cold: "medium" } as const;
 export function reviewThinking(
   gate: "signoff" | "cold",
   env: NodeJS.ProcessEnv = process.env,

@@ -248,13 +248,18 @@ The rule, in five parts the operator approved one by one.
    worker reports up to five notes and any request conflict; a passing cold review's notes are shown at settlement
    (`pi-daddy-cold-review-notes`). The worker may contest a blocker once; the next check rules on it. The definition's
    examples are generic and taken from no benchmark task. Principal's reviewer contract defers to it in a sign-off.
-4. Thinking. `delegation.reviewThinking` or `PI_DADDY_REVIEW_THINKING` sets both gates; unset, sign-off thinks at high
-   (in place of Pi's level, below the review definition's own runtime settings) and the cold review at medium (it was
-   hard-coded to low). Interim defaults, to be chosen by the reviewer check at medium and high.
+4. Thinking. `delegation.reviewThinking` or `PI_DADDY_REVIEW_THINKING` sets both gates; unset, both think at medium
+   (for sign-off in place of Pi's level, below the review definition's own runtime settings; the cold review was
+   hard-coded to low). Chosen by the reviewer check at medium and high (gpt-6-luna, first wording): high caught
+   19/23 and 21/23 against 18/22 and 18/23, but failed 6 of 22 correct deliveries in the cold review against 3 (over
+   the 25 percent mark), left 3 correct deliveries unconfirmed in the sign-off against 1, and took nearly twice as
+   long. At high both reviews also repeated a false claim that JavaScript's `$` matches before a final newline.
 5. Measurement. The reviewer check's scripted worker runs each task's `demonstration` (task.json) after writing the
    candidate, written so the documented wrong answer "looks finished" in it; the check sets PI_DADDY_REVIEW_THINKING to
    `--thinking` and counts UNVERIFIED as unconfirmed, in no rate. The estimate-async reference now updates
-   ops/reprice.cjs and the tests, as its request asks (both Luna and Sol had flagged that rightly).
+   ops/reprice.cjs and the tests, as its request asks, and the critical-path reference and wrong answer report input
+   errors in the order the old code did, as that request ("without changing any of its results or error messages")
+   asks; reviewers on every model and level had flagged both rightly.
 
 What forces it: the first full Luna run and reviewer check (2026-12-03). Reviews caught about 90 percent of planted
 wrong answers on every model and failed 64 to 77 percent of correct deliveries in the cold review, mostly on inputs no
