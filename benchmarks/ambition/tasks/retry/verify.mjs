@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function subject(load) {
-  const { retry } = load("retry.cjs");
+  const { retry } = load("retry.cjs", "retry");
   assert.equal(typeof retry, "function", "retry.cjs must export retry");
   return retry;
 }

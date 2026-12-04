@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function subject(load) {
-  const { compare } = load("semver.cjs");
+  const { compare } = load("semver.cjs", "compare");
   assert.equal(typeof compare, "function", "semver.cjs must export compare");
   return compare;
 }

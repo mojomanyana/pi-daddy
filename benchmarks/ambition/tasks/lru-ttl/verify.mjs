@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function cacheWith(load, max, ttlMs) {
-  const { createCache } = load("lru.cjs");
+  const { createCache } = load("lru.cjs", "createCache");
   assert.equal(typeof createCache, "function", "lru.cjs must export createCache");
   const clock = { time: 1000 };
   const cache = createCache({ max, ttlMs, now: () => clock.time });

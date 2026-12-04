@@ -77,6 +77,8 @@ The holdout set is for confirming a change tuned on the working set. Do not tune
 
 "Frozen" is enforced by a digest over each request, starting file (including `uncommitted/`), verifier, `task.json`, `verifier-kit.mjs` and the README verifier, pinned in `tasks.test.mjs` and printed in every report. Results taken on different digests are not comparable. To change a task, change it, re-pin the digest in the same commit, and do not combine reports from before and after.
 
+Re-pinned 2026-12-04 (set digest `7f44c101…`, was `2b06b25a…`): where a request asks for a new file that exports one named function, the verifier loads it with `load(file, name)`, which accepts the function as a named export or as the module itself. The first Luna run failed three add-months deliveries on `module.exports = addMonths` alone; rerun against those workspaces, all three pass every sub-check.
+
 ## Run it
 
 Node as in `packages/pi-daddy/package.json` `engines`, and `git`. From the repository root:

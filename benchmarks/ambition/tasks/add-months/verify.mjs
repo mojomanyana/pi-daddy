@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function expectDates(load, cases) {
-  const { addMonths } = load("add-months.cjs");
+  const { addMonths } = load("add-months.cjs", "addMonths");
   assert.equal(typeof addMonths, "function", "add-months.cjs must export addMonths");
   for (const [date, months, expected] of cases) {
     assert.equal(addMonths(date, months), expected, `addMonths("${date}", ${months}) should be "${expected}"`);
@@ -11,7 +11,7 @@ function expectDates(load, cases) {
 }
 
 function expectRangeErrors(load, cases) {
-  const { addMonths } = load("add-months.cjs");
+  const { addMonths } = load("add-months.cjs", "addMonths");
   assert.equal(typeof addMonths, "function", "add-months.cjs must export addMonths");
   for (const [date, months] of cases) {
     const call = `addMonths(${JSON.stringify(date)}, ${String(months)})`;

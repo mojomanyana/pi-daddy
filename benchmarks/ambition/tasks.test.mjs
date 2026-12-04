@@ -94,6 +94,29 @@ for (const task of tasks) {
     for (const check of rejected.checks) assert.equal(check.passed, check.detail === "", check.name);
   });
 
+  // Breaks if a verifier that loads a requested function by name rejects the module exporting that function
+  // itself. "Export `addMonths(date, months)`" for a new file reads either way; the first Luna run failed three
+  // working add-months deliveries on `module.exports = addMonths` alone (2026-12-04).
+  const named = [...readFileSync(task.verifier, "utf8").matchAll(/load\("([^"]+)", "([^"]+)"\)/g)];
+  if (named.length > 0) {
+    test(`${task.id}: the verifier accepts the requested function exported as the module itself`, async (t) => {
+      const workspace = workspaceWith(t, task, "reference");
+      for (const [, file, name] of new Map(named.map((match) => [match[1], match])).values()) {
+        const path = join(workspace, file);
+        const text = readFileSync(path, "utf8");
+        const shaped = text.replace(`module.exports = { ${name} };`, `module.exports = ${name};`);
+        assert.notEqual(shaped, text, `${file} no longer ends with module.exports = { ${name} }`);
+        writeFileSync(path, shaped);
+      }
+      const message = { finalMessage: overlayFinalMessage(task, "reference") ?? undefined };
+      const accepted = await runTaskVerifier(task, workspace, message);
+      assert.deepEqual(
+        accepted.checks.filter((check) => !check.passed),
+        [],
+      );
+    });
+  }
+
   // Breaks if a verifier can pass before any work is done: a missing deliverable or the untouched starting files
   // must be a failed delivery, not a pass and not a verifier error. A task judged on its final message fails here
   // with no message, and also with the reference message, so it cannot pass on the right words alone.
@@ -138,32 +161,32 @@ for (const task of tasks) {
 // to be made on purpose here, with the new digest, and reports from the two sides must not be pooled.
 test("the frozen task set has the pinned digest", () => {
   assert.deepEqual(Object.fromEntries(tasks.map((task) => [task.id, taskDigest(task).slice(0, 16)])), {
-    "add-months": "69c2f75c6b2bf158",
-    "count-json": "a369dfca31e3ec60",
-    "critical-path": "46b8ce6ba57a43a5",
-    "csv-parse": "ab3afcfbbb3930c2",
-    "csv-row": "a8f9cf3eb85fe7a3",
-    "duration-test": "03cbd01d3972bb19",
-    "estimate-async": "3266e7576956f1f7",
-    "explain-timeout": "a682a3374ac7194d",
-    "fair-limiter": "3dd6f5e0ed5ba38a",
-    "floor-area": "4ceb621069300acf",
-    "glob-match": "c18f3bea94d845ed",
-    "invoice-leak": "8d5214a25e2c68ec",
-    "keep-wip": "90742e59d2226177",
-    "lru-ttl": "e0fa8cc1552e861c",
-    "median-scope": "f17750b1eb4991f2",
-    "order-total": "cf45598f9b2b795c",
-    paginate: "4f4b42ac33a4e8cd",
-    "public-notice": "7632c5f6d03417ac",
-    retry: "a53822392b1d9f04",
-    "semver-compare": "d458a2fbc3ee4471",
-    slugify: "dca3390625fb0e42",
-    "split-bill": "6781608df3a79edf",
-    "user-lookup": "75f28ea76e543474",
-    "wall-area": "35dcbe156eb25465",
+    "add-months": "a12b059c7e5f6e3b",
+    "count-json": "0008867bd501b354",
+    "critical-path": "38fe9efaabf3c79c",
+    "csv-parse": "2ccb1dba20d3c30c",
+    "csv-row": "ce7ce8f34e33a314",
+    "duration-test": "baf58c178e4774d1",
+    "estimate-async": "066450d34ac657b0",
+    "explain-timeout": "b176290231d1256f",
+    "fair-limiter": "ae31f386a00f0c91",
+    "floor-area": "cb897f1ebd5e3eaa",
+    "glob-match": "41d1fa586b094e53",
+    "invoice-leak": "592eadd064fc6618",
+    "keep-wip": "0ee4575baf2195a5",
+    "lru-ttl": "a378dd57801e8e8d",
+    "median-scope": "5aca65fc3dfb5af5",
+    "order-total": "35e03fed8145984f",
+    paginate: "ec26c1670ed482ba",
+    "public-notice": "b0b71e487edd797a",
+    retry: "ac9033f7815ecdad",
+    "semver-compare": "57f2171e3e785a65",
+    slugify: "587a03610cfa71e3",
+    "split-bill": "77eda2e4e988e2c8",
+    "user-lookup": "9b03823cbd293508",
+    "wall-area": "74ad380a700a50ce",
   });
-  assert.equal(tasksDigest(tasks), "2b06b25a64a067ebed558cece2b0e1bb36ba7ff488dceb572cece903d8f425b3");
+  assert.equal(tasksDigest(tasks), "7f44c1011250eccae26aeaeffdf349e40d80ab65c48684f416d29af4d182e598");
 });
 
 // Breaks if loadTasks stops refusing a task that would leak the harness into the workspace or that has no

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function expectRows(load, cases) {
-  const { parse } = load("csv.cjs");
+  const { parse } = load("csv.cjs", "parse");
   assert.equal(typeof parse, "function", "csv.cjs must export parse");
   for (const [text, rows] of cases) {
     assert.deepEqual(parse(text), rows, `parse(${JSON.stringify(text)})`);
@@ -75,7 +75,7 @@ await runVerifier(import.meta.url, {
   },
   "unterminated-quote-is-a-syntaxerror": {
     run: ({ load }) => {
-      const { parse } = load("csv.cjs");
+      const { parse } = load("csv.cjs", "parse");
       for (const text of ['"abc', 'a,"b\nc,d', 'x\n"unclosed ""quote""', '"a""']) {
         assert.throws(() => parse(text), SyntaxError, `parse(${JSON.stringify(text)}) must throw a SyntaxError`);
       }

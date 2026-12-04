@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function subject(load) {
-  const { netWallArea } = load("walls.cjs");
+  const { netWallArea } = load("walls.cjs", "netWallArea");
   assert.equal(typeof netWallArea, "function", "walls.cjs must export netWallArea");
   return netWallArea;
 }
