@@ -17,9 +17,15 @@ import {
 import { nativeOutcome } from "./final-review-harness.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import { initializeSessionAutoMode, closeSessionAutoMode } from "../extensions/session-auto-mode.ts";
-import { initializeWorkMode, registerWorkMode, setWorkMode } from "../extensions/work-mode.ts";
+import {
+  initializeWorkMode,
+  PLAN_NOT_STARTED_MESSAGE,
+  registerWorkMode,
+  setWorkMode,
+} from "../extensions/work-mode.ts";
 import {
   AMBITIOUS_CHILDREN_BY_SIZE,
+  announcedPlanOnly,
   ambitiousEffortRefusal,
   REVIEW_ROUNDS_BY_SIZE,
   delegationUnits,
@@ -463,4 +469,59 @@ test("after a passing sign-off review another review is refused; sign-off calls 
   const spent = call("delegate", { agent: "review" });
   assert.equal(spent?.block, true, "a third sign-off call is refused");
   assert.match(spent.reason, /every final sign-off review this request allows has run/);
+});
+
+// Breaks if announcedPlanOnly stops recognising the replies that ended three Ambitious sessions of the first Luna
+// run before any work (2026-12-03), or starts treating a bare size line, a question to the user or a reply with no
+// size line as an unstarted plan.
+test("announcedPlanOnly reads a size line followed by a first-person plan, not a question", () => {
+  for (const reply of [
+    "Size: small (one file; behavior fully specified). I’ll check the project layout, add `lru.cjs`, and run a quick demonstration.",
+    "Size: small (diagnosis only).\n\nI’ll trace how `loadSettings()` reads and applies `timeoutMs`, then check why the configured value might be overridden.",
+    "**Size:** medium\nLet me read the billing module first.",
+  ])
+    assert.equal(announcedPlanOnly(reply), true, reply);
+  for (const reply of [
+    "Size: small",
+    "Size: medium. Before I start: which of the two exporters should I change?",
+    "I'll read the file first.",
+    "Size: small. Changed `lru.cjs`; the demonstration printed 3 then undefined.",
+  ])
+    assert.equal(announcedPlanOnly(reply), false, reply);
+});
+
+// Breaks if the owning parent may settle a request whose only reply stated a size and a plan with no tool run, if
+// it is sent on more than once, or if a request that ran a tool is sent on. AGENTS.md decision 2026-12-04.
+test("a request that only announced its plan is sent on once; one that ran a tool is not", async (t) => {
+  const cwd = await tempDir("effort-unstarted-");
+  execFileSync("git", ["init", "--quiet"], { cwd });
+  const previous = process.env.PI_DADDY_AUTO_REVIEW;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_DADDY_AUTO_REVIEW;
+    else process.env.PI_DADDY_AUTO_REVIEW = previous;
+  });
+  process.env.PI_DADDY_AUTO_REVIEW = "0";
+  const f = await fixture(t);
+  const ctx = { ...f.ctx, cwd, model: { provider: "fixture", id: "active" } };
+  const start = () =>
+    f.hooks.get("before_agent_start")!({ prompt: "Write lru.cjs", systemPromptOptions: { sections: {} } }, ctx);
+  const settle = () => f.hooks.get("agent_before_settle")!({}, ctx);
+  const plan = "Size: small (one file). I’ll add `lru.cjs` and run a quick demonstration.";
+  for (const selection of [balanced, standardWorkMode()]) {
+    setWorkMode(f.session, selection, "session");
+    start();
+    f.say(plan);
+    const sent = await settle();
+    assert.equal(sent?.continue, true, `${selection.mode}: sent on`);
+    assert.equal(sent.entries.at(-1).customType, PLAN_NOT_STARTED_MESSAGE);
+    assert.match(sent.entries.at(-1).content, /nothing has run yet in this request\. Do it now/);
+    f.say(plan);
+    assert.notEqual((await settle())?.entries?.at(-1)?.customType, PLAN_NOT_STARTED_MESSAGE, "only once");
+    f.hooks.get("agent_settled")!();
+    start();
+    f.say(plan);
+    f.hooks.get("tool_call")!({ type: "tool_call", toolCallId: "r", toolName: "read", input: { path: "x" } }, ctx);
+    assert.notEqual((await settle())?.entries?.at(-1)?.customType, PLAN_NOT_STARTED_MESSAGE, "a tool ran");
+    f.hooks.get("agent_settled")!();
+  }
 });

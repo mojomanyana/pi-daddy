@@ -219,6 +219,21 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-04 — A request whose only reply announces its plan is sent on once
+
+The rule: when the owning parent's request is about to settle, no tool has run in it, and its last reply states a size
+and a first-person plan without ending on a question (`announcedPlanOnly` in `src/kernel/work-mode.ts`: a `Size:` line,
+"I'll", "I will", "let me" and the like), `extensions/work-mode.ts` continues the request once with a hidden message
+(`pi-daddy-plan-not-started`) telling the model that nothing has run yet and to do the work now. A second such reply
+settles. It applies in every work mode, but only Ambitious asks for the size line. Child sessions are untouched.
+What forces it: the first full Luna run (2026-12-03, `openai-codex/gpt-6-luna` at medium thinking, 228 sessions). Three
+of 76 Ambitious sessions ended on a reply such as "Size: small (one file; behavior fully specified). I'll check the
+project layout, add `lru.cjs`, and run a quick demonstration." with no tool call, and failed; no Standard or plain Pi
+session did. Pinned by `test/work-mode-effort.test.ts` (the three replies, the cases that must not match, once only,
+not after a tool ran) and `test-integration/pi-sdk/work-mode.it.ts` (a real Pi through the settle boundary).
+Not established: that the sent-on session then succeeds (no live run since); that the phrase list covers other
+models' wording. A plan written without a size line, or a reply that ran one tool and then stopped, is not caught.
+
 ### 2026-12-03 — Standard gives a delivered change one independent check: the sign-off, armed by the change
 
 The rule: in a Standard request of the owning parent, review rounds are none at small, at medium and when no size is

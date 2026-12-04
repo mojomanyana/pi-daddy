@@ -68,6 +68,19 @@ export function statedTaskSize(text: string): TaskSize | undefined {
 }
 
 /**
+ * Whether a reply only states the size and what the model is about to do: a `Size:` line, a first-person plan
+ * ("I'll", "I will", "let me", ...), and no question to the user at its end. A request whose only reply is this,
+ * with no tool run, has not started; pi-daddy sends it on once (AGENTS.md decision 2026-12-04). In the first Luna
+ * run, 3 of 76 Ambitious sessions ended on such a reply and failed; no Standard or plain-Pi session did.
+ */
+export function announcedPlanOnly(text: string): boolean {
+  if (!statedTaskSize(text)) return false;
+  const lines = text.split("\n").filter((line) => line.trim());
+  if (/\?[\s*_`)]*$/.test(lines.at(-1) ?? "")) return false;
+  return /\b(i['’]ll|i will|i am going to|i['’]m going to|let me|i['’]m about to)\b/i.test(text);
+}
+
+/**
  * Child units an Ambitious parent request may start, by the size the model stated. A request with no stated size
  * is treated as medium, so forgetting the line never removes delegation. `undefined` adds no cap beyond fanout.
  */

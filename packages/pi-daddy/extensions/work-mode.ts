@@ -11,6 +11,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { GrantsSession } from "./session.ts";
 import { createReviewBudget } from "./review-budget.ts";
 import {
+  announcedPlanOnly,
   delegationUnits,
   ENV_WORK_MODE,
   parseWorkMode,
@@ -369,6 +370,12 @@ async function runColdDiffReview(
   }
 }
 
+/** Custom message: the request's only reply stated a size and a plan and nothing ran; it is sent on once. */
+export const PLAN_NOT_STARTED_MESSAGE = "pi-daddy-plan-not-started";
+export const PLAN_NOT_STARTED_CONTENT =
+  "You stated the size and what you will do, but nothing has run yet in this request. Do it now, and finish only " +
+  "when the work is done or you need something from the user.";
+
 export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let savedThinking: string | undefined;
   let savedTools: string[] | undefined;
@@ -377,6 +384,10 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let coldReviewRanForTurn = false;
   let escalatedForTurn = false;
   let typed: string | undefined;
+  // A request whose only reply states the size and a plan, with no tool run, is sent on once (decision 2026-12-04).
+  let toolRanForRequest = false;
+  let lastReply = "";
+  let sentOnForRequest = false;
   // Per-request review budget (either mode) and Ambitious child bound, by the size the model or prompt stated.
   const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
@@ -463,6 +474,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     lastPrompt = "";
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
+    toolRanForRequest = false;
+    lastReply = "";
+    sentOnForRequest = false;
     budget.reset();
     skillHarnessGate.resetSession();
   };
@@ -480,6 +494,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     lastCtx = ctx;
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
+    toolRanForRequest = false;
+    lastReply = "";
+    sentOnForRequest = false;
     skillHarnessGate.resetTurn();
     lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
     const selected = beginWorkModeRequest(session, true);
@@ -556,15 +573,16 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   pi.on("message_end", (event) => {
     const message = (event as { message?: { role?: string; content?: unknown } }).message;
     if (message?.role !== "assistant" || !Array.isArray(message.content)) return;
-    budget.noteText(
-      message.content
-        .filter((part: any) => part?.type === "text" && typeof part.text === "string")
-        .map((part: any) => part.text)
-        .join("\n"),
-    );
+    const text = message.content
+      .filter((part: any) => part?.type === "text" && typeof part.text === "string")
+      .map((part: any) => part.text)
+      .join("\n");
+    budget.noteText(text);
+    if (text.trim()) lastReply = text;
   });
   pi.on("tool_call", (event, ctx) => {
     const call = event as { toolName: string; input?: unknown; toolCallId?: string };
+    toolRanForRequest = true;
     const state = current(session);
     if (!state || state.inherited || delegationUnits(call.toolName, call.input) === undefined) return;
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
@@ -670,8 +688,28 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     };
   };
 
+  // The owning parent stated the size and what it will do, then stopped before running anything: send it on once.
+  const sendOnUnstartedPlan = (event: any) => {
+    if (sentOnForRequest || toolRanForRequest || !lastPrompt || current(session)?.inherited) return;
+    if (!announcedPlanOnly(lastReply)) return;
+    sentOnForRequest = true;
+    return {
+      entries: [
+        ...(Array.isArray(event?.entries) ? event.entries : []),
+        {
+          type: "custom_message",
+          customType: PLAN_NOT_STARTED_MESSAGE,
+          content: PLAN_NOT_STARTED_CONTENT,
+          display: false,
+        },
+      ],
+      continue: true,
+    };
+  };
+
   pi.on("agent_before_settle", async (event, ctx) => {
-    const decision = (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+    const decision =
+      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
     const entry = decision?.entries?.at(-1);
     // Pi plain print emits only the last assistant message. Its CLI preserves a nonzero application exit status.
     if (
