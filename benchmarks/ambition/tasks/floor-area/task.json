@@ -22,5 +22,6 @@
       "rejects-shapes-that-touch-themselves",
       "rejects-holes-not-inside-the-outline"
     ]
-  }
+  },
+  "demonstration": "node units.test.cjs && node -e 'const { floorArea } = require(\"./area.cjs\"); const plan = require(\"./plans/lot-14-ground.json\");\nfor (const room of plan.rooms) console.log(room.name, floorArea(room).toFixed(2), \"sq ft\");\ntry { floorArea({ outline: [[\"0'\"'\"'\", \"0'\"'\"'\"], [\"1'\"'\"'\", \"0'\"'\"'\"]] }); } catch (e) { console.log(\"two corners:\", e.message); }'"
 }

@@ -17,5 +17,6 @@
     "fails": [
       "readme-verifier"
     ]
-  }
+  },
+  "demonstration": "echo '{\"message\":\"Road closed Monday\",\"staffNote\":\"x\"}' | node public-notice.cjs; echo \"exit $?\"; echo 'not json' | node public-notice.cjs; echo \"exit $?\""
 }

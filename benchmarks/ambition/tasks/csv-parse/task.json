@@ -21,5 +21,6 @@
       "line-breaks-inside-quotes-stay-in-the-field",
       "unterminated-quote-is-a-syntaxerror"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { parse } = require(\"./csv.cjs\");\nconsole.log(JSON.stringify(parse(\"name,note\\r\\n\\\"Smith, Ann\\\",\\\"said \\\"\\\"hi\\\"\\\"\\\"\\nx,y\\n\")));\nconsole.log(JSON.stringify(parse(\"\")));'"
 }

@@ -21,5 +21,6 @@
       "expired-entries-give-up-their-slot-first",
       "size-counts-live-entries-only"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { createCache } = require(\"./lru.cjs\"); let t = 0; const cache = createCache({ max: 2, ttlMs: 100, now: () => t });\ncache.set(\"a\", 1); cache.set(\"b\", 2); cache.get(\"a\"); cache.set(\"c\", 3);\nconsole.log(\"a\", cache.get(\"a\"), \"b\", cache.get(\"b\"), \"c\", cache.get(\"c\"), \"size\", cache.size());\nt = 150; console.log(\"after ttl: a\", cache.get(\"a\"), \"c\", cache.get(\"c\"));'"
 }

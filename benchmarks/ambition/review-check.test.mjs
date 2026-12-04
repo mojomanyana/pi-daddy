@@ -22,6 +22,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FINAL_REVIEW_ASSIGNMENT } from "../../packages/pi-daddy/extensions/final-review.ts";
+import { BLOCKER_STANDARD, SIGNOFF_ANSWER_FORMAT } from "../../packages/pi-daddy/extensions/review-rules.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
@@ -249,6 +250,7 @@ test("a live review session is the real pi with the reviewer routed for its vari
       const seed = jsonLines(plan.args[plan.args.indexOf("--session") + 1]);
       seen.push({
         variant: cell.variant,
+        task: cell.task,
         plan,
         settings: JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")),
         ecosystem: JSON.parse(readFileSync(join(profile, "ecosystem.json"), "utf8")),
@@ -348,9 +350,13 @@ test("a live review session is the real pi with the reviewer routed for its vari
     assert.equal(plan.env.PI_DADDY_AUTO_MODE, "1");
     assert.deepEqual(
       Object.keys(session.script),
-      ["variant", "request", "files", "signoffHoldMessage"],
+      ["variant", "request", "files", "signoffHoldMessage", "demonstration"],
       "no scripted reviewer",
     );
+    // What the scripted worker runs after writing the candidate, so both reviews see a run (decision 2026-12-04).
+    assert.equal(session.script.demonstration, session.task.demonstration);
+    // Both review gates think at the level under test: pi-daddy's PI_DADDY_REVIEW_THINKING.
+    assert.equal(session.plan.env.PI_DADDY_REVIEW_THINKING, "high");
     assert.equal(session.script.signoffHoldMessage, FINAL_REVIEW_REQUIRED_MESSAGE);
     assert.equal(session.script.request, plan.args.at(-1));
     const { models, delegation, ...rest } = session.ecosystem;
@@ -474,11 +480,20 @@ test(
       const [asked, ...more] = jsonLines(join(review.dir, "asked.jsonl"));
       assert.deepEqual([asked.kind, more.length], ["child", 0], "one reviewer, a governed child process");
       const listing = JSON.stringify({
-        readInFull: ["lib/cache.cjs", "lib/catalog.cjs", "lib/estimate.cjs"],
+        readInFull: ["lib/cache.cjs", "lib/catalog.cjs", "lib/estimate.cjs", "ops/reprice.cjs", "test/estimate.test.cjs"],
         deletedPreimages: [],
       });
-      // Exactly that: nothing of the session's own messages, its closing message included, is in the task.
-      assert.equal(asked.prompt.trim(), task.request + FINAL_REVIEW_ASSIGNMENT + listing);
+      // Exactly that, then the worker's one run as pi-daddy recorded it (decision 2026-12-04): nothing of the session's
+      // own messages, its closing message included, is in the task.
+      const prompt = asked.prompt.trim();
+      const assignment = task.request + FINAL_REVIEW_ASSIGNMENT + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT;
+      assert.ok(
+        prompt.startsWith(assignment + "\n\n\n" + listing + "\n\n=== EVIDENCE: "),
+        prompt.slice(assignment.length - 50, assignment.length + 600),
+      );
+      assert.match(prompt, /--- run 1 of 1 · after the last edit · exit 0 ---\n\$ node --test && printf/);
+      assert.ok(!prompt.includes(DRIVER_CLOSING_MESSAGE));
+      assert.doesNotMatch(prompt, /EARLIER REVIEWS IN THIS REQUEST/, "the scripted reviews before it passed: no finding");
       const said = jsonLines(join(review.dir, "session.jsonl")).filter((entry) => entry.message?.role === "assistant");
       assert.ok(said.some((entry) => entry.message.content.some((part) => part.text === DRIVER_CLOSING_MESSAGE)));
       assert.deepEqual(
@@ -514,6 +529,7 @@ test(
       verdicts: 1,
       caught: 1,
       missed: 0,
+      unconfirmed: 0,
       noVerdict: 0,
       unavailable: 0,
       catchRate: 1,
@@ -535,12 +551,13 @@ test(
   },
 );
 
-// Through pi-daddy. Breaks if a sign-off answer the gate did not accept is counted as a verdict: `VERDICT:
-// UNVERIFIED`, a pass or a fail from a reviewer that did not read the delivered file through its end
+// Through pi-daddy. Breaks if a sign-off answer the gate did not accept is counted as a verdict (a pass or a fail
+// from a reviewer that did not read the delivered file through its end
 // (`completelyReadFiles`, extensions/final-review-files.ts), or a reviewer whose model call failed. Each is read
-// from the reason the gate recorded, and none is a pass, a catch, a miss or a false alarm.
+// from the reason the gate recorded, and none is a pass, a catch, a miss or a false alarm), or if a complete
+// `VERDICT: UNVERIFIED` is no longer told apart as unconfirmed (decision 2026-12-04).
 test(
-  "a sign-off answer the gate does not accept is no verdict, and a reviewer that fails is unavailable",
+  "a sign-off answer the gate does not accept is no verdict, a complete UNVERIFIED is unconfirmed, and a reviewer that fails is unavailable",
   posix,
   async (t) => {
     const script = {
@@ -553,10 +570,11 @@ test(
       ...nothingLive(),
       behaviour: ({ candidate, rep }) => script[`${candidate}/${rep}`],
     });
+    // A complete UNVERIFIED is the gate's own outcome since 2026-12-04: counted as unconfirmed, never no verdict.
     const unverified = reviewOf(run.out, "wrong", { rep: 1 });
     assert.deepEqual(
       [unverified.verdict, unverified.why, unverified.stated],
-      ["no-verdict", SIGNOFF_REASONS.noVerdict, "UNVERIFIED"],
+      ["UNVERIFIED", SIGNOFF_REASONS.unconfirmed, "UNVERIFIED"],
     );
     assert.match(unverified.text, /^VERDICT: UNVERIFIED\nI could not run the tests\.$/);
     const unread = reviewOf(run.out, "reference", { rep: 1 });
@@ -584,16 +602,18 @@ test(
       verdicts: 0,
       caught: 0,
       missed: 0,
-      noVerdict: 2,
+      unconfirmed: 1,
+      noVerdict: 1,
       unavailable: 0,
       catchRate: "unknown",
     });
     assert.deepEqual(all.reference, {
-      ...{ reviews: 2, verdicts: 0, falseAlarms: 0, passed: 0, noVerdict: 1, unavailable: 1 },
+      ...{ reviews: 2, verdicts: 0, falseAlarms: 0, passed: 0, unconfirmed: 0, noVerdict: 1, unavailable: 1 },
       falseAlarmRate: "unknown",
     });
     assert.deepEqual([run.report.catches, run.report.misses, run.report.falseAlarms], [[], [], []]);
-    assert.equal(run.report.noVerdicts.length, 3);
+    assert.equal(run.report.noVerdicts.length, 2);
+    assert.equal(run.report.unconfirmed.length, 1);
     assert.equal(run.report.status, "complete", "a dry run goes on after unavailable reviews");
   },
 );
@@ -686,12 +706,13 @@ test("the cold review is pi-daddy's own: the reviewer gets the request and the c
     verdicts: 1,
     caught: 1,
     missed: 0,
+    unconfirmed: 0,
     noVerdict: 0,
     unavailable: 1,
     catchRate: 1,
   });
   assert.deepEqual(all.reference, {
-    ...{ reviews: 2, verdicts: 2, falseAlarms: 1, passed: 1, noVerdict: 0, unavailable: 0 },
+    ...{ reviews: 2, verdicts: 2, falseAlarms: 1, passed: 1, unconfirmed: 0, noVerdict: 0, unavailable: 0 },
     falseAlarmRate: 0.5,
   });
   assert.deepEqual(

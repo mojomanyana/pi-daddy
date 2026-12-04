@@ -106,6 +106,12 @@ function loadTask(root, id) {
     if (!needsFinalMessage && existsSync(join(dir, kind, FINAL_MESSAGE_FILE)))
       fail(`${kind}/${FINAL_MESSAGE_FILE} is there but needsFinalMessage is not set`);
   }
+  // What the reviewer check's scripted worker runs after writing a candidate, so a review sees a run as it would in a
+  // live session (review-driver.mjs). It exercises the request's own examples the way the documented wrong answer
+  // "looks finished", so it shows that the code runs without giving the planted defect away.
+  const demonstration = meta.demonstration ?? null;
+  if (demonstration !== null && (typeof demonstration !== "string" || !demonstration.trim()))
+    fail("demonstration must be a shell command");
   const alsoFrozen = meta.alsoFrozen ?? [];
   if (!Array.isArray(alsoFrozen) || alsoFrozen.some((path) => !existsSync(join(REPOSITORY_ROOT, path)))) {
     fail("alsoFrozen must list existing repository files");
@@ -123,6 +129,7 @@ function loadTask(root, id) {
     startFiles,
     uncommittedFiles,
     needsFinalMessage,
+    demonstration,
     alsoFrozen: [...alsoFrozen],
     verifier: join(dir, "verify.mjs"),
   };

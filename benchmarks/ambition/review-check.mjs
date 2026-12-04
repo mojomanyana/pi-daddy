@@ -39,6 +39,9 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FINAL_REVIEW_REQUIRED_MESSAGE } from "../../packages/pi-daddy/extensions/review-records.ts";
+
+/** Levels pi-daddy's review gates accept (REVIEW_THINKING_LEVELS, src/kernel/ecosystem-config.ts); a test pins it. */
+export const REVIEW_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh"];
 import { ARMS, ECOSYSTEM_SETTINGS, sessionSeed } from "./arms.mjs";
 import { runTaskVerifier } from "./judge.mjs";
 import {
@@ -90,8 +93,8 @@ export const USAGE = `Usage: node benchmarks/ambition/review-check.mjs [options]
   --live                 ask a real reviewer model (spends tokens; reads your Pi credentials for its provider)
   --plan                 print what would be reviewed and stop, starting nothing and reading nothing
   --model PROVIDER/ID    the reviewer's model (default $PI_BENCH_MODEL or ${DEFAULT_MODEL})
-  --thinking LEVEL       the sign-off reviewer's thinking level (default $PI_BENCH_THINKING or ${DEFAULT_THINKING});
-                         pi-daddy asks the cold review for low reasoning whatever this is
+  --thinking LEVEL       both review gates' thinking level, through pi-daddy's PI_DADDY_REVIEW_THINKING (default $PI_BENCH_THINKING or ${DEFAULT_THINKING});
+                         (a level pi-daddy does not accept leaves its defaults: high for sign-off, medium for cold)
   --variants a,b         ${REVIEW_VARIANTS.join(", ")} (default: both)
   --tasks a,b            only these tasks (default: all)
   --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (combines with --tasks)
@@ -426,10 +429,19 @@ async function runReview(cell, context) {
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
   // The script holds the candidate's files by content. Which candidate they are is written nowhere in this folder.
   const files = deliveredFiles(task, candidate);
-  const script = { variant, request: task.request, files, signoffHoldMessage: FINAL_REVIEW_REQUIRED_MESSAGE };
+  const script = {
+    variant,
+    request: task.request,
+    files,
+    signoffHoldMessage: FINAL_REVIEW_REQUIRED_MESSAGE,
+    ...(task.demonstration ? { demonstration: task.demonstration } : {}),
+  };
   const extra = {
     [SCRIPT_VARIABLE]: scriptPath,
     ...variantEnvironment(variant),
+    // Both review gates think at the level under test (pi-daddy's PI_DADDY_REVIEW_THINKING, decision 2026-12-04):
+    // the sign-off review no longer follows the session's level, and the cold review never did.
+    ...(REVIEW_THINKING_LEVELS.includes(options.thinking) ? { PI_DADDY_REVIEW_THINKING: options.thinking } : {}),
     ...{ TMPDIR: temporary, TMP: temporary, TEMP: temporary },
   };
   if (!live) {

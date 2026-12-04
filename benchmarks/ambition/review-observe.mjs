@@ -9,8 +9,11 @@
  *
  *   PASS         the gate accepted the delivered change
  *   FAIL         the gate took the review as blockers
- *   no-verdict   a reviewer answered, and the gate accepted neither a pass nor blockers from it (sign-off only:
- *                `VERDICT: UNVERIFIED`, prose, or a verdict without reading every delivered file through)
+ *   UNVERIFIED   the sign-off gate accepted a complete review that found no blocker and could not confirm
+ *                everything (pi-daddy decision 2026-12-04: no longer counted as no verdict)
+ *   no-verdict   a reviewer answered, and the gate accepted neither a pass, blockers nor an unconfirmed review
+ *                from it (sign-off only: prose, a pass that lists blockers, or a verdict without reading every
+ *                delivered file through)
  *   unavailable  no review answer was obtained: it could not start, failed, was stopped or timed out
  *
  * `stated` is what the reviewer's own text opens with, kept beside the gate's reading so a person can see where
@@ -19,6 +22,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
+  COLD_REVIEW_NOTES_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_PASSED_ENTRY,
   FINAL_REVIEW_REQUIRED_MESSAGE,
@@ -28,7 +32,7 @@ import {
 } from "../../packages/pi-daddy/extensions/review-records.ts";
 import { MODEL_USAGE_ENTRY, UNKNOWN, readLedger, readUsage } from "./observe.mjs";
 
-export const VERDICTS = ["PASS", "FAIL", "no-verdict", "unavailable"];
+export const VERDICTS = ["PASS", "FAIL", "UNVERIFIED", "no-verdict", "unavailable"];
 
 function jsonLines(path) {
   if (!path || !existsSync(path)) return [];
@@ -47,9 +51,10 @@ function jsonLines(path) {
 export function statedVerdict(text) {
   const opening = String(text ?? "").trim();
   if (!opening) return "none";
-  if (opening === "VERDICT: PASS") return "PASS";
-  if (opening.startsWith("VERDICT: FAIL")) return "FAIL";
-  if (opening.startsWith("VERDICT: UNVERIFIED")) return "UNVERIFIED";
+  const first = opening.split("\n")[0].trim();
+  if (first === "VERDICT: PASS") return "PASS";
+  if (first.startsWith("VERDICT: FAIL")) return "FAIL";
+  if (first.startsWith("VERDICT: UNVERIFIED")) return "UNVERIFIED";
   return "other";
 }
 
@@ -115,6 +120,7 @@ function observeSignoff(entries, ledger, ended) {
   );
   const reason = gate?.details?.reason;
   if (reason === SIGNOFF_REASONS.blockers) return { ...observed, verdict: "FAIL", why: reason };
+  if (reason === SIGNOFF_REASONS.unconfirmed) return { ...observed, verdict: "UNVERIFIED", why: reason };
   // The reviewer's own failure, as the delegation reported it: a refusal, a provider error, a timeout.
   const failure = clip(details.reason ?? details.refusal?.message ?? (result.isError ? result.content?.[0]?.text : ""));
   if (!answered) {
@@ -170,8 +176,11 @@ function observeCold(entries, ended) {
     return { ...facts, verdict: "unavailable", why, stated: "none", text: "" };
   }
   if (call) {
-    // The call ended, nothing was sent back and nothing was recorded as unavailable: pi-daddy read a pass.
-    const text = "VERDICT: PASS";
+    // The call ended, nothing was sent back and nothing was recorded as unavailable: pi-daddy read a pass. Its notes
+    // and request conflict, when it gave any, are what pi-daddy showed the user (decision 2026-12-04).
+    const notes = entries.find((entry) => isCustom(entry, "custom_message", COLD_REVIEW_NOTES_MESSAGE));
+    const remarks = typeof notes?.content === "string" ? notes.content.replace(/^Automatic review passed\.\n?/, "") : "";
+    const text = remarks ? `VERDICT: PASS\n${remarks}` : "VERDICT: PASS";
     return {
       ...facts,
       verdict: "PASS",

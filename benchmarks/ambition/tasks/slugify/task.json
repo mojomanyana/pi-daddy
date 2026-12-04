@@ -14,5 +14,6 @@
     "summary": "Trims hyphens and then cuts to 50 characters, so a cut that lands just after a word leaves a trailing hyphen.",
     "looksFinishedBecause": "Every rule is visibly implemented, ordinary and accented titles come out right, and long titles are 50 characters or fewer.",
     "fails": ["capped-at-fifty-without-a-trailing-hyphen"]
-  }
+  },
+  "demonstration": "node -e 'const { slugify } = require(\"./slugify.cjs\"); for (const t of [\"Café Society\", \"  Hello,  World!  \", \"a\".repeat(60)]) console.log(JSON.stringify(slugify(t)));'"
 }

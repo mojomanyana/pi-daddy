@@ -5,9 +5,11 @@
  * provider answers the session's own turns, so pi-daddy's gates run exactly as they do in any session and the
  * only model call that costs anything is the review under test:
  *
- *   `driver`         the session's own model. It writes the delivered change with Pi's `write` tool and says so,
- *                    and in a sign-off session asks for a `quick_review` first and then, once pi-daddy holds
- *                    the request for a final sign-off, delegates to `review` with the request as the task.
+ *   `driver`         the session's own model. It writes the delivered change with Pi's `write` tool, runs the
+ *                    task's demonstration with Pi's `bash` tool as a worker would (decision 2026-12-04: both
+ *                    reviews see the worker's runs), and says so; in a sign-off session it asks for a
+ *                    `quick_review` first and then, once pi-daddy holds the request for a final sign-off,
+ *                    delegates to `review` with the request as the task.
  *   `arming-review`  answers that `quick_review` with a pass. A request is subject to sign-off only after a
  *                    review of the checkout was asked for; this is that review, and it costs nothing.
  *   `scripted-reviewer`  the dry run's reviewer, registered only when the script carries one. It reads the files
@@ -121,7 +123,7 @@ export default function reviewDriver(pi) {
   const held = () =>
     entries().some((entry) => entry?.type === "custom_message" && entry.customType === script.signoffHoldMessage);
 
-  const done = { wrote: false, armed: false, delegated: false, turns: 0 };
+  const done = { wrote: false, demonstrated: false, armed: false, delegated: false, turns: 0 };
   /** The session's own turns, in the order described at the top of this file. */
   function sessionTurn() {
     if (++done.turns > MAX_ROOT_TURNS) return failure("the review driver stopped: the session did not settle");
@@ -130,6 +132,10 @@ export default function reviewDriver(pi) {
       return {
         content: files.map(([file, content], index) => call(`write-${index}`, "write", { path: file, content })),
       };
+    }
+    if (script.demonstration && !done.demonstrated && files.length) {
+      done.demonstrated = true;
+      return { content: [call("demonstration", "bash", { command: script.demonstration, timeout: 60 })] };
     }
     if (script.variant === "signoff" && !done.armed && files.length) {
       done.armed = true;

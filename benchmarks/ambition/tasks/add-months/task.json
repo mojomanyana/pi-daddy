@@ -22,5 +22,6 @@
       "rejects-malformed-input",
       "same-result-in-every-timezone"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { addMonths } = require(\"./add-months.cjs\");\nfor (const [d, m] of [[\"2024-01-31\", 1], [\"2024-03-31\", -1], [\"2024-05-15\", 0], [\"2023-11-30\", 3]]) console.log(d, m, \"->\", addMonths(d, m));\ntry { console.log(addMonths(\"2024-13-01\", 1)); } catch (e) { console.log(\"2024-13-01 threw\", e.name); }'"
 }

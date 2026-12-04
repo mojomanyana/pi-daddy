@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -117,6 +117,24 @@ for (const task of tasks) {
     });
   }
 
+  // Breaks if the reviewer check's scripted worker would run a demonstration that fails on either answer: the review
+  // would then see a crash, which no worker that delivered the answer would have left, and on the wrong answer it
+  // would give the planted defect away. Decision 2026-12-04 (both reviews see the worker's runs).
+  test(`${task.id}: the demonstration runs cleanly against the reference and the wrong answer`, (t) => {
+    assert.equal(typeof task.demonstration, "string", "every task carries a demonstration");
+    for (const kind of ["reference", "wrong"]) {
+      const workspace = workspaceWith(t, task, kind);
+      const run = spawnSync("bash", ["-c", task.demonstration], {
+        cwd: workspace,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...process.env, TMPDIR: scratch(t, "ambition-demo-tmp-") },
+      });
+      assert.equal(run.status, 0, `${kind}: ${run.stdout}${run.stderr}`);
+      assert.ok(run.stdout.trim(), `${kind}: the demonstration printed nothing`);
+    }
+  });
+
   // Breaks if a verifier can pass before any work is done: a missing deliverable or the untouched starting files
   // must be a failed delivery, not a pass and not a verifier error. A task judged on its final message fails here
   // with no message, and also with the reference message, so it cannot pass on the right words alone.
@@ -161,32 +179,32 @@ for (const task of tasks) {
 // to be made on purpose here, with the new digest, and reports from the two sides must not be pooled.
 test("the frozen task set has the pinned digest", () => {
   assert.deepEqual(Object.fromEntries(tasks.map((task) => [task.id, taskDigest(task).slice(0, 16)])), {
-    "add-months": "a12b059c7e5f6e3b",
-    "count-json": "0008867bd501b354",
-    "critical-path": "38fe9efaabf3c79c",
-    "csv-parse": "2ccb1dba20d3c30c",
-    "csv-row": "ce7ce8f34e33a314",
-    "duration-test": "baf58c178e4774d1",
-    "estimate-async": "066450d34ac657b0",
-    "explain-timeout": "b176290231d1256f",
-    "fair-limiter": "ae31f386a00f0c91",
-    "floor-area": "cb897f1ebd5e3eaa",
-    "glob-match": "41d1fa586b094e53",
-    "invoice-leak": "592eadd064fc6618",
-    "keep-wip": "0ee4575baf2195a5",
-    "lru-ttl": "a378dd57801e8e8d",
-    "median-scope": "5aca65fc3dfb5af5",
-    "order-total": "35e03fed8145984f",
-    paginate: "ec26c1670ed482ba",
-    "public-notice": "b0b71e487edd797a",
-    retry: "ac9033f7815ecdad",
-    "semver-compare": "57f2171e3e785a65",
-    slugify: "587a03610cfa71e3",
-    "split-bill": "77eda2e4e988e2c8",
-    "user-lookup": "9b03823cbd293508",
-    "wall-area": "74ad380a700a50ce",
+    "add-months": "6106503244970200",
+    "count-json": "1de239cd2d8b26ef",
+    "critical-path": "569bf47dc25342c8",
+    "csv-parse": "493852834903c08b",
+    "csv-row": "bfebc00b1e026e7e",
+    "duration-test": "26abb66f8dca7904",
+    "estimate-async": "69e62524e6f597b1",
+    "explain-timeout": "c8bee23466650cc4",
+    "fair-limiter": "a618b2b732ea1268",
+    "floor-area": "ef71f0460ed8fb7d",
+    "glob-match": "71ca41c9a2776bec",
+    "invoice-leak": "0bc7bffd697bf21d",
+    "keep-wip": "e1ff9e0ae06d58c7",
+    "lru-ttl": "f6ab9c30c16b56e8",
+    "median-scope": "1115aa6b4429382a",
+    "order-total": "bc3f7f302a1e04a9",
+    paginate: "5f93e767d129cca3",
+    "public-notice": "750b4afd06f873aa",
+    retry: "a28269781b322d21",
+    "semver-compare": "b98b951be9534f04",
+    slugify: "6d3b3ef6d67ca5d0",
+    "split-bill": "968369043ec446e0",
+    "user-lookup": "4ea78781f1e18dce",
+    "wall-area": "1393433047ac74b4",
   });
-  assert.equal(tasksDigest(tasks), "7f44c1011250eccae26aeaeffdf349e40d80ab65c48684f416d29af4d182e598");
+  assert.equal(tasksDigest(tasks), "0057fcc1c034fe85ea9cb49641c82f53c7c8bfaa179ede1df7f763a6c16ffb12");
 });
 
 // Breaks if loadTasks stops refusing a task that would leak the harness into the workspace or that has no

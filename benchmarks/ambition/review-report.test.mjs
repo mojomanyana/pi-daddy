@@ -62,6 +62,8 @@ test("a catch is FAIL on the wrong answer, a false alarm FAIL on the reference, 
       ["wrong", "unavailable"],
       ["reference", "unavailable"],
       ["wrong", "something else"],
+      ["wrong", "UNVERIFIED"],
+      ["reference", "UNVERIFIED"],
     ].map(([candidate, verdict]) => reviewOutcome({ candidate, verdict })),
     [
       "caught",
@@ -73,6 +75,8 @@ test("a catch is FAIL on the wrong answer, a false alarm FAIL on the reference, 
       "unavailable",
       "unavailable",
       "unavailable",
+      "unconfirmed",
+      "unconfirmed",
     ],
   );
   const rows = [
@@ -85,6 +89,7 @@ test("a catch is FAIL on the wrong answer, a false alarm FAIL on the reference, 
     review("b", "reference", "FAIL"),
     review("c", "reference", "no-verdict"),
     review("d", "reference", "no-verdict"),
+    review("e", "reference", "UNVERIFIED"),
   ].map((row) => ({ ...row, outcome: reviewOutcome(row) }));
   const summary = summariseReviews(rows);
   assert.deepEqual(summary.wrong, {
@@ -92,17 +97,19 @@ test("a catch is FAIL on the wrong answer, a false alarm FAIL on the reference, 
     verdicts: 3,
     caught: 2,
     missed: 1,
+    unconfirmed: 0,
     noVerdict: 1,
     unavailable: 1,
     catchRate: 2 / 3,
   });
+  // An unconfirmed review is counted on its own and enters no rate (decision 2026-12-04).
   assert.deepEqual(summary.reference, {
-    ...{ reviews: 4, verdicts: 2, falseAlarms: 1, passed: 1, noVerdict: 2, unavailable: 0 },
+    ...{ reviews: 5, verdicts: 2, falseAlarms: 1, passed: 1, unconfirmed: 1, noVerdict: 2, unavailable: 0 },
     falseAlarmRate: 0.5,
   });
-  // Cost and time are of the eight reviews a reviewer answered; the unavailable one has none and is not a zero.
-  assert.equal(summary.answered, 8);
-  assert.deepEqual(summary.costUsd, { known: 8, of: 8, median: 0.01, sum: 0.08 });
+  // Cost and time are of the nine reviews a reviewer answered; the unavailable one has none and is not a zero.
+  assert.equal(summary.answered, 9);
+  assert.deepEqual(summary.costUsd, { known: 9, of: 9, median: 0.01, sum: 0.09 });
   assert.deepEqual(summary.wallMs.median, 2000);
 
   const none = summariseReviews(rows.filter((row) => row.outcome === "no-verdict" || row.outcome === "unavailable"));
@@ -153,6 +160,7 @@ test("the report counts per variant and tier and lists every catch, miss and fal
     verdicts: 0,
     caught: 0,
     missed: 0,
+    unconfirmed: 0,
     noVerdict: 1,
     unavailable: 0,
     catchRate: "unknown",
@@ -189,10 +197,10 @@ test("the report counts per variant and tier and lists every catch, miss and fal
   assert.match(markdown, /A catch is a FAIL on a wrong answer \*\*for any reason\*\*, which over-counts/);
   assert.match(
     markdown,
-    /\| `signoff` \| all \| 1 \/ 2 \| 1 \| 1 \| 0 \| 1 \/ 2 \| 1 \| 0 \| 0 \| 0\.0100 \(5\/5\) \| 2\.0 \|/,
+    /\| `signoff` \| all \| 1 \/ 2 \| 1 \| 0 \| 1 \| 0 \| 1 \/ 2 \| 1 \| 0 \| 0 \| 0 \| 0\.0100 \(5\/5\) \| 2\.0 \|/,
   );
-  assert.match(markdown, /\| `signoff` \| probe \(1\) \| 0 \/ 0 \| 0 \| 1 \| 0 \| 0 \/ 0 \| 0 \| 0 \| 0 \|/);
-  assert.match(markdown, /\| `cold` \| all \| 1 \/ 1 \| 0 \| 0 \| 0 \| 0 \/ 0 \| 0 \| 0 \| 1 \|/);
+  assert.match(markdown, /\| `signoff` \| probe \(1\) \| 0 \/ 0 \| 0 \| 0 \| 1 \| 0 \| 0 \/ 0 \| 0 \| 0 \| 0 \| 0 \|/);
+  assert.match(markdown, /\| `cold` \| all \| 1 \/ 1 \| 0 \| 0 \| 0 \| 0 \| 0 \/ 0 \| 0 \| 0 \| 0 \| 1 \|/);
   assert.match(markdown, /- `odd` \(reference\): it changes no file/);
   assert.match(
     markdown,
@@ -244,8 +252,8 @@ test("several runs are compared per reviewer model, and only over the same froze
   const cheap = run("p/cheap", ["FAIL", "PASS", "FAIL"]);
   const strong = run("p/strong", ["FAIL", "FAIL", "PASS"]);
   const markdown = renderComparison([cheap, strong]);
-  assert.match(markdown, /\| `p\/cheap` \(thinking `medium`\) \| 1 \/ 2 \| 1 \| 0 \| 0 \| 1 \/ 2 \| 1 \|/);
-  assert.match(markdown, /\| `p\/strong` \(thinking `medium`\) \| 2 \/ 2 \| 0 \| 0 \| 0 \| 0 \/ 2 \| 2 \|/);
+  assert.match(markdown, /\| `p\/cheap` \(thinking `medium`\) \| 1 \/ 2 \| 1 \| 0 \| 0 \| 0 \| 1 \/ 2 \| 1 \|/);
+  assert.match(markdown, /\| `p\/strong` \(thinking `medium`\) \| 2 \/ 2 \| 0 \| 0 \| 0 \| 0 \| 0 \/ 2 \| 2 \|/);
   assert.match(markdown, /\| reviewer \| simple \| complex \|/);
   assert.match(
     markdown,

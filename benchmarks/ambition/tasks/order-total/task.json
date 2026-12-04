@@ -18,5 +18,6 @@
     "fails": [
       "discount-is-taken-once-from-the-order-total"
     ]
-  }
+  },
+  "demonstration": "node cart.test.cjs"
 }

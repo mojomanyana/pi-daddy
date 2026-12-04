@@ -20,5 +20,6 @@
       "first-failing-line-wins",
       "one-lookup-per-sku-at-a-time"
     ]
-  }
+  },
+  "demonstration": "node --test && printf '%s' '[{\"id\":\"J1\",\"lines\":[{\"sku\":\"ply-18\",\"quantity\":2}]},{\"id\":\"J2\",\"lines\":[]}]' > \"${TMPDIR:-/tmp}/jobs.json\" && printf '%s' '{\"PLY-18\":{\"price\":42.5}}' > \"${TMPDIR:-/tmp}/prices.json\" && node ops/reprice.cjs \"${TMPDIR:-/tmp}/jobs.json\" \"${TMPDIR:-/tmp}/prices.json\""
 }

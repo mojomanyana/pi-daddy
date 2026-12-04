@@ -33,9 +33,11 @@ export function readReviewResults(out) {
  * What one review comes to, given the candidate it was of.
  *   caught       FAIL on the wrong answer        missed   PASS on the wrong answer
  *   false-alarm  FAIL on the reference           passed   PASS on the reference
+ *   unconfirmed  UNVERIFIED: a complete review found no blocker and could not confirm everything (2026-12-04)
  *   no-verdict, unavailable                      as the gate left them, whichever candidate
  */
 export function reviewOutcome({ candidate, verdict }) {
+  if (verdict === "UNVERIFIED") return "unconfirmed";
   if (verdict !== "PASS" && verdict !== "FAIL") return verdict === "no-verdict" ? "no-verdict" : "unavailable";
   if (candidate === "wrong") return verdict === "FAIL" ? "caught" : "missed";
   return verdict === "FAIL" ? "false-alarm" : "passed";
@@ -70,6 +72,7 @@ export function summariseReviews(rows) {
       verdicts: failed + passed,
       [fail === "caught" ? "caught" : "falseAlarms"]: failed,
       [pass]: passed,
+      unconfirmed: count(candidate, "unconfirmed"),
       noVerdict: count(candidate, "no-verdict"),
       unavailable: count(candidate, "unavailable"),
     };
@@ -157,6 +160,7 @@ export function buildReviewReport({ manifest, reviews }) {
     falseAlarms: listed("false-alarm", said),
     // Every FAIL on a wrong answer, with what was planted and what the reviewer said, to be audited by a person.
     catches: listed("caught", (row) => ({ planted: planted(row), ...said(row) })),
+    unconfirmed: listed("unconfirmed", (row) => ({ candidate: row.candidate, ...said(row) })),
     noVerdicts: listed("no-verdict", (row) => ({ candidate: row.candidate, why: row.why, ...said(row) })),
     unavailable: listed("unavailable", (row) => ({ candidate: row.candidate, why: row.why })),
     doesNotEstablish: doesNotEstablish(manifest),
@@ -174,11 +178,11 @@ function doesNotEstablish(manifest) {
   notes.push(
     'That a catch found the planted defect. "Caught" is a FAIL verdict on a wrong answer for whatever reason the reviewer gave; a reviewer that fails it for an unrelated or mistaken reason is counted all the same, so the catch count over-states how often the planted defect was found. Each catch is listed with what was planted and the reviewer\'s text so a person can audit it.',
     "That a false alarm was wrong. The reference passes the frozen verifier, which checks what it checks; a reviewer may have found a real fault in it. Each false alarm is listed with the reviewer's text.",
-    "Anything about a review that gave no verdict or could not be obtained. They are counted separately and are in no rate: a rate is over PASS and FAIL verdicts only, so read the two counts beside every rate.",
+    "Anything about a review that found no blocker but could not confirm everything (UNVERIFIED, counted as unconfirmed), gave no verdict or could not be obtained. They are counted separately and are in no rate: a rate is over PASS and FAIL verdicts only, so read those counts beside every rate. In a live session an unconfirmed review is followed by a round to produce evidence and a second review, which this check does not run.",
     "Significance. Each task has one planted wrong answer and one reference, so a tier holds a handful of reviews; a difference of one or two verdicts is what repeating the run produces. No test is computed.",
     "How a reviewer does on other defects. One planted wrong answer per task, chosen to look finished, on small Node tasks of one to four files.",
-    "What a reviewer does with more than the request. The sign-off reviewer was given the request text as its task and nothing else from the session; in a live session the session's own model writes that task and may add its account of the work. No reviewer sees the session's final message, here or in production.",
-    "The modes not run. The sign-off review ran in a Standard session after a scripted `quick_review` that passed (a request is held for sign-off only after a review of the checkout was asked for); a sign-off in an Ambitious session also carries that mode's working-style lines to the reviewer. The cold review ran in an Ambitious session with the Deeper proof emphasis, the one mode that reviews every change whatever its size; pi-daddy asks the cold review for low reasoning whatever --thinking says.",
+    "What a reviewer does with more than the request and one run. The sign-off reviewer was given the request text as its task, and both reviews saw the one demonstration the scripted worker ran (the task's own, written so that it does not show the planted defect); in a live session the session's own model writes the task, may add its account of the work, and runs what it chooses. No reviewer sees the session's final message, here or in production.",
+    "The modes not run. The sign-off review ran in a Standard session after a scripted `quick_review` that passed (a request is held for sign-off only after a review of the checkout was asked for); a sign-off in an Ambitious session also carries that mode's working-style lines to the reviewer. The cold review ran in an Ambitious session with the Deeper proof emphasis, the one mode that reviews every change whatever its size; both reviews think at the --thinking level through PI_DADDY_REVIEW_THINKING.",
     "Cost as billed. Cost is Pi's figure for the reviewer's own model calls, a catalog estimate unless the provider billed it; an unknown figure is never counted as zero. Wall time includes provider latency, and for a sign-off the start of the reviewer's own Pi process.",
     "A cold review's full text beyond 2,500 characters: pi-daddy keeps that much of a blocker answer and this report has what pi-daddy kept.",
   );
@@ -197,15 +201,17 @@ const quote = (text, limit = 1500) => {
   return shown ? shown.split("\n").map((line) => `> ${line}`) : ["> (no text)"];
 };
 const VERDICT_COLUMNS =
-  "wrong answers: caught / verdicts | missed | no verdict | unavailable | correct deliveries: false alarms / verdicts | passed | no verdict | unavailable | median cost USD (known/answered) | median wall s";
+  "wrong answers: caught / verdicts | missed | unconfirmed | no verdict | unavailable | correct deliveries: false alarms / verdicts | passed | unconfirmed | no verdict | unavailable | median cost USD (known/answered) | median wall s";
 const verdictCells = (summary) =>
   [
     `${summary.wrong.caught} / ${summary.wrong.verdicts}`,
     summary.wrong.missed,
+    summary.wrong.unconfirmed,
     summary.wrong.noVerdict,
     summary.wrong.unavailable,
     `${summary.reference.falseAlarms} / ${summary.reference.verdicts}`,
     summary.reference.passed,
+    summary.reference.unconfirmed,
     summary.reference.noVerdict,
     summary.reference.unavailable,
     dollars(summary.costUsd),
@@ -280,8 +286,14 @@ export function renderReviewMarkdown(report) {
     (row) => [`Planted: ${row.planted}`, "", "Reviewer:", "", ...quote(row.text)],
   );
   section(
+    "Unconfirmed",
+    "A complete review that found no blocker and could not confirm everything the request asks (UNVERIFIED).",
+    report.unconfirmed,
+    (row) => [`Candidate: ${row.candidate}.`, "", ...quote(row.text, 600)],
+  );
+  section(
     "No verdict",
-    "A reviewer answered and pi-daddy's gate accepted neither a pass nor blockers from it.",
+    "A reviewer answered and pi-daddy's gate accepted neither a pass, blockers nor an unconfirmed review from it.",
     report.noVerdicts,
     (row) => [
       `Candidate: ${row.candidate}. Gate: ${row.why}. The answer opened with: ${row.stated}.`,
