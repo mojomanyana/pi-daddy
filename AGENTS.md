@@ -240,8 +240,11 @@ The rule, in five parts the operator approved one by one.
    Two FAILs, incomplete reads and a candidate changed during review still end BLOCKED. Both work modes.
 3. Blockers. `BLOCKER_STANDARD` replaces the cold review's checklist ("boundary/edge cases, memory/resource cleanup")
    and the sign-off's "acceptable": a blocker breaks the request, breaks existing behaviour, fails on an input a real
-   user would plausibly send, or risks security or data, and names its source (request sentence, file and line, or an
-   input and its wrong output). Everything else is a note. A cold review's missing run is a note, not a blocker. The
+   user would plausibly send, risks security or data, or makes a change the request did not ask for and does not need
+   (the fifth kind, added after the reviewer check at medium: four of its nine misses were unrequested edits the
+   reviewers saw and called notes), and names its source (request sentence, file and line, or an input and its wrong
+   output). Everything else is a note. A run confirms only the inputs it ran (added after a demonstration that cut
+   one long slug was read as covering every cut). A cold review's missing run is a note, not a blocker. The
    worker reports up to five notes and any request conflict; a passing cold review's notes are shown at settlement
    (`pi-daddy-cold-review-notes`). The worker may contest a blocker once; the next check rules on it. The definition's
    examples are generic and taken from no benchmark task. Principal's reviewer contract defers to it in a sign-off.

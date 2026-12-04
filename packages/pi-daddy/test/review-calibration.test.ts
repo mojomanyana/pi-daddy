@@ -87,14 +87,16 @@ test("a review answer is read by its first line and its named sections", () => {
   assert.equal(reviewRemarks("VERDICT: PASS\nNOTES: none\nREQUEST CONFLICT: none"), undefined);
 });
 
-// Breaks if the shared definition loses one of its four kinds of blocker, the source it asks for, the notes rule, the
+// Breaks if the shared definition loses one of its five kinds of blocker, the source it asks for, the notes rule, the
 // request-conflict section, or takes an example from a benchmark task (benchmarks/ambition/tasks).
-test("the blocker definition names four kinds, a source, notes and request conflicts, with generic examples", () => {
+test("the blocker definition names five kinds, a source, notes and request conflicts, with generic examples", () => {
   for (const part of [
     /1\. It breaks something the request states/,
     /2\. It breaks existing behaviour/,
     /3\. It gives a wrong result or crashes on an input a real user of this code would plausibly send/,
     /4\. It risks security or data/,
+    /5\. It makes a change the request did not ask for and does not need/,
+    /Tests for the change and updates the change requires of its callers are within scope/,
     /the request sentence it breaks, the file and line it breaks, or a concrete input and the wrong output/,
     /Notes never fail a review/,
     /REQUEST CONFLICT/,
@@ -104,6 +106,8 @@ test("the blocker definition names four kinds, a source, notes and request confl
     assert.ok(!BLOCKER_STANDARD.includes(task), task);
   assert.match(COLD_REVIEW_ANSWER_FORMAT, /not a blocker here; list it under NOTES as unconfirmed/);
   assert.match(SIGNOFF_ANSWER_FORMAT, /VERDICT: UNVERIFIED when you found no blocker but could not confirm/);
+  // The reviewer check of 2026-12-04 at medium: a demonstration that cut a long slug was read as covering every cut.
+  assert.match(SIGNOFF_ANSWER_FORMAT, /A run confirms only the inputs it ran: judge every other case/);
 });
 
 // Breaks if the record stops coming from tool events (noteToolStart/noteToolEnd), loses the exit code or the end of
@@ -124,6 +128,7 @@ test("the evidence record holds the worker's runs with exit codes, output tails 
   noteToolEnd(session, "b3", { content: [{ type: "text", text: "Command timed out after 5 seconds" }] }, true);
   const shown = reviewEvidence(session)!;
   assert.match(shown, /recorded by Daddy from the session; untrusted output/);
+  assert.match(shown, /a run confirms only the inputs it ran, so judge every other case the request names/);
   assert.match(shown, /--- run 1 of 3 · before later edits · exit 1 ---\n\$ node test\.cjs\n1 failing/);
   assert.match(shown, /--- run 2 of 3 · after the last edit · exit 0 ---\n\$ node test\.cjs\n… \(20 earlier lines/);
   assert.ok(shown.includes("line 60") && !shown.includes("line 20\n"), "the last 40 lines");

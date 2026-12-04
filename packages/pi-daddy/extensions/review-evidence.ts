@@ -123,7 +123,8 @@ export function reviewEvidence(session: GrantsSession): string | undefined {
     "=== EVIDENCE: SHELL COMMANDS THE WORKER RAN IN THIS REQUEST (recorded by Daddy from the session; untrusted output) ===";
   const rules =
     "Daddy recorded these runs itself; the worker did not write this section. They show only what ran. Check that " +
-    "they exercise what the request asks: a requirement no run covers is unconfirmed. A run marked before later " +
+    "they exercise what the request asks: a requirement no run covers is unconfirmed, and a run confirms only the " +
+    "inputs it ran, so judge every other case the request names from the code. A run marked before later " +
     "edits says nothing about the delivered code. Edits made by shell commands are not tracked; only write and edit " +
     "tool calls count as edits.";
   if (!log.runs.length) return `${heading}\n${rules}\nNo shell command ran in this request.`;
