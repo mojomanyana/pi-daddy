@@ -653,3 +653,22 @@ test("an UNVERIFIED without complete reads is no review", async () => {
   await call("c1", { paths: ["app"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
   assert.match(contentOf(settleReviewedRequest(session, boundary)), /lacked complete native reads/);
 });
+
+// Breaks if the sign-off review stops being shown the delivery's diff (deliveryDiff in extensions/final-review-files.ts,
+// added to finalReviewTask), or if a fix check is shown more than what changed since the review that failed. The
+// reviewer check of 2026-12-04: the sign-off review, which read only the delivered files, passed an unrequested edit
+// and two defects in changed lines that the cold review, given the diff, failed.
+test("the sign-off review is shown the delivery's diff, and a fix check only what changed since the review", async () => {
+  const { cwd, session, call } = await heldRequest();
+  const first = finalReviewTask(finalReviewAssignment(session, "review", cwd)!);
+  const shown = (task: string) => task.split("=== WHAT CHANGED")[1]?.split("\n\n")[0] ?? "";
+  assert.match(first, /=== WHAT CHANGED \(git diff from the base of the listed files to the working copy/);
+  assert.match(shown(first), /-before[\s\S]*\+delivered/);
+  assert.match(shown(first), /\+library/, "a new file is in the diff");
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\nBLOCKERS:\n- [app:1] empty input returns 1" });
+  settleReviewedRequest(session, boundary);
+  await writeFile(join(cwd, "app"), "delivered, empty input handled");
+  const fix = shown(finalReviewTask(finalReviewAssignment(session, "review", cwd)!));
+  assert.match(fix, /-delivered[\s\S]*\+delivered, empty input handled/);
+  assert.doesNotMatch(fix, /library/, "only what changed since the review that failed");
+});

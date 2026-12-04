@@ -228,7 +228,10 @@ The rule, in five parts the operator approved one by one.
    sign-off assignment (`finalReviewTask`) carry the last five runs within about 4,000 characters, labelled as
    recorded by Daddy and untrusted, with the rule that a requirement no run covers is unconfirmed. They also carry the
    earlier reviews' findings in the request (FAIL or UNVERIFIED only; a pass is no finding) and the rule that a later
-   review does not reverse a finding the worker followed unless the request requires it.
+   review does not reverse a finding the worker followed unless the request requires it. The sign-off assignment
+   also carries the delivery's diff from the base of its file list (`deliveryDiff`, clipped like the cold review's):
+   added after the second reviewer check at medium, in which the sign-off review, reading only the delivered files,
+   passed an unrequested edit and two defects in changed lines that the cold review, given the diff, failed.
 2. Verdicts. A sign-off review's first line is `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIED`, read by
    `reviewVerdict` (`extensions/review-rules.ts`); sections may follow, so a pass can carry notes. A pass that lists
    blockers is no verdict; an UNVERIFIED that lists blockers is a FAIL. A complete UNVERIFIED (every delivered file

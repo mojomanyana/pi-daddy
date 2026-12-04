@@ -488,9 +488,11 @@ test(
       const prompt = asked.prompt.trim();
       const assignment = task.request + FINAL_REVIEW_ASSIGNMENT + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT;
       assert.ok(
-        prompt.startsWith(assignment + "\n\n\n" + listing + "\n\n=== EVIDENCE: "),
+        prompt.startsWith(assignment + "\n\n\n" + listing + "\n\n=== WHAT CHANGED (git diff "),
         prompt.slice(assignment.length - 50, assignment.length + 600),
       );
+      // The delivery's diff, then the worker's run: the reviewer sees what changed, not only the files as they are.
+      assert.match(prompt, /=== WHAT CHANGED[\s\S]*\+\+\+ b\/lib\/estimate\.cjs[\s\S]*\n\n=== EVIDENCE: /);
       assert.match(prompt, /--- run 1 of 1 · after the last edit · exit 0 ---\n\$ node --test && printf/);
       assert.ok(!prompt.includes(DRIVER_CLOSING_MESSAGE));
       assert.doesNotMatch(prompt, /EARLIER REVIEWS IN THIS REQUEST/, "the scripted reviews before it passed: no finding");

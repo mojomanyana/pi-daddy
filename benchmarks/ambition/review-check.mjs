@@ -94,7 +94,7 @@ export const USAGE = `Usage: node benchmarks/ambition/review-check.mjs [options]
   --plan                 print what would be reviewed and stop, starting nothing and reading nothing
   --model PROVIDER/ID    the reviewer's model (default $PI_BENCH_MODEL or ${DEFAULT_MODEL})
   --thinking LEVEL       both review gates' thinking level, through pi-daddy's PI_DADDY_REVIEW_THINKING (default $PI_BENCH_THINKING or ${DEFAULT_THINKING});
-                         (a level pi-daddy does not accept leaves its defaults: high for sign-off, medium for cold)
+                         (a level pi-daddy does not accept leaves its default, medium for both)
   --variants a,b         ${REVIEW_VARIANTS.join(", ")} (default: both)
   --tasks a,b            only these tasks (default: all)
   --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (combines with --tasks)
