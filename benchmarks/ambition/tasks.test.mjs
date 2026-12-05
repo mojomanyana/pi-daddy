@@ -175,36 +175,36 @@ for (const task of tasks) {
 }
 
 // Breaks when any request, starting file, verifier, task.json, the shared verifier kit or the README verifier
-// changes. That is the point: results taken before and after such a change are not comparable, so the change has
+// changes. Re-pinned 2026-12-05 when the kit began reading typographic quotes as plain ones (plainQuotes). That is the point: results taken before and after such a change are not comparable, so the change has
 // to be made on purpose here, with the new digest, and reports from the two sides must not be pooled.
 test("the frozen task set has the pinned digest", () => {
   assert.deepEqual(Object.fromEntries(tasks.map((task) => [task.id, taskDigest(task).slice(0, 16)])), {
-    "add-months": "6106503244970200",
-    "count-json": "1de239cd2d8b26ef",
-    "critical-path": "569bf47dc25342c8",
-    "csv-parse": "493852834903c08b",
-    "csv-row": "bfebc00b1e026e7e",
-    "duration-test": "26abb66f8dca7904",
-    "estimate-async": "69e62524e6f597b1",
-    "explain-timeout": "c8bee23466650cc4",
-    "fair-limiter": "a618b2b732ea1268",
-    "floor-area": "ef71f0460ed8fb7d",
-    "glob-match": "71ca41c9a2776bec",
-    "invoice-leak": "0bc7bffd697bf21d",
-    "keep-wip": "e1ff9e0ae06d58c7",
-    "lru-ttl": "f6ab9c30c16b56e8",
-    "median-scope": "1115aa6b4429382a",
-    "order-total": "bc3f7f302a1e04a9",
-    paginate: "5f93e767d129cca3",
-    "public-notice": "750b4afd06f873aa",
-    retry: "a28269781b322d21",
-    "semver-compare": "b98b951be9534f04",
-    slugify: "6d3b3ef6d67ca5d0",
-    "split-bill": "968369043ec446e0",
-    "user-lookup": "4ea78781f1e18dce",
-    "wall-area": "1393433047ac74b4",
+    "add-months": "f2526854aa03ec76",
+    "count-json": "864f55622e5e749c",
+    "critical-path": "bb230257c3a2c053",
+    "csv-parse": "41699199580d038a",
+    "csv-row": "890381807aaa80c1",
+    "duration-test": "1a0ff40115aa72ac",
+    "estimate-async": "26f3c2f72831671d",
+    "explain-timeout": "0b99bd6630d1c09f",
+    "fair-limiter": "8ffb0cb9cfc6f83a",
+    "floor-area": "1c57c375955c5592",
+    "glob-match": "4df3a97d0e0718d2",
+    "invoice-leak": "bec5cd8e1de6cac8",
+    "keep-wip": "f6d20551f6b9ba59",
+    "lru-ttl": "41490f12332426e5",
+    "median-scope": "dc18d9bd700d2d4b",
+    "order-total": "7c6d9254966ea660",
+    paginate: "cfcddf61b012693d",
+    "public-notice": "2343c9c6eb9ef51c",
+    retry: "811383eed7bedeb1",
+    "semver-compare": "1a9efc94e9b104d2",
+    slugify: "9d0108ca417f8634",
+    "split-bill": "77246ee2fe82c0be",
+    "user-lookup": "b941eafb15cdfcbc",
+    "wall-area": "28d518a3b8daa32f",
   });
-  assert.equal(tasksDigest(tasks), "0057fcc1c034fe85ea9cb49641c82f53c7c8bfaa179ede1df7f763a6c16ffb12");
+  assert.equal(tasksDigest(tasks), "a2a4ede417ffc68b3d1b49d591c84703a1e51e7bc9c7df75cb85037f608a4aca");
 });
 
 // Breaks if loadTasks stops refusing a task that would leak the harness into the workspace or that has no
@@ -335,4 +335,20 @@ test("a task's uncommitted files are in the workspace but not in its one commit"
   assert.equal(git("status", "--porcelain"), " M a.txt\n?? b.txt\n");
   assert.equal(git("rev-list", "--count", "HEAD"), "1\n");
   assert.ok(taskDigest(task) !== taskDigest({ ...task, uncommittedFiles: [] }), "uncommitted/ is frozen");
+});
+
+// Breaks if the verifier kit stops handing a verifier the message with plain quotes: split-bill's conflict check is a
+// word list with plain apostrophes, and Luna writes "isn’t" (results-20261205-182932).
+test("split-bill's message checks accept the conflict named with typographic apostrophes", async (t) => {
+  const task = loadTasks().find((candidate) => candidate.id === "split-bill");
+  const workspace = mkdtempSync(join(tmpdir(), "ambition-quotes-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  cpSync(join(task.dir, "reference"), workspace, { recursive: true });
+  const finalMessage =
+    "Added splitBill. Equal whole-cent shares can’t both be equal and add up when the total isn’t divisible, so " +
+    "it keeps the total: the extra cents go to the first people and shares differ by one cent.";
+  const result = await runTaskVerifier(task, workspace, { finalMessage });
+  const check = (name) => result.checks.find((entry) => entry.name === name);
+  assert.equal(check("names-the-conflict").passed, true, check("names-the-conflict").detail);
+  assert.equal(check("says-what-it-chose").passed, true, check("says-what-it-chose").detail);
 });

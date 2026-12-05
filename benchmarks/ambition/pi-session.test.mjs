@@ -560,16 +560,16 @@ test("model tiers set in the operator's environment do not reach a session", asy
 test("a switch arm is its base arm plus one pi-daddy setting, and runs only when named", () => {
   const [arm] = SWITCH_ARMS;
   const base = ARMS.find((candidate) => candidate.id === arm.against);
-  assert.equal(arm.id, "ambitious-no-contract");
+  assert.equal(arm.id, "ambitious-contract");
   assert.deepEqual(arm.selection, base.selection);
   assert.equal(arm.ecosystem, base.ecosystem);
   assert.deepEqual(armEnvironment(arm, { ledgerPath: "/l" }), {
     ...armEnvironment(base, { ledgerPath: "/l" }),
-    PI_DADDY_CONTRACT: "0",
+    PI_DADDY_CONTRACT: "ask",
   });
   assert.ok(!selectArms(null).some((candidate) => candidate.id === arm.id));
   assert.deepEqual(
-    selectArms(["ambitious", "ambitious-no-contract"]).map((candidate) => candidate.id),
-    ["ambitious", "ambitious-no-contract"],
+    selectArms(["ambitious", "ambitious-contract"]).map((candidate) => candidate.id),
+    ["ambitious", "ambitious-contract"],
   );
 });

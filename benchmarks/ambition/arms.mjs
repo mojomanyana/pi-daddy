@@ -41,14 +41,15 @@ export const STRONG_REVIEW_ARMS = [strongReview("standard"), strongReview("ambit
 /**
  * Switch arms: a base arm with one pi-daddy switch set in its environment, to measure that switch against the base
  * arm in the same run (paired by task and repetition in the report). They run only when named in --arms.
- *   ambitious-no-contract  PI_DADDY_CONTRACT=0: no `Done when:` ask, record or review rule (decision 2026-12-05).
+ *   ambitious-contract  PI_DADDY_CONTRACT=ask: the worker is asked for a `Done when:` list that both reviews judge.
+ *                       Off by default since the 2026-12-05 run (pi-daddy's AGENTS.md); this arm measures it again.
  */
 const switched = (baseId, suffix, label, env) => {
   const base = ARMS.find((arm) => arm.id === baseId);
   return { ...base, id: `${base.id}-${suffix}`, label: `${base.label}; ${label}`, env, against: base.id };
 };
 export const SWITCH_ARMS = [
-  switched("ambitious", "no-contract", "without the request contract", { PI_DADDY_CONTRACT: "0" }),
+  switched("ambitious", "contract", "the worker asked for a Done when list", { PI_DADDY_CONTRACT: "ask" }),
 ];
 /** Every arm a run could name, with or without a strong model. */
 export const ALL_ARMS = [...ARMS, ...STRONG_REVIEW_ARMS, ...SWITCH_ARMS];
