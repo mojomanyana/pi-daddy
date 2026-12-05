@@ -1,5 +1,29 @@
 # Changelog — pi-daddy
 
+## 1.6.0 - 2026-12-05
+
+- One review budget per user request, in Standard and Ambitious. Review rounds follow the stated size (Ambitious: none at small, one at medium, two at large). Standard gives a delivered change one independent check: the final sign-off review, armed when a completed request changed two or more files or 60 or more lines since the request began. A request that itself asks for a review gets one round at any size. After a passing sign-off, a later change gets a check of only what changed.
+
+- Both reviews, the automatic cold review and the sign-off, share one definition of a blocker. It breaks what the request states, breaks existing behaviour, fails on an input a real user would plausibly send, risks security or data, or changes something the request did not ask for and does not need. Each blocker names its source. Anything else is a note, reported to the user and never failing a review; a passing cold review's notes are shown when the request settles. The worker may contest a blocker once.
+
+- Both reviews see the shell commands the worker ran in the request, recorded by Daddy with exit code and the end of the output, and the findings of earlier reviews, which a later review may not reverse unless the request requires it. The sign-off review also sees the delivery's diff.
+
+- A sign-off review answers PASS, FAIL or UNVERIFIED. The first complete UNVERIFIED sends the worker back to run what confirms the listed items and adds one sign-off review for that round; a second settles the request as reviewed and unconfirmed (`pi-daddy-final-review-unconfirmed`, exit status unchanged) instead of BLOCKED.
+
+- `delegation.reviewThinking` in `ecosystem.json`, or `PI_DADDY_REVIEW_THINKING`, sets both reviews' thinking level. The default is medium; the cold review used to answer at low.
+
+- A cold review that cannot finish is recorded (`pi-daddy-cold-review-unavailable`, a stderr line in print mode) instead of being dropped, waits up to 120 s (`delegation.reviewTimeoutSec`), and is not a review round.
+
+- A sign-off call refused before a review child starts (a tools list, a reused operation ID) no longer uses up a sign-off review; the hold spells the call out argument by argument.
+
+- A request whose only reply states its size and a plan, with no tool run, is sent on once instead of settling.
+
+- A session socket whose path would exceed the platform limit is placed in a private short directory under `/tmp`, so a long `TMPDIR` no longer makes Auto mode unavailable.
+
+- Measured on the ambition benchmark with `openai-codex/gpt-6-luna` at medium thinking (228 sessions): Standard 67/76 and Ambitious 69/76 against plain Pi's 67/76. Correct work ending BLOCKED in Standard fell from 15 to 3 sessions, and Standard's cost per run fell by about 14 percent. In the reviewer check (2 repetitions), the sign-off review caught 43 of 46 planted wrong answers and the cold review 42 of 46; the cold review failed 13 of 44 correct deliveries.
+
+- Not covered: the cold review still fails some correct work on edge cases no request names; split-bill, where the request contradicts itself, is still missed by every arm.
+
 ## 1.5.0 - 2026-12-01
 
 - Model calls pi-daddy makes itself now record their usage in the session file. The automatic cold review, escalation reviews, `quick_review`, a tournament's judge and each candidate, the harvest classifier, routing-classifier predictions and the dashboard's classifier test append `pi-daddy:model-usage:v1` custom session entries: a `started` entry before the request, a `call` entry with Pi's reported usage and the answering model (or `usageUnavailable`: `not-reported`, `call-failed`, `stopped`), and a `tool` entry when a metered tool's execution ends. The governance ledger and its contract are unchanged.
