@@ -1,5 +1,21 @@
 # Changelog — pi-daddy
 
+## 1.7.0 - 2026-12-06
+
+- Every request of the owning session ends with a health line: model calls, Daddy's own calls, time, recorded cost (`at least` or `cost unknown` when a price is missing), delegations, reviews run, refused or unable to finish, and the sign-off outcome. It is saved as a `pi-daddy-request-health` entry and shown on the web dashboard's Request health card (the last five, read back on resume). The chat, and stderr in plain print mode, show it only when something is off: a review that could not finish, BLOCKED or unconfirmed, two or more refused calls, a plan sent on, two or more verify reminders, five or more failed tool calls, or a contract line not met.
+
+- A `Done when:` list in the request is its contract, in either mode. Daddy records it (`pi-daddy-contract`), both reviews judge the delivery against it, a complete sign-off marks each line MET, NOT MET or UNCONFIRMED, and a NOT MET line counts as a blocker. `PI_DADDY_CONTRACT=ask` also asks an Ambitious worker for its own list at medium or large size; that is off by default, because in its first measurement passes fell from 18 to 16 of 24 and a reviewer checking the worker's own lines signed off work that missed a requirement they left out. `PI_DADDY_CONTRACT=0` turns the contract off.
+
+- The owning session is offered `delegate_chain` and `delegate_describe` only when asked for: named in Pi's `--tools` list or in `PI_DADDY_OFFER_TOOLS`, switched on in the dashboard (the chain), or with `PI_DADDY_REQUIRE_DESCRIBE=1` (the describe). In 282 benchmark sessions the chain was never called and every describe was an extra call before a `delegate` that binds its definition anyway. Child sessions keep what their grant activates.
+
+- A request whose only reply is its size line, with no tool run, is sent on once, like one that only announced a plan.
+
+- A passing automatic review's notes wait while another extension's settle hook has continued the request.
+
+- Benchmark: a switch arm (`ambitious-contract`), the contract and health line per arm, a by-task table, and scoring that reads typographic quotes as plain ones. That last fix changes every task digest: split-bill had been failing messages that wrote "isn’t possible", and rescored it goes from 0 to 2 of 4 in the reviewed Ambitious arms of the last two runs.
+
+- Measured with `openai-codex/gpt-6-luna` at medium on the complex tier and split-bill (96 sessions, before the contract default changed): plain Pi 16/24, Ambitious 18/24 without the worker's list, Ambitious with reviews on `gpt-5.6-sol` 18/24 at about 20 times the cost. split-bill rescored: plain 1/4, Ambitious 2/4, with Sol reviews 3/4.
+
 ## 1.6.0 - 2026-12-05
 
 - One review budget per user request, in Standard and Ambitious. Review rounds follow the stated size (Ambitious: none at small, one at medium, two at large). Standard gives a delivered change one independent check: the final sign-off review, armed when a completed request changed two or more files or 60 or more lines since the request began. A request that itself asks for a review gets one round at any size. After a passing sign-off, a later change gets a check of only what changed.
