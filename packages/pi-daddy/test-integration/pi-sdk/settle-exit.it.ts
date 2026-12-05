@@ -125,9 +125,26 @@ test("a request whose final review is blocked by provider errors settles and the
   // The cold review that met the provider error says so in the session (decision 2026-12-02), not only in a UI.
   assert.deepEqual(
     appended.filter((type) => type !== "pi-daddy:model-usage:v1"),
-    ["pi-daddy-cold-review-unavailable", "pi-daddy-final-review", "pi-daddy-final-review-blocked"],
+    [
+      "pi-daddy-cold-review-unavailable",
+      "pi-daddy-final-review",
+      "pi-daddy-final-review-blocked",
+      "pi-daddy-request-health",
+    ],
     stderr,
   );
+  // The request's health line comes after the request settled and, since something was off, reaches the chat as a
+  // shown message (decision 2026-12-05).
+  const health = events.find((event) => event.entry?.customType === "pi-daddy-request-health").entry.data;
+  assert.equal(health.outcome, "blocked");
+  assert.equal(health.reviews.unavailable, 1);
+  assert.deepEqual(health.flags, ["1 review could not finish and ran no check", "the delivery settled BLOCKED"]);
+  const flag = events.find(
+    (event) => event.type === "message_end" && event.message?.customType === "pi-daddy-request-health-flag",
+  );
+  assert.equal(flag?.message.content, `Request health: ${health.line}\nCheck: ${health.flags.join("; ")}.`);
+  // JSON mode carries it as typed events; only plain print mode, which shows no custom message, repeats it on stderr.
+  assert.ok(!stderr.includes("Request health:"), stderr);
   const unavailable = events.find((event) => event.entry?.customType === "pi-daddy-cold-review-unavailable");
   assert.equal(unavailable.entry.data.reason, "provider-error");
   assert.equal(

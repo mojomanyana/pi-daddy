@@ -4,7 +4,9 @@ import {
   noteReviewRequest,
   recordColdReviewBlocker,
   settleReviewedRequest,
+  signoffReviewsRun,
 } from "./final-review.ts";
+import { recordRequestHealth, requestHealth } from "./request-health.ts";
 /** Session-owned optional guidance. Selection is operator input, never a model tool or memory inference. */
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -279,6 +281,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let sentOnForRequest = false;
   // A passing cold review's notes and request conflict, shown when the request settles (decision 2026-12-04).
   let pendingRemarks: string | undefined;
+  // Where and when the owning parent's request began, for its health line (request-health.ts, 2026-12-05).
+  let requestStart: { index: number; at: number } | undefined;
   // Per-request review budget (either mode) and Ambitious child bound, by the size the model or prompt stated.
   const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
@@ -404,6 +408,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     // What this request runs, for both reviews; only the owning parent keeps a record (decision 2026-12-04).
     beginReviewEvidence(session);
     pendingRemarks = undefined;
+    const owning = session.depth === 0 && !session.ownExecutionId;
+    requestStart = owning ? { index: ctx?.sessionManager?.getBranch?.()?.length ?? 0, at: Date.now() } : undefined;
     // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
     budget.begin(lastPrompt, lastPrompt ? typed : undefined);
     typed = undefined;
@@ -619,8 +625,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   pi.on("agent_before_settle", async (event, ctx) => {
     let decision =
       sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
-    // A passing cold review's notes reach the user when the request settles, not while it continues.
-    if (pendingRemarks && !decision?.continue) {
+    // A passing cold review's notes reach the user when the request settles, not while it continues (also when an
+    // earlier extension's settle hook continued it).
+    if (pendingRemarks && !(decision?.continue ?? event?.continue)) {
       const notes = {
         type: "custom_message",
         customType: COLD_REVIEW_NOTES_MESSAGE,
@@ -657,7 +664,14 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     return decision;
   });
 
-  pi.on("agent_settled", () => {
+  pi.on("agent_settled", (event, ctx) => {
+    // Recorded once the request is over, whichever extension's settle hook spoke last (decision 2026-12-05).
+    if (requestStart) {
+      const entries = ctx?.sessionManager?.getBranch?.()?.slice(requestStart.index) ?? [];
+      const health = requestHealth(entries, Date.now() - requestStart.at, signoffReviewsRun(session));
+      recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
+    }
+    requestStart = undefined;
     forgetReviewedRequest(session);
     forgetRequestSnapshot(session);
     forgetReviewEvidence(session);

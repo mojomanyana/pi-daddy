@@ -219,6 +219,35 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-05 — Every request of the owning parent ends with a health line; the chat sees it only when something is off
+
+The rule: when a request of the owning parent has settled (`agent_settled`), `extensions/request-health.ts` computes
+one line from the session entries written since the request began: the session's model calls and their recorded
+cost, the calls Daddy made outside any tool (the cold review), delegations, reviews run (the sign-off calls the gate
+counted, `signoffReviewsRun`), refused by Daddy's limits (a tool error whose text starts `<tool> did not run:`) or
+unable to finish, cold-review blockers, the sign-off outcome, plans sent on, Principal's verify reminders and failed
+tool calls. Cost is read as `benchmarks/ambition/observe.mjs` reads it: a zero without the provider's own figure is no
+price, a delegation result without usage spent an unknown amount, and the line then says `at least $…` or
+`cost unknown`. The line is always recorded (`pi-daddy-request-health`, with the counts) and sent to the web
+dashboard's **Request health** card, which reads the last five back from the branch on a session start or tree move.
+It reaches the chat as a shown `pi-daddy-request-health-flag` message, and stderr in print mode, only when flagged:
+a review unavailable, BLOCKED, unconfirmed, two or more refusals, a plan sent on, two or more verify reminders, five
+or more failed tool calls. A stopped request is recorded with `aborted` and never flagged. Child sessions record
+nothing; their parent's delegation results carry their cost. The line decides nothing.
+Why `agent_settled` and not the settle hook: Principal's verify reminder is another extension's `agent_before_settle`
+hook and can continue a request after Daddy's hook has let it settle, in either load order. A line written at the
+settle boundary would then be early and miss the rest. The same applies to a passing cold review's notes, which now
+wait while an earlier hook has continued the request (`event.continue`).
+What forced it: every failure found in December was silent until someone read session files after a benchmark — the
+cold review timing out in five of five sessions, a sign-off attempt spent on a refused call, a request ending after
+its first reply. The records existed; nothing summarised them. Pinned by `test/request-health.test.ts` (counting,
+the cost rule, the flags and thresholds, recording, the dashboard feed, the wiring at `agent_settled`, the sign-off
+count read before the request's review state is cleared), `test/review-calibration.test.ts` (notes wait while
+another hook continues) and `test-integration/pi-sdk/settle-exit.it.ts` (a real Pi CLI: the record follows the
+BLOCKED verdict, and the shown message carries the line and the flags). Not established: that the thresholds separate trouble from ordinary requests on live runs
+(chosen from the December sessions, not measured), or that the chat message is useful rather than noise; the
+dashboard card and the entry are the main record.
+
 ### 2026-12-05 — The owning parent is offered `delegate_chain` and `delegate_describe` only when asked for
 
 The rule: `extensions/delegation-activation.ts` leaves `delegate_chain` and `delegate_describe` out of the owning

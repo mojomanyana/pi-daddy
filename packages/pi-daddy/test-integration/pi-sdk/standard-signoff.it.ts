@@ -112,7 +112,12 @@ async function standard(script: (index: number, write: (file: string, body: stri
         });
     },
   });
-  const custom = () => f.manager.getEntries().map((entry) => (entry as { customType?: string }).customType);
+  // The health line and its chat message follow the verdict once the request settled (decision 2026-12-05).
+  const custom = () =>
+    f.manager
+      .getEntries()
+      .map((entry) => (entry as { customType?: string }).customType)
+      .filter((type) => !type?.startsWith("pi-daddy-request-health"));
   return {
     f,
     ran,

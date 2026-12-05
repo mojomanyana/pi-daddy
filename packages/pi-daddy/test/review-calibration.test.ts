@@ -276,14 +276,16 @@ async function coldGate(t: test.TestContext, answer: string) {
     isError: false,
   });
   const settle = () => hooks.get("agent_before_settle")!({ outcome: "completed", entries: [] }, ctx);
+  // Another extension's settle hook (Principal's verify reminder) ran first and continued the request.
+  const continued = () => hooks.get("agent_before_settle")!({ outcome: "completed", entries: [], continue: true }, ctx);
   const decision = await settle();
-  return { decision, asked, settle };
+  return { decision, asked, settle, continued };
 }
 
 // Breaks if the cold review's prompt loses the blocker definition, its answer format or the worker's runs, goes back
 // to answering at low reasoning, or if a passing review's notes stop reaching the user when the request settles.
 test("the cold review is asked by the definition with the worker's runs; a pass shows its notes at settle", async (t) => {
-  const { decision, asked, settle } = await coldGate(
+  const { decision, asked, settle, continued } = await coldGate(
     t,
     "VERDICT: PASS\nBLOCKERS: none\nNOTES:\n- a far larger file is not handled\nREQUEST CONFLICT: none",
   );
@@ -295,6 +297,11 @@ test("the cold review is asked by the definition with the worker's runs; a pass 
   // The review armed Ambitious's sign-off: the request continues, and the notes wait for it to settle.
   assert.equal(decision.continue, true);
   assert.ok(!decision.entries.some((entry: any) => entry.customType === COLD_REVIEW_NOTES_MESSAGE));
+  const elsewhere = await continued();
+  assert.ok(
+    !(elsewhere?.entries ?? []).some((entry: any) => entry.customType === COLD_REVIEW_NOTES_MESSAGE),
+    "a request another hook continued has not settled",
+  );
   let final = decision;
   for (let i = 0; i < 4 && final.continue; i++) final = await settle();
   assert.equal(final.entries.at(-1).customType, FINAL_REVIEW_BLOCKED_MESSAGE, "the verdict stays last");

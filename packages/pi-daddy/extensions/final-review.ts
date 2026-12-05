@@ -225,6 +225,10 @@ export function releaseSignoffClaim(session: GrantsSession, callId: string, told
 export function unlaunchedSignoffRefusal(session: GrantsSession): string | undefined {
   return requests.get(session)?.lastUnlaunched;
 }
+/** Sign-off review calls of the current request that launched a review or answered (the request's health line). */
+export function signoffReviewsRun(session: GrantsSession): number {
+  return requests.get(session)?.signoffCalls ?? 0;
+}
 /** Whether a sign-off review of the current request passed (later changes get a check of only what changed). */
 export function signoffPassed(session: GrantsSession): boolean {
   return Boolean(requests.get(session)?.passed);
