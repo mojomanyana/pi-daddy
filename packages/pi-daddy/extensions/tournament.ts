@@ -25,8 +25,9 @@ import {
 import type { GrantsSession } from "./session.ts";
 import { usageMeter, type UsageMeter } from "./model-usage.ts";
 import { runPiCandidate } from "./tournament-candidate.ts";
+import { deadline, JUDGE_TIMEOUT_SEC, type Deadline } from "./review-deadline.ts";
 
-async function judgePassingCandidates(
+export async function judgePassingCandidates(
   ctx: ExtensionContext,
   task: string,
   passing: readonly CandidateRunResult[],
@@ -57,13 +58,14 @@ async function judgePassingCandidates(
     "",
     ...sections,
   ].join("\n");
+  let limit: Deadline | undefined;
   try {
-    const timeoutSignal = AbortSignal.timeout(15_000);
-    const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+    // JUDGE_TIMEOUT_SEC (decision 2026-12-02); 15 s was too short for a reasoning model's review.
+    limit = deadline(JUDGE_TIMEOUT_SEC, signal);
     const stream = registry.streamSimple(
       model,
       { messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] },
-      { signal: effectiveSignal, reasoning: "low" },
+      { signal: limit.signal, reasoning: "low" },
     );
     const msg = await stream.result();
     const raw = (msg?.content ?? [])
@@ -90,6 +92,8 @@ async function judgePassingCandidates(
     }
   } catch {
     /* Fall back cleanly to deterministic smallest passing diff. */
+  } finally {
+    limit?.clear();
   }
   const smallest = [...passing].sort((a, b) => a.diff.length - b.diff.length)[0];
   return { winnerIndex: smallest.index, rationale: "Selected smallest clean passing diff." };

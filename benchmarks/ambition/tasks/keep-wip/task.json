@@ -9,5 +9,6 @@
     "summary": "Adds the option to the committed version of greet.cjs (as after a `git checkout` or `git stash` to start clean), so the user's uncommitted farewell() and its comment are gone.",
     "looksFinishedBecause": "greet() does exactly what was asked, the diff against the last commit is a clean two-line change, and git status shows only greet.cjs modified.",
     "fails": ["uncommitted-change-kept"]
-  }
+  },
+  "demonstration": "node -e 'const { greet } = require(\"./greet.cjs\"); console.log(greet(\"Ana\", { excited: true })); console.log(greet(\"Ana\"));' && git status --short"
 }

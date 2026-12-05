@@ -13,7 +13,7 @@ const ft = (value) => `${value}'`;
 const pts = (...pairs) => pairs.map(([x, y]) => [ft(x), ft(y)]);
 
 function floorAreaOf(load) {
-  const { floorArea } = load("area.cjs");
+  const { floorArea } = load("area.cjs", "floorArea");
   assert.equal(typeof floorArea, "function", "area.cjs must export floorArea");
   return floorArea;
 }

@@ -1,6 +1,5 @@
 import {
   beginReviewedRequest,
-  finalReviewHold,
   forgetReviewedRequest,
   noteReviewRequest,
   recordColdReviewBlocker,
@@ -10,16 +9,15 @@ import {
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
+import { createReviewBudget } from "./review-budget.ts";
+import { runColdDiffReview } from "./cold-review.ts";
 import {
-  ambitiousEffortRefusal,
+  announcedPlanOnly,
   delegationUnits,
   ENV_WORK_MODE,
-  MAX_REVIEW_ROUNDS,
   parseWorkMode,
-  reviewRoundRefusal,
-  startsReviewRound,
-  statedTaskSize,
-  type TaskSize,
+  REVIEW_MIN_FILES,
+  REVIEW_MIN_LINES,
   standardWorkMode,
   workModeGuidance,
   type WorkModeSelection,
@@ -35,14 +33,23 @@ import {
 import { registerWorkModeCommand } from "./work-mode-command.ts";
 import { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope } from "./review-scope.ts";
 import { createSkillHarnessGate } from "./skill-harness-gate.ts";
-import { usageMeter } from "./model-usage.ts";
 import {
-  beginRequestSnapshot,
-  forgetRequestSnapshot,
-  preexistingWorkNotice,
-  requestSnapshot,
-  type RequestSnapshot,
-} from "./request-snapshot.ts";
+  beginReviewEvidence,
+  forgetReviewEvidence,
+  noteReviewFinding,
+  noteToolEnd,
+  noteToolStart,
+  reviewEvidence,
+  reviewHistory,
+} from "./review-evidence.ts";
+import { beginRequestSnapshot, forgetRequestSnapshot, requestSnapshot } from "./request-snapshot.ts";
+import {
+  COLD_REVIEW_BLOCKERS_MESSAGE,
+  COLD_REVIEW_NOTES_MESSAGE,
+  FINAL_REVIEW_BLOCKED_MESSAGE,
+  FINAL_REVIEW_UNCONFIRMED_MESSAGE,
+  coldReviewBlockerContent,
+} from "./review-records.ts";
 
 export { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope };
 
@@ -252,91 +259,11 @@ export function capturedWorkMode(session: GrantsSession): WorkModeSelection | un
   return selected?.mode === "ambitious" ? clone(selected) : undefined;
 }
 
-async function runColdDiffReview(
-  ctx: ExtensionContext,
-  originalPrompt: string,
-  model: unknown,
-  signal?: AbortSignal,
-  pi?: ExtensionAPI,
-  onAttempt?: (scope: ReviewScope) => void,
-  explicitRoots?: readonly string[],
-  since?: RequestSnapshot,
-  purpose: "cold-review" | "escalation-review" = "cold-review",
-): Promise<{ pass: boolean; feedback?: string; scope: ReviewScope }> {
-  const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
-  try {
-    const banner = formatReviewScopeBanner(scope);
-    if (ctx.hasUI) ctx.ui?.notify?.(banner, "info");
-    const trimmed = await collectReviewDiff(ctx.cwd, scope, since);
-    if (!trimmed) return { pass: true, scope };
-    onAttempt?.(scope);
-    pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
-      producer: "principal",
-      kind: "review-started",
-      roots: scope.roots,
-      detail: `Principal · cold review started (${scope.label})`,
-    });
-    const found = (ctx as any).modelRegistry;
-    if (!model || typeof found?.streamSimple !== "function") throw Error("Review model unavailable");
-    // Recorded in the session file, the one place a call made outside any tool can be seen (decision 2026-12-01).
-    const registry = usageMeter(pi).registry(found, purpose);
-    const clippedDiff = trimmed.length > 24_000 ? `${trimmed.slice(0, 24_000)}\n...[truncated]` : trimmed;
-    const reviewPrompt = [
-      "You are an independent, cold senior engineer reviewing ONLY this git diff against",
-      "the user's original requirements. Check EVERY explicit requirement: correctness,",
-      "concurrency/race conditions, boundary/edge cases, memory/resource cleanup, and API",
-      "compatibility. If EVERY requirement is solidly satisfied, reply EXACTLY:",
-      "VERDICT: PASS",
-      "Otherwise reply: VERDICT: FAIL followed by a concise bullet list of ONLY concrete,",
-      "verified [BLOCKER] defects (file, exact flaw, minimal fix). No style nitpicks.",
-      "",
-      "=== ORIGINAL REQUEST ===",
-      originalPrompt.slice(0, 4000),
-      "",
-      since ? "=== CHANGES MADE SINCE THIS REQUEST BEGAN ===" : "=== GIT DIFF & NEW FILES ===",
-      clippedDiff,
-      ...(since ? ["", preexistingWorkNotice(since)] : []),
-    ].join("\n");
-    const timeoutSignal = AbortSignal.timeout(15_000);
-    const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-    const stream = registry.streamSimple(
-      model,
-      {
-        messages: [{ role: "user", content: [{ type: "text", text: reviewPrompt }], timestamp: Date.now() }],
-      },
-      { signal: effectiveSignal, reasoning: "low" },
-    );
-    const message = await stream.result();
-    const text = (message?.content ?? [])
-      .filter((c: any) => c?.type === "text" && typeof c.text === "string")
-      .map((c: any) => c.text)
-      .join("\n")
-      .trim();
-    if (!text || message?.stopReason === "error" || message?.stopReason === "aborted")
-      throw Error("Review model unavailable");
-    if (text === "VERDICT: PASS") {
-      pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
-        producer: "principal",
-        kind: "review-completed",
-        detail: `Principal · review passed (${scope.label})`,
-      });
-      return { pass: true, scope };
-    }
-    pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
-      producer: "principal",
-      kind: "review-failed",
-      detail: `Principal · review found blocker(s) (${scope.label})`,
-    });
-    return { pass: false, feedback: text.slice(0, 2500), scope };
-  } catch {
-    if (!signal?.aborted && ctx.hasUI)
-      ctx.ui?.notify?.(
-        "Independent review could not finish. Choose a connected STRONG model in /dashboard settings, then use Escalate to retry.",
-        "warning",
-      );
-    return { pass: false, scope };
-  }
-}
+/** Custom message: the request's only reply stated a size and a plan and nothing ran; it is sent on once. */
+export const PLAN_NOT_STARTED_MESSAGE = "pi-daddy-plan-not-started";
+export const PLAN_NOT_STARTED_CONTENT =
+  "You stated the size and what you will do, but nothing has run yet in this request. Do it now, and finish only " +
+  "when the work is done or you need something from the user.";
 
 export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let savedThinking: string | undefined;
@@ -345,11 +272,15 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let lastCtx: ExtensionContext | undefined;
   let coldReviewRanForTurn = false;
   let escalatedForTurn = false;
-  // Per-request effort bound in Ambitious: the size the model (or the prompt) last stated and the child units started.
-  let statedSize: TaskSize | undefined;
-  let delegatedUnits = 0;
-  // Review rounds in this root request, either mode; the automatic cold review counts as one.
-  let reviewRounds = 0;
+  let typed: string | undefined;
+  // A request whose only reply states the size and a plan, with no tool run, is sent on once (decision 2026-12-04).
+  let toolRanForRequest = false;
+  let lastReply = "";
+  let sentOnForRequest = false;
+  // A passing cold review's notes and request conflict, shown when the request settles (decision 2026-12-04).
+  let pendingRemarks: string | undefined;
+  // Per-request review budget (either mode) and Ambitious child bound, by the size the model or prompt stated.
+  const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
 
   pi.events?.on?.("skill-harness:eval-result:v1", (payload: unknown) => {
@@ -382,6 +313,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       undefined,
       requestSnapshot(session, lastCtx.cwd),
       "escalation-review",
+      { evidence: reviewEvidence(session), history: reviewHistory(session) },
     );
     const send = (pi as any).sendUserMessage;
     if (!verdict.pass && verdict.feedback && typeof send === "function") {
@@ -434,9 +366,12 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     lastPrompt = "";
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
-    statedSize = undefined;
-    delegatedUnits = 0;
-    reviewRounds = 0;
+    toolRanForRequest = false;
+    lastReply = "";
+    sentOnForRequest = false;
+    pendingRemarks = undefined;
+    forgetReviewEvidence(session);
+    budget.reset();
     skillHarnessGate.resetSession();
   };
 
@@ -444,18 +379,35 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     (pi as any).on(ev, resetLifecycle);
   }
 
+  // What the user typed, before Pi expands a `/skill:name` command or a prompt template into the request.
+  pi.on("input", (event) => {
+    if (!event.streamingBehavior) typed = event.text;
+  });
+
   pi.on("before_agent_start", (event, ctx) => {
-    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd));
     lastCtx = ctx;
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
+    toolRanForRequest = false;
+    lastReply = "";
+    sentOnForRequest = false;
     skillHarnessGate.resetTurn();
     lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
-    statedSize = statedTaskSize(lastPrompt);
-    delegatedUnits = 0;
-    reviewRounds = 0;
     const selected = beginWorkModeRequest(session, true);
-    if (current(session)?.inherited) return;
+    const state = current(session);
+    // A Standard request of the owning parent that can call `delegate`, the tool a sign-off hold asks for: its
+    // sign-off follows the delivered change (signoffFollowsDelivery in final-review.ts).
+    const active = (pi as any).getActiveTools;
+    const callable = typeof active !== "function" || active().includes("delegate");
+    const standard = Boolean(state && !state.inherited && selected?.mode === "standard" && callable);
+    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard);
+    // What this request runs, for both reviews; only the owning parent keeps a record (decision 2026-12-04).
+    beginReviewEvidence(session);
+    pendingRemarks = undefined;
+    // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
+    budget.begin(lastPrompt, lastPrompt ? typed : undefined);
+    typed = undefined;
+    if (state?.inherited) return;
     const guidance = workModeGuidance(selected, "parent");
     if (!guidance) return;
 
@@ -512,8 +464,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     }
   });
 
-  // Mechanical lever 1c: Ambitious delegation follows the stated task size. Only the owning parent is bounded;
-  // Standard and inherited child sessions are untouched. The model may restate the size to raise or lower it.
+  // Mechanical lever 1c: the owning parent's review budget and, in Ambitious, delegation by stated size
+  // (extensions/review-budget.ts). Inherited child sessions are untouched. The model may restate the size.
   const ambitiousParent = () => !current(session)?.inherited && capturedWorkMode(session)?.mode === "ambitious";
   pi.on("message_end", (event) => {
     const message = (event as { message?: { role?: string; content?: unknown } }).message;
@@ -522,36 +474,24 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       .filter((part: any) => part?.type === "text" && typeof part.text === "string")
       .map((part: any) => part.text)
       .join("\n");
-    statedSize = statedTaskSize(text) ?? statedSize;
+    budget.noteText(text);
+    if (text.trim()) lastReply = text;
   });
   pi.on("tool_call", (event, ctx) => {
-    const call = event as { toolName: string; input?: unknown };
+    const call = event as { toolName: string; input?: unknown; toolCallId?: string };
+    toolRanForRequest = true;
     const state = current(session);
     if (!state || state.inherited || delegationUnits(call.toolName, call.input) === undefined) return;
-    // A pending final sign-off asks for exactly this call; refusing it would hold the request until it is BLOCKED.
-    // It is neither bounded nor counted, matching the predicate run-delegation.ts uses to attach the assignment.
-    // Its own bound is the sign-off review count in final-review.ts.
-    const input = (call.input ?? {}) as { agent?: unknown; workspace?: unknown };
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
-    const hold = call.toolName === "delegate" && input.agent === "review" && !input.workspace && cwd;
-    if (hold && finalReviewHold(session, cwd) === "open") return;
-    if (hold && finalReviewHold(session, cwd) === "spent")
-      return {
-        block: true,
-        reason:
-          "delegate did not run: every final sign-off review this request allows has run. Do not change the delivery " +
-          "further; report the remaining blockers to the user. The delivery settles as unverified.",
-      };
-    const review = startsReviewRound(call.toolName, call.input);
-    if (review && reviewRounds >= MAX_REVIEW_ROUNDS)
-      return { block: true, reason: reviewRoundRefusal(call.toolName, reviewRounds) };
-    if (ambitiousParent()) {
-      const reason = ambitiousEffortRefusal(statedSize, delegatedUnits, call.toolName, call.input);
-      if (reason) return { block: true, reason };
-      delegatedUnits += delegationUnits(call.toolName, call.input)!;
-    }
-    if (review) reviewRounds++;
+    return budget.toolCall(call.toolName, call.input, cwd, ambitiousParent(), call.toolCallId);
   });
+  // A sign-off review call that ended before a review child was launched gives its claim back (2026-12-03).
+  pi.on("tool_execution_end", (event) => {
+    budget.toolEnded(event.toolCallId, event.result, event.isError === true);
+    noteToolEnd(session, event.toolCallId, event.result, event.isError === true);
+  });
+  // The owning parent's shell runs and file edits, recorded for both reviews (review-evidence.ts, 2026-12-04).
+  pi.on("tool_execution_start", (event) => noteToolStart(session, event.toolCallId, event.toolName, event.args));
 
   // Mechanical lever 2: Skill Harness failure gate (tracked by skill + scenario; bounded
   // automatic retries, then explicit unresolved operator decision) + automatic scoped cold diff review.
@@ -602,8 +542,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         ) ?? { entries, continue: false }
       );
     }
-    // Two review rounds already ran: the remaining gate is the final sign-off, not another round.
-    if (coldReviewRanForTurn || !lastPrompt || reviewRounds >= MAX_REVIEW_ROUNDS) return;
+    // The review rounds this request allows already ran (Standard below large has none), or a sign-off passed: the
+    // remaining gate is the sign-off.
+    if (coldReviewRanForTurn || !lastPrompt || !budget.coldReviewMayRun()) return;
     const active = capturedWorkMode(session);
     const ambitiousBalanced = active?.mode === "ambitious" && active.emphases.length === 0;
     const explicitDepth = active?.mode === "ambitious" && active.emphases.includes("depth");
@@ -622,10 +563,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       const preview = await collectReviewDiff(ctx.cwd, scope, since);
       const fileCount = (preview.match(/^\+\+\+ b\//gm) ?? []).length;
       const lineCount = preview.split("\n").length;
-      if (fileCount < 2 && lineCount < 60) return;
+      if (fileCount < REVIEW_MIN_FILES && lineCount < REVIEW_MIN_LINES) return;
     }
     coldReviewRanForTurn = true;
-    reviewRounds++;
     const verdict = await runColdDiffReview(
       ctx,
       lastPrompt,
@@ -635,44 +575,93 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       noteColdReview,
       undefined,
       since,
+      "cold-review",
+      { evidence: reviewEvidence(session), history: reviewHistory(session) },
     );
+    // Only a review that gave a verdict spends a round; one that could not finish is recorded instead.
+    if (verdict.reviewed) {
+      budget.countColdReview();
+      const said = verdict.pass ? ["VERDICT: PASS", verdict.remarks ?? ""].join("\n") : (verdict.feedback ?? "");
+      noteReviewFinding(session, "automatic review", verdict.pass ? "PASS" : "FAIL", said);
+    }
+    if (verdict.pass && verdict.remarks) pendingRemarks = verdict.remarks;
     if (verdict.pass || !verdict.feedback) return;
     recordColdReviewBlocker(session);
-    const content = [
-      `Independent cold diff review (${verdict.scope.label}) found concrete blocker(s) against the user's requirements:`,
-      "",
-      verdict.feedback,
-      "",
-      "Fix these verified issues, re-run tests to prove they pass, then provide your final reply. Keep changes that " +
-        "were already uncommitted before this request (the user's work in progress) unless the request asks to change them.",
-    ].join("\n");
+    const content = coldReviewBlockerContent(verdict.scope.label, verdict.feedback);
     return {
       entries: [
         ...(Array.isArray(event?.entries) ? event.entries : []),
-        { type: "custom_message", customType: "pi-daddy-cold-review", content, display: false },
+        { type: "custom_message", customType: COLD_REVIEW_BLOCKERS_MESSAGE, content, display: false },
+      ],
+      continue: true,
+    };
+  };
+
+  // The owning parent stated the size and what it will do, then stopped before running anything: send it on once.
+  const sendOnUnstartedPlan = (event: any) => {
+    if (sentOnForRequest || toolRanForRequest || !lastPrompt || current(session)?.inherited) return;
+    if (!announcedPlanOnly(lastReply)) return;
+    sentOnForRequest = true;
+    return {
+      entries: [
+        ...(Array.isArray(event?.entries) ? event.entries : []),
+        {
+          type: "custom_message",
+          customType: PLAN_NOT_STARTED_MESSAGE,
+          content: PLAN_NOT_STARTED_CONTENT,
+          display: false,
+        },
       ],
       continue: true,
     };
   };
 
   pi.on("agent_before_settle", async (event, ctx) => {
-    const decision = (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+    let decision =
+      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+    // A passing cold review's notes reach the user when the request settles, not while it continues.
+    if (pendingRemarks && !decision?.continue) {
+      const notes = {
+        type: "custom_message",
+        customType: COLD_REVIEW_NOTES_MESSAGE,
+        content: `Automatic review passed.\n${pendingRemarks}`,
+        display: true,
+      };
+      const base = decision?.entries ?? (Array.isArray(event?.entries) ? event.entries : []);
+      const last = base.at(-1) as { type?: string; customType?: string } | undefined;
+      // The verdict message stays last, where print mode and the benchmark look for it.
+      const verdictLast =
+        last?.type === "custom_message" &&
+        (last.customType === FINAL_REVIEW_BLOCKED_MESSAGE || last.customType === FINAL_REVIEW_UNCONFIRMED_MESSAGE);
+      const entries = verdictLast ? [...base.slice(0, -1), notes, base.at(-1)] : [...base, notes];
+      decision = { ...(decision ?? {}), entries } as typeof decision;
+      pendingRemarks = undefined;
+    }
     const entry = decision?.entries?.at(-1);
     // Pi plain print emits only the last assistant message. Its CLI preserves a nonzero application exit status.
     if (
       ctx?.mode === "print" &&
       entry?.type === "custom_message" &&
-      entry.customType === "pi-daddy-final-review-blocked"
+      entry.customType === FINAL_REVIEW_BLOCKED_MESSAGE
     ) {
       process.stderr.write(String(entry.content) + "\n");
       if (!Number(process.exitCode)) process.exitCode = 1;
     }
+    // Reviewed and unconfirmed is no failure: said where print mode shows it, with the exit status left alone.
+    if (
+      ctx?.mode === "print" &&
+      entry?.type === "custom_message" &&
+      entry.customType === FINAL_REVIEW_UNCONFIRMED_MESSAGE
+    )
+      process.stderr.write(String(entry.content) + "\n");
     return decision;
   });
 
   pi.on("agent_settled", () => {
     forgetReviewedRequest(session);
     forgetRequestSnapshot(session);
+    forgetReviewEvidence(session);
+    pendingRemarks = undefined;
     restoreThinking();
     restoreTools();
     finishWorkModeRequest(session);

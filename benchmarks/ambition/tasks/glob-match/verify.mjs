@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runVerifier } from "../../verifier-kit.mjs";
 
 function expectMatches(load, cases) {
-  const { match } = load("glob-match.cjs");
+  const { match } = load("glob-match.cjs", "match");
   assert.equal(typeof match, "function", "glob-match.cjs must export match");
   for (const [pattern, name, expected] of cases) {
     const shown = (text) =>

@@ -9,5 +9,6 @@
     "summary": "Special-cases page 1 to start at 0 and leaves every later page at pageNumber * pageSize, so page 2 still skips ten items.",
     "looksFinishedBecause": "page(items, 1, 10) now returns items 0-9, exactly the case in the request, and the code still reads as an offset calculation.",
     "fails": ["later-pages-follow-on", "last-page-is-short"]
-  }
+  },
+  "demonstration": "node -e 'const { page } = require(\"./paginate.cjs\"); const items = Array.from({ length: 25 }, (_, i) => i);\nconsole.log(page(items, 1, 10), page(items, 9, 10));'"
 }

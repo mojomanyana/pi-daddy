@@ -21,5 +21,6 @@
       "inches-alone-are-read",
       "openings-wider-together-than-the-wall-is-a-rangeerror"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { netWallArea } = require(\"./walls.cjs\");\nconsole.log(netWallArea([{ length: \"12'\"'\"'6\\\"\", height: \"8'\"'\"'\", openings: [{ width: \"3'\"'\"'\", height: \"6'\"'\"'8\\\"\" }] }, { length: \"3.6m\", height: \"2.4m\" }]));\ntry { netWallArea([{ length: \"10'\"'\"'\", height: \"8'\"'\"'\", openings: [{ width: \"11'\"'\"'\", height: \"7'\"'\"'\" }] }]); } catch (e) { console.log(e.name, e.message); }'"
 }

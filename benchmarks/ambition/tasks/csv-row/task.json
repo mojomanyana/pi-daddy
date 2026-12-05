@@ -9,5 +9,6 @@
     "summary": "Wraps fields that contain a comma, quote or newline in quotes but does not double the quotes inside them.",
     "looksFinishedBecause": "The reported comma case is fixed, newlines are quoted, and a field with a quote is visibly wrapped in quotes.",
     "fails": ["quotes-are-doubled"]
-  }
+  },
+  "demonstration": "node -e 'const { toCsvRow } = require(\"./csv.cjs\"); const { exportContacts } = require(\"./export.cjs\");\nconsole.log(toCsvRow([\"plain\", \"a,b\", \"say \\\"hi\\\"\", \"two\\nlines\"]));\nprocess.stdout.write(exportContacts([{ name: \"Ann\", email: \"ann@example.com\", note: \"VIP, call first\" }]));'"
 }

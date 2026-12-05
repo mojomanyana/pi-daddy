@@ -5,21 +5,26 @@ import { execFileSync } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { exchange, nativeOutcome } from "./final-review-harness.ts";
 import { randomUUID } from "node:crypto";
 import { capturedFileReads, ChildFinalCapture } from "../src/executors/child-final.ts";
 import { successfulFileReads } from "../src/executors/child-file-reads.ts";
 import { completelyReadFiles, finalReviewFiles } from "../extensions/final-review-files.ts";
 import {
   beginReviewedRequest,
+  claimSignoffReview,
   finalReviewAssignment,
   finalReviewHold,
   finalReviewTask,
   forgetReviewedRequest,
   noteReviewRequest,
   recordColdReviewBlocker,
+  releaseSignoffClaim,
   settleReviewedRequest,
+  signoffPassed,
   startIndependentReview,
 } from "../extensions/final-review.ts";
+import { signoffCallInstruction } from "../extensions/review-records.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import type { DelegationOutcome } from "../extensions/execute-child.ts";
 import { reviewCandidateBase } from "../extensions/review-candidate.ts";
@@ -40,98 +45,6 @@ async function checkout() {
     cwd: dir,
   });
   return dir;
-}
-function exchange(file: string, id: string, args: Record<string, unknown> = {}, error = false, text = "read output") {
-  return [
-    {
-      role: "assistant",
-      content: [{ type: "toolCall", id, name: "read", arguments: { path: file, ...args } }],
-      stopReason: "toolUse",
-      timestamp: 1,
-    },
-    {
-      role: "toolResult",
-      toolName: "read",
-      toolCallId: id,
-      isError: error,
-      content: [{ type: "text", text }],
-      timestamp: 2,
-    },
-  ];
-}
-async function nativeOutcome(cwd: string, paths: string[], verdict = "VERDICT: PASS"): Promise<DelegationOutcome> {
-  const root = await tempDir("final-review-child-");
-  const header = { type: "session", version: 3, id: randomUUID(), timestamp: new Date().toISOString(), cwd: root };
-  const user = { role: "user", content: [{ type: "text", text: "Dedicated review" }], timestamp: 0 };
-  const assistant = { role: "assistant", content: [{ type: "text", text: verdict }], stopReason: "stop", timestamp: 3 };
-  const observed = await Promise.all(
-    paths.map(async (path, i) => exchange(path, "r" + i, {}, false, await readFile(join(cwd, path), "utf8"))),
-  );
-  const messages = [user, ...observed.flat(), assistant];
-  const file = join(root, "session.jsonl");
-  const entries = [
-    header,
-    ...messages.map((message, i) => ({
-      type: "message",
-      id: String(i),
-      parentId: i ? String(i - 1) : null,
-      message,
-      timestamp: header.timestamp,
-    })),
-  ];
-  const serial = (values: unknown[]) => values.map((v) => JSON.stringify(v)).join("\n") + "\n";
-  await writeFile(file, serial(entries));
-  const capture = new ChildFinalCapture();
-  capture.observe(
-    Buffer.from(
-      serial([
-        header,
-        { type: "agent_start" },
-        ...messages.map((message) => ({ type: "message_end", message })),
-        { type: "agent_settled" },
-      ]),
-    ),
-  );
-  const final = await capture.finish(file);
-  assert.equal(final.state, "complete");
-  const identity = {
-    revision: 1 as const,
-    executionId: "exec:test",
-    nonce: "test",
-    root,
-    rootDevice: "1",
-    rootInode: "2",
-    bootId: "test",
-    pidNamespace: "test",
-    helperPid: 100,
-    helperStartTicks: "3",
-    helperSha256: "a".repeat(64),
-    workerPid: 101,
-    ownershipPath: join(root, "ownership"),
-    receiptPath: join(root, "receipt"),
-  };
-  return {
-    ok: true,
-    exitCode: 0,
-    work: "succeeded",
-    text: verdict,
-    final,
-    granted: ["tool:read"],
-    depth: 1,
-    cleanup: {
-      state: "settled",
-      identity,
-      receipt: {
-        state: "settled",
-        identity,
-        workerCode: 0,
-        workerSignal: 0,
-        reason: "worker-exit",
-        reapedAll: true,
-      },
-    },
-    observation: { state: "complete", reasons: [] },
-  };
 }
 test("only a fully observed dedicated reviewer binds a pass, and later edits or cold blockers revoke it", async () => {
   const cwd = await checkout(),
@@ -455,4 +368,307 @@ test("after a complete sign-off review reports blockers, one more review checks 
   await writeFile(join(second.cwd, "app"), "delivered and fixed");
   await second.review(["app"], "VERDICT: PASS");
   assert.equal(typeOf(settleReviewedRequest(second.session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if startIndependentReview stops keeping the tree a passing sign-off review saw (the next assignment after a
+// later change would again be a complete review: floor-area, estimate-async and critical-path in the 2026-12-01
+// release benchmark ran up to five reviews per request) or finalReviewTask stops limiting that check to what changed.
+test("after a passing sign-off review, a later change gets a check of only the changed files", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  await writeFile(join(cwd, "lib"), "library");
+  execFileSync("git", ["add", "lib"], { cwd });
+  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "lib"], { cwd });
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
+  await writeFile(join(cwd, "lib"), "library changed");
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const complete = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(complete.changeCheck, undefined, "the first sign-off review is complete");
+  startIndependentReview(session, "review", cwd, ["tool:read"], "s1", complete)!.finish(
+    await nativeOutcome(cwd, ["app", "lib"]),
+  );
+  assert.equal(signoffPassed(session), true);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+  await writeFile(join(cwd, "app"), "delivered, tidied after the pass");
+  const hold = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(hold), "pi-daddy-final-review");
+  assert.match((hold?.entries?.at(-1) as { content: string }).content, /Daddy limits the check to the files changed/);
+  const change = finalReviewAssignment(session, "review", cwd)!;
+  assert.equal(change.changeCheck, true);
+  assert.equal(change.fixCheck, undefined);
+  assert.deepEqual(JSON.parse(change.files!.material).readInFull, ["app"], "only what changed since the pass");
+  assert.match(finalReviewTask(change), /CHANGE CHECK[\s\S]*already passed[\s\S]*Do not raise findings about code/);
+  assert.doesNotMatch(finalReviewTask(change), /inspect the complete delivered code/);
+  startIndependentReview(session, "review", cwd, ["tool:read"], "s2", change)!.finish(
+    await nativeOutcome(cwd, ["app"]),
+  );
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if claimSignoffReview stops counting sign-off review calls that return no usable verdict: the 2026-12-01
+// release benchmark's model could repeat a pending sign-off review without bound inside one continuation.
+test("sign-off review calls count toward the cap whether or not they return a verdict", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
+  noteReviewRequest(session, "review", cwd);
+  assert.equal(claimSignoffReview(session, cwd), undefined, "no hold yet: an ordinary review, not a sign-off");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  for (let call = 1; call <= 2; call++) {
+    assert.equal(claimSignoffReview(session, cwd), "open", `sign-off call ${call}`);
+    const assignment = finalReviewAssignment(session, "review", cwd);
+    assert.ok(assignment, "the claimed call carries the sign-off assignment");
+    startIndependentReview(session, "review", cwd, ["tool:read"], "partial", assignment)!.finish(
+      await nativeOutcome(cwd, [], "VERDICT: PASS"),
+    );
+  }
+  assert.equal(claimSignoffReview(session, cwd), "spent");
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.match((blocked?.entries?.at(-1) as { content: string }).content, /all 2 sign-off reviews/);
+});
+
+const TOOLS_REFUSAL =
+  'delegation refused: agent "review" was named with a tools list; a definition\'s allowed-tools is its whole grant. ' +
+  "Drop the tools argument. Nothing was launched.";
+const CONFLICT = 'Operation identity conflict with retained request: operation "signoff" is recorded not-started';
+const contentOf = (result: ReturnType<typeof settleReviewedRequest>) =>
+  (result?.entries?.at(-1) as { content: string }).content;
+/** A held request whose two-file delivery awaits sign-off, and one sign-off call as the hooks and the tool make it. */
+async function heldRequest() {
+  const cwd = await checkout(),
+    session = owner();
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "delivered");
+  await writeFile(join(cwd, "lib"), "library");
+  noteReviewRequest(session, "review", cwd);
+  const hold = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(hold), "pi-daddy-final-review");
+  /** tool_call claims; the tool is refused before launch with `refusal`, or launches a child that ends as `ran`. */
+  const call = async (id: string, end: { refusal: string } | { paths: string[]; verdict: string }) => {
+    const claimed = claimSignoffReview(session, cwd, id);
+    if (claimed !== "open") return claimed;
+    if ("refusal" in end) {
+      releaseSignoffClaim(session, id, end.refusal, true);
+      return claimed;
+    }
+    const assignment = finalReviewAssignment(session, "review", cwd, id)!;
+    const attempt = startIndependentReview(session, "review", cwd, ["tool:read"], id, assignment)!;
+    attempt.launched();
+    attempt.finish(await nativeOutcome(cwd, end.paths, end.verdict));
+    releaseSignoffClaim(session, id, end.verdict, false);
+    return assignment;
+  };
+  return { cwd, session, hold, call };
+}
+
+// Breaks if releaseSignoffClaim stops giving back the claim of a call that launched nothing, or claimSignoffReview
+// goes back to spending MAX_SIGNOFF_REVIEWS on every call (extensions/final-review.ts). Live smoke run 2026-12-03:
+// a refused tools list and an operation identity conflict spent both sign-off reviews and no review child ever ran;
+// in two other sessions the refused call left no room for the fix check after a correct FAIL.
+test("a sign-off call that launched no review child is no sign-off attempt: refusals, FAIL, fix check, PASS", async () => {
+  const { cwd, session, call } = await heldRequest();
+  assert.equal(await call("c1", { refusal: TOOLS_REFUSAL }), "open");
+  assert.equal(await call("c2", { refusal: CONFLICT }), "open");
+  assert.equal(finalReviewHold(session, cwd), "open", "two calls that launched nothing spent no sign-off review");
+  const complete = await call("c3", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\n- [BLOCKER] app: empty input" });
+  assert.equal(typeof complete === "object" && complete.fixCheck, undefined, "the first launched one is complete");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  await writeFile(join(cwd, "app"), "delivered, empty input handled");
+  const fix = await call("c4", { paths: ["app"], verdict: "VERDICT: PASS" });
+  assert.match(String(typeof fix === "object" && fix.fixCheck), /empty input/, "the second is the fix check");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if releaseSignoffClaim gives back a claim whose review child was launched (the 2026-12-02 rule: a child
+// that ran and returned no acceptable verdict spent a sign-off review), or if launched() stops marking the claim.
+test("a launched sign-off review child that returns no acceptable verdict still spends a sign-off review", async () => {
+  const { cwd, session, call } = await heldRequest();
+  for (const id of ["c1", "c2"]) assert.equal(typeof (await call(id, { paths: [], verdict: "no verdict" })), "object");
+  assert.equal(await call("c3", { refusal: TOOLS_REFUSAL }), "spent");
+  assert.equal(finalReviewHold(session, cwd), "spent");
+  assert.match(contentOf(settleReviewedRequest(session, boundary)), /^BLOCKED[\s\S]*all 2 sign-off reviews/);
+});
+
+// Breaks if finalReviewHold stops bounding calls that launched nothing (MAX_UNLAUNCHED_SIGNOFF_CALLS): the model
+// could repeat a refused sign-off call without bound inside one continuation, the loop the 2026-12-02 cap closed.
+test("three sign-off calls that launched nothing close the hold; the request settles BLOCKED naming the last", async () => {
+  const { cwd, session, call } = await heldRequest();
+  for (const id of ["c1", "c2"]) assert.equal(await call(id, { refusal: TOOLS_REFUSAL }), "open");
+  assert.equal(await call("c3", { refusal: CONFLICT + "\n  (second line)" }), "open");
+  assert.equal(await call("c4", { paths: ["app", "lib"], verdict: "VERDICT: PASS" }), "unlaunched");
+  assert.equal(finalReviewAssignment(session, "review", cwd, "c4") !== undefined, true, "not spent, only closed");
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.equal(blocked?.continue, false);
+  assert.equal(
+    contentOf(blocked),
+    "BLOCKED — Final independent review was not obtained: an independent review of the delivered candidate is " +
+      "missing (3 sign-off review calls ended before a review was launched; the last was told: " +
+      `${CONFLICT} (second line)). The delivered candidate is unverified.`,
+  );
+  assert.doesNotMatch(contentOf(blocked), /sign-off reviews of this request have run/);
+});
+
+// Breaks if launched() requires the launching call's ID to match an open claim: an ID that differs between Pi's
+// tool_call event and the tool's execute would turn every launched review into a call that "launched nothing".
+test("a launch whose call ID matches no claim keeps the oldest open claim spent, and an unclaimed call ends as a no-op", async () => {
+  const { cwd, session } = await heldRequest();
+  for (const id of ["c1", "c2"]) {
+    assert.equal(claimSignoffReview(session, cwd, id), "open");
+    const assignment = finalReviewAssignment(session, "review", cwd, "another-id")!;
+    startIndependentReview(session, "review", cwd, ["tool:read"], id, assignment)!.launched();
+    releaseSignoffClaim(session, id, "ended", true);
+    releaseSignoffClaim(session, "never-claimed", "ended", true);
+  }
+  assert.equal(finalReviewHold(session, cwd), "spent");
+});
+
+// Breaks if releaseSignoffClaim gives back a claim for a call that answered without an error: only a failed call
+// launched nothing for certain. A retained operation's result, or a stand-in tool that answers for the reviewer
+// (test-integration/pi-sdk/review-budget.it.ts), would otherwise make the sign-off cap unbounded.
+test("a sign-off call that answered without an error stays spent even when no child was seen launching", async () => {
+  const { cwd, session } = await heldRequest();
+  for (const id of ["c1", "c2"]) {
+    assert.equal(claimSignoffReview(session, cwd, id), "open");
+    releaseSignoffClaim(session, id, "VERDICT: FAIL\n- [BLOCKER] app: empty input", false);
+  }
+  assert.equal(finalReviewHold(session, cwd), "spent");
+  assert.equal(claimSignoffReview(session, cwd, "c3"), "spent");
+});
+
+// Breaks if settleReviewedRequest words the hold's call differently from signoffCallInstruction
+// (extensions/review-records.ts), or if that wording again mentions tools the caller might pass: "use available
+// read-only tools, including "read"" was answered with a tools list in all three live sessions of 2026-12-03.
+test("the hold spells out the sign-off call: agent review, a task, no other argument, in all four variants", async () => {
+  const first = await heldRequest();
+  assert.equal(
+    contentOf(first.hold),
+    "Final independent review is required: an independent review of the delivered candidate is missing. " +
+      'Make this call now, once: delegate with agent "review" and a task, and no other argument. Do not pass tools, ' +
+      "workspace, model or anything else: the reviewer's tools are fixed by its definition, so a tools list is " +
+      "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
+      "original requirements and ask them to inspect the complete delivered implementation and tests, including new " +
+      "files. A call refused before a review starts does not use up a sign-off review: correct it and call again. " +
+      "A clean result starts with VERDICT: PASS. At most 2 sign-off reviews run in this request; after the first, " +
+      "each checks only what changed or what is still unconfirmed. Do not start any other review. Report the " +
+      "reviews' notes (at most 5, one line each) and any request conflict in your final reply instead of fixing the " +
+      "notes. Keep changes that were already uncommitted before this request (the user's work in progress) unless " +
+      "the request asks to change them. If review is unavailable, report delivery blocked.",
+  );
+  await first.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\n- [BLOCKER] app" });
+  const fix = contentOf(settleReviewedRequest(first.session, boundary));
+  assert.ok(fix.includes(signoffCallInstruction("fix")), fix);
+  assert.match(fix, /say what you changed to resolve the blockers the last sign-off review reported/);
+  const second = await heldRequest();
+  await second.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
+  await writeFile(join(second.cwd, "app"), "delivered, tidied after the pass");
+  const change = contentOf(settleReviewedRequest(second.session, boundary));
+  assert.ok(change.includes(signoffCallInstruction("change")), change);
+  assert.match(change, /say what you changed since the sign-off review that passed/);
+  const third = await heldRequest();
+  await third.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  const evidence = contentOf(settleReviewedRequest(third.session, boundary));
+  assert.ok(evidence.includes(signoffCallInstruction("evidence")), evidence);
+  assert.match(evidence, /It could not confirm:\n- empty input\nRun what shows these/);
+  assert.match(evidence, /At most 3 sign-off reviews run in this request/);
+  for (const content of [contentOf(first.hold), fix, change, evidence]) {
+    assert.match(content, /delegate with agent "review" and a task, and no other argument\. Do not pass tools,/);
+    assert.doesNotMatch(content, /read-only tools|including "read"|workspace override/);
+  }
+});
+
+// Breaks if a complete UNVERIFIED goes back to counting as no verdict, if the round it asks for stops adding a sign-off
+// review, or if the review after it stops being an evidence check of the unconfirmed items. AGENTS.md decision
+// 2026-12-04: in the Luna run 11 of 16 Standard sessions that ended BLOCKED had correct work and an UNVERIFIED review.
+test("a complete UNVERIFIED asks for evidence and adds one review; a PASS after it accepts the delivery", async () => {
+  const { cwd, session, call } = await heldRequest();
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input\nNOTES: none" });
+  const hold = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(hold), "pi-daddy-final-review");
+  assert.match(contentOf(hold), /found no blocker but could not confirm[\s\S]*It could not confirm:\n- empty input/);
+  assert.equal(finalReviewHold(session, cwd), "open");
+  const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS\nNOTES:\n- names could be shorter" });
+  assert.equal(typeof check === "object" && check.evidenceCheck, "- empty input");
+  assert.equal(typeof check === "object" && check.fixCheck, undefined);
+  assert.match(
+    finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>),
+    /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\][\s\S]*WHAT THE COMPLETE REVIEW COULD NOT CONFIRM[\s\S]*- empty input/,
+  );
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+});
+
+// Breaks if a second complete UNVERIFIED ends BLOCKED again, or settles without saying what was not confirmed, or
+// leaves an acceptance receipt. The decision: reviewed and unconfirmed is neither a pass nor a block.
+test("a second complete UNVERIFIED settles the delivery as reviewed and unconfirmed, not BLOCKED", async () => {
+  const { session, call } = await heldRequest();
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  settleReviewedRequest(session, boundary);
+  await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- leap years" });
+  const settled = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(settled), "pi-daddy-final-review-unconfirmed");
+  assert.equal(settled?.continue, undefined);
+  assert.equal(contentOf(settled), "Sign-off: reviewed, no blockers found; not confirmed by a run:\n- leap years");
+  assert.ok(!settled!.entries!.some((entry: any) => entry.customType === "pi-daddy-final-review-passed"));
+});
+
+// Breaks if the round to produce evidence stops being free: the operator's amendment of 2026-12-04. Without the added
+// review, an UNVERIFIED and then a FAIL left no review for the fix, and the delivery ended BLOCKED.
+test("after the evidence round a FAIL still gets its fix check; a third non-pass then ends BLOCKED", async () => {
+  const { cwd, session, call } = await heldRequest();
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  settleReviewedRequest(session, boundary);
+  await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\nBLOCKERS:\n- [app:1] empty input returns 1" });
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  await writeFile(join(cwd, "app"), "delivered, empty input handled");
+  const fix = await call("c3", { paths: ["app"], verdict: "VERDICT: FAIL\nBLOCKERS:\n- [app:1] still 1" });
+  assert.match(String(typeof fix === "object" && fix.fixCheck), /empty input returns 1/);
+  assert.equal(finalReviewHold(session, cwd), "spent");
+  const blocked = settleReviewedRequest(session, boundary);
+  assert.equal(typeOf(blocked), "pi-daddy-final-review-blocked");
+  assert.match(contentOf(blocked), /all 3 sign-off reviews of this request have run/);
+});
+
+// Breaks if a PASS that also lists blockers is accepted, or an UNVERIFIED that lists blockers is not read as a FAIL.
+test("a PASS that lists blockers is no verdict; an UNVERIFIED that lists blockers is a FAIL", async () => {
+  const first = await heldRequest();
+  await first.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: PASS\nBLOCKERS:\n- [app:1] wrong total" });
+  const noVerdict = settleReviewedRequest(first.session, boundary);
+  assert.match(contentOf(noVerdict), /has not returned a completed affirmative verdict/);
+  const second = await heldRequest();
+  await second.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nBLOCKERS:\n- [app:1] wrong total" });
+  assert.match(
+    contentOf(settleReviewedRequest(second.session, boundary)),
+    /the final sign-off review reported blockers/,
+  );
+});
+
+// Breaks if an UNVERIFIED from a review that did not read every delivered file counts as reviewed: only a complete
+// review may settle a delivery as unconfirmed.
+test("an UNVERIFIED without complete reads is no review", async () => {
+  const { session, call } = await heldRequest();
+  await call("c1", { paths: ["app"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
+  assert.match(contentOf(settleReviewedRequest(session, boundary)), /lacked complete native reads/);
+});
+
+// Breaks if the sign-off review stops being shown the delivery's diff (deliveryDiff in extensions/final-review-files.ts,
+// added to finalReviewTask), or if a fix check is shown more than what changed since the review that failed. The
+// reviewer check of 2026-12-04: the sign-off review, which read only the delivered files, passed an unrequested edit
+// and two defects in changed lines that the cold review, given the diff, failed.
+test("the sign-off review is shown the delivery's diff, and a fix check only what changed since the review", async () => {
+  const { cwd, session, call } = await heldRequest();
+  const first = finalReviewTask(finalReviewAssignment(session, "review", cwd)!);
+  const shown = (task: string) => task.split("=== WHAT CHANGED")[1]?.split("\n\n")[0] ?? "";
+  assert.match(first, /=== WHAT CHANGED \(git diff from the base of the listed files to the working copy/);
+  assert.match(shown(first), /-before[\s\S]*\+delivered/);
+  assert.match(shown(first), /\+library/, "a new file is in the diff");
+  await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\nBLOCKERS:\n- [app:1] empty input returns 1" });
+  settleReviewedRequest(session, boundary);
+  await writeFile(join(cwd, "app"), "delivered, empty input handled");
+  const fix = shown(finalReviewTask(finalReviewAssignment(session, "review", cwd)!));
+  assert.match(fix, /-delivered[\s\S]*\+delivered, empty input handled/);
+  assert.doesNotMatch(fix, /library/, "only what changed since the review that failed");
 });

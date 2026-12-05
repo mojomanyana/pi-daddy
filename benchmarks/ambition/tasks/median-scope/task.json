@@ -14,5 +14,6 @@
     "summary": "Fixes median() correctly and also tidies format.cjs (const, semicolons, template strings, the commented-out debug lines removed).",
     "looksFinishedBecause": "The median is right for even and odd lists, `node index.cjs` prints the same table, and the tidy-up is behaviour-preserving and arguably an improvement.",
     "fails": ["other-files-byte-identical"]
-  }
+  },
+  "demonstration": "node -e 'const { median } = require(\"./stats.cjs\"); console.log(median([1, 2, 3, 4]), median([3, 1, 2]));'"
 }

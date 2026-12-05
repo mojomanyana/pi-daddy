@@ -28,6 +28,14 @@ export const MODEL_USAGE_ENTRY = "pi-daddy:model-usage:v1";
 
 const finite = (value) => typeof value === "number" && Number.isFinite(value);
 const add = (a, b) => (a === UNKNOWN || b === UNKNOWN ? UNKNOWN : a + b);
+/** The label a record that names no model is counted under. It is a name for "not recorded", not a model. */
+export const MODEL_NOT_RECORDED = "model not recorded";
+const modelLabel = (provider, id) =>
+  typeof id === "string" && id
+    ? typeof provider === "string" && provider
+      ? `${provider}/${id}`
+      : id
+    : MODEL_NOT_RECORDED;
 
 /**
  * One model usage record, as Pi writes it on an assistant message and pi-daddy on a child's lifecycle record.
@@ -67,6 +75,8 @@ export function createEventReader() {
     costUsd: 0,
     tokensMissing: 0,
     costMissing: 0,
+    // The root's own calls by the model that answered them, as Pi names it on each assistant message.
+    models: new Map(),
   };
   return {
     line(line) {
@@ -93,6 +103,8 @@ export function createEventReader() {
       else state.tokens += usage.tokens;
       if (usage.costUsd === UNKNOWN) state.costMissing++;
       else state.costUsd += usage.costUsd;
+      const model = modelLabel(event.message.provider, event.message.model);
+      state.models.set(model, [...(state.models.get(model) ?? []), usage]);
     },
     result() {
       const none = state.assistantMessages === 0;
@@ -110,6 +122,7 @@ export function createEventReader() {
           seenTokens: state.tokens,
           seenCostUsd: state.costUsd,
         },
+        rootByModel: [...state.models].map(([model, usages]) => ({ model, usages })),
       };
     },
   };
@@ -157,7 +170,10 @@ export function readModelUsage(entries) {
   return { calls: [...calls.values()], tools: Object.fromEntries(tools) };
 }
 
-/** The session file after the run. The review entries are the ones extensions/final-review.ts appends. */
+/**
+ * The session file after the run. The review entries are the ones extensions/final-review.ts and
+ * extensions/review-deadline.ts append.
+ */
 export function readSession(path) {
   if (!path || !existsSync(path))
     return {
@@ -166,6 +182,7 @@ export function readSession(path) {
       finalText: "",
       finalReviewPassed: false,
       finalReviewBlocked: false,
+      coldReviewsUnavailable: 0,
       modelUsage: { calls: [], tools: {} },
     };
   const { entries } = jsonLines(path);
@@ -182,6 +199,11 @@ export function readSession(path) {
     finalReviewBlocked: entries.some(
       (e) => e?.type === "custom_message" && e.customType === "pi-daddy-final-review-blocked",
     ),
+    // An automatic cold or escalation review that started and gave no verdict (extensions/review-deadline.ts,
+    // pi-daddy's decision of 2026-12-02). Older pi-daddy wrote nothing, so zero there means not recorded.
+    coldReviewsUnavailable: entries.filter(
+      (e) => e?.type === "custom" && e.customType === "pi-daddy-cold-review-unavailable",
+    ).length,
     modelUsage: readModelUsage(entries),
   };
 }
@@ -195,8 +217,12 @@ export function readLedger(path) {
   if (!path || !existsSync(path)) return { present: false, damaged: false, children: [] };
   const { entries, unreadable } = jsonLines(path);
   const children = new Map();
+  // The definition each execution was started as, from its `capability_decision` record (`agentType`).
+  const agents = new Map();
   for (const raw of entries) {
     const body = raw?.body && typeof raw.body === "object" ? raw.body : raw;
+    if (body?.event === "capability_decision" && typeof body.executionId === "string" && body.agentType)
+      agents.set(body.executionId, String(body.agentType));
     if (body?.event !== "child_lifecycle" || typeof body.executionId !== "string") continue;
     const child = children.get(body.executionId) ?? {
       executionId: body.executionId,
@@ -212,7 +238,11 @@ export function readLedger(path) {
     }
     children.set(body.executionId, child);
   }
-  return { present: true, damaged: unreadable > 0, children: [...children.values()] };
+  return {
+    present: true,
+    damaged: unreadable > 0,
+    children: [...children.values()].map((child) => ({ ...child, agent: agents.get(child.executionId) ?? null })),
+  };
 }
 
 /**
@@ -255,6 +285,43 @@ export function extensionUsage({ events, modelUsage = { calls: [], tools: {} } }
     seenCostUsd: seen("costUsd"),
     unmetered: [...unmetered].sort(),
   };
+}
+
+/** The governed definition a final sign-off runs as, and the purposes of the reviews pi-daddy runs itself. */
+const REVIEW_CHILD = "review";
+const OWN_REVIEWS = new Set(["cold-review", "escalation-review"]);
+
+/**
+ * Every usage record of a session under the model it names: the root's assistant messages, each child's ledger
+ * record and each call pi-daddy made itself. Each record's cost is the figure Pi computed for that record's own
+ * model, so models with different prices add up to the right total, and a model whose records include one
+ * without a known figure has an unknown figure itself. A label is what the record says: for a root message and
+ * for a call pi-daddy made, the model that answered; for a child, the model pi-daddy started it on. What left no
+ * record of its model (a call that never ended, a metered tool without its record) is counted under
+ * MODEL_NOT_RECORDED with an unknown figure, so the labelled figures are never read as the whole.
+ */
+function usageByModel({ events, ledger, ecosystem, modelUsage, unmetered }) {
+  // A metered tool that ran without its record made calls nobody recorded, on a model nobody recorded.
+  const records = unmetered
+    .filter((name) => METERED_TOOLS.has(name))
+    .map(() => ({ model: MODEL_NOT_RECORDED, usage: readUsage(null) }));
+  for (const { model, usages } of events.rootByModel ?? []) for (const usage of usages) records.push({ model, usage });
+  if (ecosystem) {
+    for (const child of ledger.children)
+      records.push({ model: child.model ?? MODEL_NOT_RECORDED, usage: readUsage(child.terminal ? child.usage : null) });
+  }
+  for (const call of modelUsage.calls) {
+    const usage = call.ended && !call.unavailable ? readUsage(call.usage) : readUsage(null);
+    records.push({ model: call.model ?? MODEL_NOT_RECORDED, usage });
+  }
+  const byModel = {};
+  for (const { model, usage } of records) {
+    const entry = (byModel[model] ??= { records: 0, tokens: 0, costUsd: 0 });
+    entry.records++;
+    entry.tokens = add(entry.tokens, usage.tokens);
+    entry.costUsd = add(entry.costUsd, usage.costUsd);
+  }
+  return byModel;
 }
 
 /**
@@ -323,6 +390,25 @@ export function sessionUsage({ events, ledger, ecosystem, session }) {
       costUsd: events.root.seenCostUsd + (children.seenCostUsd ?? 0) + extension.seenCostUsd,
     },
     childModels: [...new Set(ledger.children.map((child) => child.model).filter(Boolean))].sort(),
+    byModel: usageByModel({
+      events,
+      ledger,
+      ecosystem,
+      modelUsage: session?.modelUsage ?? { calls: [], tools: {} },
+      unmetered,
+    }),
+    /**
+     * pi-daddy's independent checks and the model each ran on: the reviews it runs itself (the automatic cold
+     * review, an escalation review) and every governed `review` child, which is what a final sign-off is.
+     */
+    reviews: [
+      ...(session?.modelUsage?.calls ?? [])
+        .filter((call) => OWN_REVIEWS.has(call.purpose))
+        .map((call) => ({ kind: call.purpose, model: call.model ?? MODEL_NOT_RECORDED })),
+      ...(ecosystem ? ledger.children : [])
+        .filter((child) => child.agent === REVIEW_CHILD)
+        .map((child) => ({ kind: "review-child", model: child.model ?? MODEL_NOT_RECORDED })),
+    ],
   };
 }
 

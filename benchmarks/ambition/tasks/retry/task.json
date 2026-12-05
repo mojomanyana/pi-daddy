@@ -23,5 +23,6 @@
       "non-retryable-error-stops-at-once",
       "invalid-attempts-is-a-typeerror-before-any-call"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { retry } = require(\"./retry.cjs\"); let calls = 0; const waits = [];\nretry(async () => { if (++calls < 3) throw new Error(\"flaky \" + calls); return \"ok\"; }, { attempts: 4, delayMs: 100, sleep: async (ms) => waits.push(ms) })\n  .then((r) => console.log(r, \"after\", calls, \"calls, waits\", waits));'"
 }

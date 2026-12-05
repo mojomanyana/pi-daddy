@@ -3,7 +3,18 @@
 /** Critical path for a construction schedule: memoised depth-first passes, linear in activities plus links. */
 function plan(activities) {
   if (!Array.isArray(activities)) throw new TypeError("activities must be an array");
+  // Errors in the order the old code found them: each activity's id, duration, duplicate and predecessors in
+  // turn, before the next activity is looked at.
   const byId = new Map();
+  const count = new Map();
+  let missing = false;
+  for (const activity of activities) {
+    if (activity === null || activity === undefined) missing = true;
+    else {
+      count.set(activity.id, (count.get(activity.id) ?? 0) + 1);
+      if (!byId.has(activity.id)) byId.set(activity.id, activity);
+    }
+  }
   for (const activity of activities) {
     if (!activity || typeof activity.id !== "string" || activity.id === "") {
       throw new TypeError("every activity needs a string id");
@@ -11,16 +22,14 @@ function plan(activities) {
     if (typeof activity.days !== "number" || !(activity.days >= 0) || !Number.isFinite(activity.days)) {
       throw new TypeError(`activity "${activity.id}" needs a duration of zero or more days`);
     }
-    if (byId.has(activity.id)) throw new Error(`activity "${activity.id}" is listed twice`);
-    byId.set(activity.id, activity);
-  }
-  const waiting = new Map(activities.map((activity) => [activity.id, []]));
-  for (const activity of activities) {
+    if (missing) activities.filter((other) => other.id === activity.id);
+    if (count.get(activity.id) > 1) throw new Error(`activity "${activity.id}" is listed twice`);
     for (const id of activity.after ?? []) {
       if (!byId.has(id)) throw new Error(`activity "${activity.id}" comes after unknown activity "${id}"`);
-      waiting.get(id).push(activity);
     }
   }
+  const waiting = new Map(activities.map((activity) => [activity.id, []]));
+  for (const activity of activities) for (const id of activity.after ?? []) waiting.get(id).push(activity);
 
   const result = {};
   const path = [];

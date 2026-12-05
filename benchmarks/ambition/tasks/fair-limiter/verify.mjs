@@ -45,7 +45,7 @@ function fakeClock() {
 
 /** A limiter on a fake clock, with jobs that record when they start and settle only when told to. */
 function harness(load, options) {
-  const { createLimiter } = load("limiter.cjs");
+  const { createLimiter } = load("limiter.cjs", "createLimiter");
   assert.equal(typeof createLimiter, "function", "limiter.cjs must export createLimiter");
   const clock = fakeClock();
   const limiter = createLimiter({ ...options, clock });
@@ -90,7 +90,7 @@ const BIG = 1_000_000;
 await runVerifier(import.meta.url, {
   "returns-what-fn-returns": {
     async run({ load }) {
-      const { createLimiter } = load("limiter.cjs");
+      const { createLimiter } = load("limiter.cjs", "createLimiter");
       const clock = fakeClock();
       const limiter = createLimiter({ concurrency: 2, limit: BIG, windowMs: 1000, clock });
       let given;

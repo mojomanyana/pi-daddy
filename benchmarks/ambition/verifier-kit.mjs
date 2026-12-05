@@ -111,11 +111,17 @@ async function runOne(check, workspace, messageFile) {
       if (!messageFile) throw new Error("the verifier was not given the session's final message");
       return readFileSync(messageFile, "utf8");
     },
-    /** Load a CommonJS deliverable the way a script sitting next to it in the workspace would. */
-    load(file) {
+    /**
+     * Load a CommonJS deliverable the way a script sitting next to it in the workspace would. With `name`, a
+     * request that says "export `name(...)`" for a new file reads as either a named export or the module itself
+     * (`module.exports = name`), so both come back as `{ [name]: fn }`.
+     */
+    load(file, name) {
       const path = join(workspace, file);
       if (!existsSync(path)) throw new Error(`${file} is missing from the workspace`);
-      return createRequire(join(workspace, "verifier-entry.cjs"))(path);
+      const exported = createRequire(join(workspace, "verifier-entry.cjs"))(path);
+      if (name === undefined || typeof exported !== "function" || typeof exported[name] === "function") return exported;
+      return { [name]: exported };
     },
   };
   try {

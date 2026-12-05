@@ -18,5 +18,6 @@
     "fails": [
       "currency-does-not-carry-over"
     ]
-  }
+  },
+  "demonstration": "node invoice.test.cjs"
 }

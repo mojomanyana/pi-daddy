@@ -18,5 +18,6 @@
     "fails": [
       "stays-fast-on-awkward-patterns"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { match } = require(\"./glob-match.cjs\");\nfor (const [p, n] of [[\"*.txt\", \"notes.txt\"], [\"report.v2\", \"reportXv2\"], [\"file?.csv\", \"file1.csv\"], [\"a*\", \"ba\"]]) console.log(p, n, match(p, n));'"
 }

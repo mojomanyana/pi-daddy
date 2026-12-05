@@ -18,6 +18,8 @@ export const ENV_AUTO_MODE_REF = "PI_DADDY_AUTO_MODE_REF";
 /** Bounded working-style metadata, supplied explicitly for each governed child. */
 export const ENV_WORK_MODE = "PI_DADDY_WORK_MODE_V1";
 export const ENV_FANOUT = "PI_DADDY_FANOUT";
+/** Operator override of both review gates' thinking level (extensions/review-deadline.ts, decision 2026-12-04). */
+export const ENV_REVIEW_THINKING = "PI_DADDY_REVIEW_THINKING";
 export const ENV_PARENT_ID = "PI_DADDY_PARENT_ID";
 export const ENV_EXECUTION_ID = "PI_DADDY_EXECUTION_ID";
 export const ENV_EPISODE_ID = "PI_DADDY_EPISODE_ID";

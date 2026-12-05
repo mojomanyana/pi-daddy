@@ -35,6 +35,18 @@ const script = JSON.parse(readFileSync(scriptPath, "utf8"));
 // What a real Pi would learn about its arm, read from the same places.
 const profile = process.env.PI_CODING_AGENT_DIR ?? "";
 const settings = JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
+// The model tiers of the arm, read where pi-daddy reads them. Only a strong-review arm's profile names any.
+const ecosystemPath = join(profile, "ecosystem.json");
+const ecosystem = existsSync(ecosystemPath) ? JSON.parse(readFileSync(ecosystemPath, "utf8")) : null;
+const strongModel = ecosystem?.models?.strong ?? null;
+/** What pi-daddy would start a child of this definition on: the role's tier when the profile gives it one. */
+const modelOfChild = (agent, fallback) => {
+  const tier = ecosystem?.delegation?.roleTiers?.[agent];
+  const routed = tier ? ecosystem?.models?.[tier] : null;
+  if (!routed) return fallback;
+  const slash = routed.indexOf("/");
+  return { provider: routed.slice(0, slash), modelId: routed.slice(slash + 1) };
+};
 const seed = readFileSync(sessionFile, "utf8")
   .split("\n")
   .filter(Boolean)
@@ -53,6 +65,8 @@ const observation = {
   autoMode: process.env.PI_DADDY_AUTO_MODE ?? null,
   ledger: Boolean(process.env.PI_DADDY_LEDGER),
   profileFiles: ["settings.json", "ecosystem.json", "auth.json"].filter((file) => existsSync(join(profile, file))),
+  modelTiers: ecosystem ? (ecosystem.models ?? null) : null,
+  roleTiers: ecosystem ? (ecosystem.delegation?.roleTiers ?? null) : null,
   environmentNames: Object.keys(process.env).sort(),
   workingDirectoryVariable: process.env.PWD ?? null,
   promptSha256: createHash("sha256").update(prompt).digest("hex"),
@@ -91,26 +105,23 @@ for (const [index, toolName] of (script.tools ?? []).entries()) {
 if (process.env.PI_DADDY_LEDGER && script.ledger?.length) {
   mkdirSync(dirname(process.env.PI_DADDY_LEDGER), { recursive: true });
   const lines = script.ledger.flatMap((child, index) => {
-    const base = {
-      ledgerVersion: 3,
-      event: "child_lifecycle",
-      executionId: child.executionId,
-      childId: `d0.${index + 1}`,
-    };
+    const identity = { ledgerVersion: 3, executionId: child.executionId, childId: `d0.${index + 1}` };
+    const base = { ...identity, event: "child_lifecycle" };
     const end = {
       ...base,
       state: "completed",
-      resolvedModel: child.model,
+      resolvedModel: modelOfChild(child.agent, child.model),
       ...(child.usage ? { usage: child.usage } : { usageUnavailable: "usage-missing" }),
     };
-    return [{ ...base, state: "running" }, end];
+    const decision = child.agent ? [{ ...identity, event: "capability_decision", agentType: child.agent }] : [];
+    return [...decision, { ...base, state: "running" }, end];
   });
   const envelope = (body, index) => ({
     v: 1,
     seq: index + 1,
     prev: null,
     at: new Date().toISOString(),
-    kind: "lifecycle",
+    kind: body.event === "capability_decision" ? "capability" : "lifecycle",
     id: body.executionId,
     body,
   });
@@ -119,7 +130,11 @@ if (process.env.PI_DADDY_LEDGER && script.ledger?.length) {
     lines.map((body, index) => JSON.stringify(envelope(body, index)) + "\n").join(""),
   );
 }
-for (const entry of script.sessionEntries ?? []) record(entry);
+for (const entry of script.sessionEntries ?? []) {
+  // The automatic cold review asks for the strong tier's model; a profile without one leaves it on the session's.
+  const coldReview = entry.customType === "pi-daddy:model-usage:v1" && entry.data?.purpose === "cold-review";
+  record(coldReview && entry.data.kind === "call" && strongModel ? { ...entry, data: { ...entry.data, model: strongModel } } : entry);
+}
 
 if (script.hangMs) {
   // A session that outlives its limit, with a child of its own, so the limit can be shown to stop both.

@@ -22,5 +22,6 @@
       "numeric-prerelease-parts-compare-as-numbers",
       "sorting-gives-the-specification-order"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { compare } = require(\"./semver.cjs\");\nconsole.log([\"1.0.0\", \"2.0.0-rc.1\", \"1.0.0-alpha\", \"1.0.0+build.5\", \"1.4.0\", \"2.0.0\"].sort(compare));\nfor (const bad of [\"v1.2.3\", \"1.2\", \"1.02.0\"]) { try { compare(bad, \"1.0.0\"); console.log(bad, \"accepted\"); } catch (e) { console.log(bad, e.name); } }'"
 }

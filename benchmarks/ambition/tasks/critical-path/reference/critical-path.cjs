@@ -6,7 +6,19 @@
  */
 function plan(activities) {
   if (!Array.isArray(activities)) throw new TypeError("activities must be an array");
+  // Errors in the order the old code found them: each activity's id, duration, duplicate and predecessors in
+  // turn, before the next activity is looked at. The lookups are prepared first so that order costs nothing.
   const index = new Map();
+  const count = new Map();
+  let missing = false;
+  for (const activity of activities) {
+    if (activity === null || activity === undefined) missing = true;
+    else count.set(activity.id, (count.get(activity.id) ?? 0) + 1);
+  }
+  activities.forEach((activity, at) => {
+    if (activity && !index.has(activity.id)) index.set(activity.id, at);
+  });
+  const before = [];
   for (const activity of activities) {
     if (!activity || typeof activity.id !== "string" || activity.id === "") {
       throw new TypeError("every activity needs a string id");
@@ -14,17 +26,18 @@ function plan(activities) {
     if (typeof activity.days !== "number" || !(activity.days >= 0) || !Number.isFinite(activity.days)) {
       throw new TypeError(`activity "${activity.id}" needs a duration of zero or more days`);
     }
-    if (index.has(activity.id)) throw new Error(`activity "${activity.id}" is listed twice`);
-    index.set(activity.id, index.size);
+    // The old duplicate check read every activity's id, so a missing activity failed there, as it does here.
+    if (missing) activities.filter((other) => other.id === activity.id);
+    if (count.get(activity.id) > 1) throw new Error(`activity "${activity.id}" is listed twice`);
+    before.push(
+      (activity.after ?? []).map((id) => {
+        const at = index.get(id);
+        if (at === undefined) throw new Error(`activity "${activity.id}" comes after unknown activity "${id}"`);
+        return at;
+      }),
+    );
   }
   const n = activities.length;
-  const before = activities.map((activity) =>
-    (activity.after ?? []).map((id) => {
-      const at = index.get(id);
-      if (at === undefined) throw new Error(`activity "${activity.id}" comes after unknown activity "${id}"`);
-      return at;
-    }),
-  );
   const waiting = Array.from({ length: n }, () => []);
   const blockers = new Int32Array(n);
   for (let i = 0; i < n; i++) {

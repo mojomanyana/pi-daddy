@@ -1,4 +1,5 @@
 import { finalReviewAssignment, finalReviewTask, startIndependentReview } from "./final-review.ts";
+import { reviewThinking } from "./review-deadline.ts";
 import {
   claimDelegationOperation,
   existingOperationOutcome,
@@ -305,6 +306,8 @@ async function runOneDelegationImplementation(
     finalAssignment?: ReturnType<typeof finalReviewAssignment>;
     onReviewAttempt?: (attempt: ReturnType<typeof startIndependentReview>) => void;
     resolvedRuntime?: import("./definition-runtime.ts").ResolvedDefinitionRuntime;
+    /** Thinking level used where Pi's own would be: a sign-off review's default (reviewThinking, 2026-12-04). */
+    defaultThinking?: string;
     /** Actual public execute argument, never read from model-authored correlation or output. */
     toolCallId?: string;
     /** Progress for the parent's status block (ADR-0032). Display only. */
@@ -405,7 +408,7 @@ async function runOneDelegationImplementation(
           session: session.definitionRuntimeOverrides,
           settings: session.definitionRuntimeSettings,
           piModel: defaultModel,
-          piThinking: session.currentThinking?.(),
+          piThinking: options.defaultThinking ?? session.currentThinking?.(),
           authoredPreferences: spec.agent ? session.definitions.get(spec.agent)?.runtimePreferences : undefined,
           unavailable: (choice) => runtimePairUnavailable(choice, ctx.modelRegistry, session.allowUnresolvedModels),
         });
@@ -664,6 +667,8 @@ async function runOneDelegationImplementation(
       operationClaim: options.operationClaim,
       onExecutorEntry: () => {
         executorEntered = true;
+        // The point from which a pending sign-off review call counts as a sign-off attempt (2026-12-03).
+        review?.launched();
         if (!options.operationClaim)
           options.taskObservation?.(ids.executionId, "delegation", "started", "Delegation started");
         options.onExecutorEntry?.();
@@ -726,6 +731,27 @@ async function runOneDelegationImplementation(
   }
 }
 
+/**
+ * A sign-off review's delegate: Daddy's assignment after the caller's task, and the review gates' thinking level
+ * (decision 2026-12-04). An operator's level (`reviewThinking(...).configured`) is passed as the call's own, so it wins
+ * over the review definition's runtime settings; the default stands where Pi's level would and does not.
+ */
+export function signoffSpec(
+  spec: ChildSpec,
+  assignment: NonNullable<ReturnType<typeof finalReviewAssignment>>,
+  env: NodeJS.ProcessEnv = process.env,
+): { spec: ChildSpec; defaultThinking?: string } {
+  const thinking = reviewThinking("signoff", env);
+  return {
+    spec: {
+      ...spec,
+      task: spec.task + finalReviewTask(assignment),
+      ...(thinking.configured && !spec.thinking ? { thinking: thinking.level } : {}),
+    },
+    ...(thinking.configured ? {} : { defaultThinking: thinking.level }),
+  };
+}
+
 /** Duplicate references never enter the executor, consume capacity, or become chain input. */
 export async function runOneDelegation(
   ...args: Parameters<typeof runOneDelegationImplementation>
@@ -733,12 +759,11 @@ export async function runOneDelegation(
   const [session, , ids, budget, ctx, signal] = args;
   let spec = args[1];
   const assignment =
-    args[6]?.standalone && !spec.workspace ? finalReviewAssignment(session, spec.agent, ctx.cwd) : undefined;
-  if (assignment)
-    args[1] = spec = {
-      ...spec,
-      task: spec.task + finalReviewTask(assignment),
-    };
+    args[6]?.standalone && !spec.workspace
+      ? finalReviewAssignment(session, spec.agent, ctx.cwd, args[6].toolCallId)
+      : undefined;
+  const signoff = assignment ? signoffSpec(spec, assignment) : undefined;
+  if (signoff) args[1] = spec = signoff.spec;
   let review: ReturnType<typeof startIndependentReview>;
   const workMode = capturedWorkMode(session);
   const finalScope = operationFinalScope(session);
@@ -748,6 +773,7 @@ export async function runOneDelegation(
   const options = {
     ...args[6],
     finalAssignment: assignment,
+    ...(signoff?.defaultThinking ? { defaultThinking: signoff.defaultThinking } : {}),
     onReviewAttempt: (value: typeof review) => {
       review = value;
     },

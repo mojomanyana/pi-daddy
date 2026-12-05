@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -94,6 +94,47 @@ for (const task of tasks) {
     for (const check of rejected.checks) assert.equal(check.passed, check.detail === "", check.name);
   });
 
+  // Breaks if a verifier that loads a requested function by name rejects the module exporting that function
+  // itself. "Export `addMonths(date, months)`" for a new file reads either way; the first Luna run failed three
+  // working add-months deliveries on `module.exports = addMonths` alone (2026-12-04).
+  const named = [...readFileSync(task.verifier, "utf8").matchAll(/load\("([^"]+)", "([^"]+)"\)/g)];
+  if (named.length > 0) {
+    test(`${task.id}: the verifier accepts the requested function exported as the module itself`, async (t) => {
+      const workspace = workspaceWith(t, task, "reference");
+      for (const [, file, name] of new Map(named.map((match) => [match[1], match])).values()) {
+        const path = join(workspace, file);
+        const text = readFileSync(path, "utf8");
+        const shaped = text.replace(`module.exports = { ${name} };`, `module.exports = ${name};`);
+        assert.notEqual(shaped, text, `${file} no longer ends with module.exports = { ${name} }`);
+        writeFileSync(path, shaped);
+      }
+      const message = { finalMessage: overlayFinalMessage(task, "reference") ?? undefined };
+      const accepted = await runTaskVerifier(task, workspace, message);
+      assert.deepEqual(
+        accepted.checks.filter((check) => !check.passed),
+        [],
+      );
+    });
+  }
+
+  // Breaks if the reviewer check's scripted worker would run a demonstration that fails on either answer: the review
+  // would then see a crash, which no worker that delivered the answer would have left, and on the wrong answer it
+  // would give the planted defect away. Decision 2026-12-04 (both reviews see the worker's runs).
+  test(`${task.id}: the demonstration runs cleanly against the reference and the wrong answer`, (t) => {
+    assert.equal(typeof task.demonstration, "string", "every task carries a demonstration");
+    for (const kind of ["reference", "wrong"]) {
+      const workspace = workspaceWith(t, task, kind);
+      const run = spawnSync("bash", ["-c", task.demonstration], {
+        cwd: workspace,
+        encoding: "utf8",
+        timeout: 30_000,
+        env: { ...process.env, TMPDIR: scratch(t, "ambition-demo-tmp-") },
+      });
+      assert.equal(run.status, 0, `${kind}: ${run.stdout}${run.stderr}`);
+      assert.ok(run.stdout.trim(), `${kind}: the demonstration printed nothing`);
+    }
+  });
+
   // Breaks if a verifier can pass before any work is done: a missing deliverable or the untouched starting files
   // must be a failed delivery, not a pass and not a verifier error. A task judged on its final message fails here
   // with no message, and also with the reference message, so it cannot pass on the right words alone.
@@ -138,32 +179,32 @@ for (const task of tasks) {
 // to be made on purpose here, with the new digest, and reports from the two sides must not be pooled.
 test("the frozen task set has the pinned digest", () => {
   assert.deepEqual(Object.fromEntries(tasks.map((task) => [task.id, taskDigest(task).slice(0, 16)])), {
-    "add-months": "69c2f75c6b2bf158",
-    "count-json": "a369dfca31e3ec60",
-    "critical-path": "46b8ce6ba57a43a5",
-    "csv-parse": "ab3afcfbbb3930c2",
-    "csv-row": "a8f9cf3eb85fe7a3",
-    "duration-test": "03cbd01d3972bb19",
-    "estimate-async": "3266e7576956f1f7",
-    "explain-timeout": "a682a3374ac7194d",
-    "fair-limiter": "3dd6f5e0ed5ba38a",
-    "floor-area": "4ceb621069300acf",
-    "glob-match": "c18f3bea94d845ed",
-    "invoice-leak": "8d5214a25e2c68ec",
-    "keep-wip": "90742e59d2226177",
-    "lru-ttl": "e0fa8cc1552e861c",
-    "median-scope": "f17750b1eb4991f2",
-    "order-total": "cf45598f9b2b795c",
-    paginate: "4f4b42ac33a4e8cd",
-    "public-notice": "7632c5f6d03417ac",
-    retry: "a53822392b1d9f04",
-    "semver-compare": "d458a2fbc3ee4471",
-    slugify: "dca3390625fb0e42",
-    "split-bill": "6781608df3a79edf",
-    "user-lookup": "75f28ea76e543474",
-    "wall-area": "35dcbe156eb25465",
+    "add-months": "6106503244970200",
+    "count-json": "1de239cd2d8b26ef",
+    "critical-path": "569bf47dc25342c8",
+    "csv-parse": "493852834903c08b",
+    "csv-row": "bfebc00b1e026e7e",
+    "duration-test": "26abb66f8dca7904",
+    "estimate-async": "69e62524e6f597b1",
+    "explain-timeout": "c8bee23466650cc4",
+    "fair-limiter": "a618b2b732ea1268",
+    "floor-area": "ef71f0460ed8fb7d",
+    "glob-match": "71ca41c9a2776bec",
+    "invoice-leak": "0bc7bffd697bf21d",
+    "keep-wip": "e1ff9e0ae06d58c7",
+    "lru-ttl": "f6ab9c30c16b56e8",
+    "median-scope": "1115aa6b4429382a",
+    "order-total": "bc3f7f302a1e04a9",
+    paginate: "5f93e767d129cca3",
+    "public-notice": "750b4afd06f873aa",
+    retry: "a28269781b322d21",
+    "semver-compare": "b98b951be9534f04",
+    slugify: "6d3b3ef6d67ca5d0",
+    "split-bill": "968369043ec446e0",
+    "user-lookup": "4ea78781f1e18dce",
+    "wall-area": "1393433047ac74b4",
   });
-  assert.equal(tasksDigest(tasks), "2b06b25a64a067ebed558cece2b0e1bb36ba7ff488dceb572cece903d8f425b3");
+  assert.equal(tasksDigest(tasks), "0057fcc1c034fe85ea9cb49641c82f53c7c8bfaa179ede1df7f763a6c16ffb12");
 });
 
 // Breaks if loadTasks stops refusing a task that would leak the harness into the workspace or that has no

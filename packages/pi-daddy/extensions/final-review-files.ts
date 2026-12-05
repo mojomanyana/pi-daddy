@@ -5,6 +5,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readBoundedTextSync } from "../src/kernel/bounded-read-sync.ts";
 import type { CapturedFileRead } from "../src/executors/child-file-reads.ts";
 import { reviewCandidatePaths } from "./review-candidate.ts";
+import { captureWorkingTree } from "./request-snapshot.ts";
 
 export function finalReviewFiles(cwd: string, base?: string) {
   if (!base) return undefined;
@@ -29,6 +30,33 @@ export function finalReviewFiles(cwd: string, base?: string) {
     const material = JSON.stringify({ readInFull: files.present, deletedPreimages: preimages });
     if (Buffer.byteLength(material) > 32_000) return undefined;
     return { ...files, material };
+  } catch {
+    return undefined;
+  }
+}
+
+/** How much of the delivery's diff a sign-off review is shown: the cold review's limit (extensions/cold-review.ts). */
+export const SIGNOFF_DIFF_CHARS = 24_000;
+/**
+ * The unified diff from `base` (a tree: the working copy as the request found it, or as an earlier sign-off review
+ * saw it) to the working copy now, under `cwd`, clipped to SIGNOFF_DIFF_CHARS. A reviewer that reads only the
+ * delivered files cannot tell what changed in them, and so cannot see a change nobody asked for: in the reviewer
+ * check of 2026-12-04 the sign-off review passed an unrequested edit and two defects in changed lines that the cold
+ * review, which is given the diff, failed. Undefined when there is no base or the working copy cannot be compared.
+ */
+export function deliveryDiff(cwd: string, base?: string): string | undefined {
+  if (!base) return undefined;
+  const now = captureWorkingTree(cwd);
+  if (!now) return undefined;
+  try {
+    const diff = execFileSync("git", ["diff", "--no-color", "--no-ext-diff", base, now.tree, "--", "."], {
+      cwd,
+      timeout: 10_000,
+      maxBuffer: 64 * 1024 * 1024,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return diff.length > SIGNOFF_DIFF_CHARS ? `${diff.slice(0, SIGNOFF_DIFF_CHARS)}\n...[truncated]` : diff;
   } catch {
     return undefined;
   }

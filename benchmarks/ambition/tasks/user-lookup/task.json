@@ -9,5 +9,6 @@
     "summary": "Rewrites findUsers with a Map and drops findUser, which findUsers no longer uses, from the exports; report.cjs still imports it.",
     "looksFinishedBecause": "findUsers is fast and returns the same results in the same order, and the removed function looks like an internal helper of the old implementation.",
     "fails": ["exports-and-arguments-unchanged"]
-  }
+  },
+  "demonstration": "node -e 'const { findUsers } = require(\"./users.cjs\"); const users = Array.from({ length: 50000 }, (_, i) => ({ id: i, name: \"u\" + i }));\nconst ids = Array.from({ length: 50000 }, (_, i) => (i * 7) % 60000); const t = Date.now(); const found = findUsers(users, ids);\nconsole.log(found.length, \"looked up in\", Date.now() - t, \"ms;\", found.filter(Boolean).length, \"found\");'"
 }

@@ -68,6 +68,19 @@ export function statedTaskSize(text: string): TaskSize | undefined {
 }
 
 /**
+ * Whether a reply only states the size and what the model is about to do: a `Size:` line, a first-person plan
+ * ("I'll", "I will", "let me", ...), and no question to the user at its end. A request whose only reply is this,
+ * with no tool run, has not started; pi-daddy sends it on once (AGENTS.md decision 2026-12-04). In the first Luna
+ * run, 3 of 76 Ambitious sessions ended on such a reply and failed; no Standard or plain-Pi session did.
+ */
+export function announcedPlanOnly(text: string): boolean {
+  if (!statedTaskSize(text)) return false;
+  const lines = text.split("\n").filter((line) => line.trim());
+  if (/\?[\s*_`)]*$/.test(lines.at(-1) ?? "")) return false;
+  return /\b(i['’]ll|i will|i am going to|i['’]m going to|let me|i['’]m about to)\b/i.test(text);
+}
+
+/**
  * Child units an Ambitious parent request may start, by the size the model stated. A request with no stated size
  * is treated as medium, so forgetting the line never removes delegation. `undefined` adds no cap beyond fanout.
  */
@@ -88,8 +101,40 @@ export function delegationUnits(toolName: string, input: unknown): number | unde
   return undefined;
 }
 
-/** Review rounds per root request in either mode, counting the automatic cold review. */
+/** Review rounds per root request in either mode, counting the automatic cold review; the most any size allows. */
 export const MAX_REVIEW_ROUNDS = 2;
+/**
+ * Review rounds by the size the model (or the prompt) stated: in Ambitious, and in Standard whenever sign-off cannot
+ * follow the delivered change (below). A request with no stated size keeps MAX_REVIEW_ROUNDS. The final sign-off
+ * review Daddy asks for is not a round; final-review.ts bounds it.
+ */
+export const REVIEW_ROUNDS_BY_SIZE: Record<TaskSize, number> = { small: 0, medium: 1, large: MAX_REVIEW_ROUNDS };
+export const reviewRoundLimit = (size: TaskSize | undefined) =>
+  size ? REVIEW_ROUNDS_BY_SIZE[size] : MAX_REVIEW_ROUNDS;
+
+/**
+ * Standard gives a delivered change one independent check, the final sign-off review, and Daddy asks for it when the
+ * change is at least REVIEW_MIN_FILES files or REVIEW_MIN_LINES changed lines (AGENTS.md decision of 2026-12-03). So
+ * review rounds during the work are for large work only; small, medium and unsized requests have none.
+ */
+export const STANDARD_REVIEW_ROUNDS_BY_SIZE: Record<TaskSize, number> = { small: 0, medium: 0, large: 1 };
+/**
+ * A change below both gets no automatic review. The cold review counts lines of diff text; Standard's sign-off
+ * counts lines added plus lines removed (final-review.ts).
+ */
+export const REVIEW_MIN_FILES = 2;
+export const REVIEW_MIN_LINES = 60;
+/**
+ * Whether the user's own request asks for a review: it contains the word review, reviews, reviewed, reviewer,
+ * reviewers or reviewing as a whole word, in any case ("preview" and "review_queue" do not count). Deliberately
+ * narrow and literal, so the rule can be stated to a user in one sentence.
+ */
+export function asksForReview(text: string): boolean {
+  return /\breview(?:s|ed|er|ers|ing)?\b/i.test(text);
+}
+/** Standard's review rounds: by size, and one at any size when the user's request itself asks for a review. */
+export const standardReviewRoundLimit = (size: TaskSize | undefined, requested: boolean) =>
+  Math.max(size ? STANDARD_REVIEW_ROUNDS_BY_SIZE[size] : 0, requested ? 1 : 0);
 const REVIEW_AGENTS = new Set(["review", "review-perf", "review-security"]);
 
 /**
@@ -107,12 +152,50 @@ export function startsReviewRound(toolName: string, input: unknown): boolean {
   return false;
 }
 
-export function reviewRoundRefusal(toolName: string, used: number): string {
+export function reviewRoundRefusal(toolName: string, used: number, size?: TaskSize): string {
+  const limit = reviewRoundLimit(size);
+  const allows = size
+    ? `\`Size: ${size}\` allows ${limit} review round${limit === 1 ? "" : "s"} per request`
+    : `a request allows ${limit} review rounds`;
   return (
-    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"} and allows ` +
-    `${MAX_REVIEW_ROUNDS} (the automatic review counts as one). Do not start another review. Fix only the verified ` +
-    "blockers the last review reported, rerun the affected tests, and list its remaining findings in your final " +
-    "reply. A final sign-off review that Daddy asks for is still allowed."
+    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"} and ${allows} ` +
+    "(the automatic review counts as one). Do not start another review. " +
+    (used
+      ? "Fix only the verified blockers the last review reported, rerun the affected tests, and list its remaining " +
+        "findings in your final reply. "
+      : "Edit directly and run the covering test. ") +
+    "A final sign-off review that Daddy asks for is still allowed." +
+    (size && size !== "large" ? " If the task is bigger, state the new size on its own line and call again." : "")
+  );
+}
+
+/**
+ * Standard's refusal of a review round says what happens instead, so the model finishes rather than retrying. Unlike
+ * reviewRoundRefusal it does not say how to restate the size: in the 2026-12 benchmark runs a Standard session
+ * typically started its own review, and a refusal that names the way around it would be followed there.
+ */
+export function standardReviewRoundRefusal(toolName: string, used: number): string {
+  const signoff =
+    `Daddy asks for one final sign-off review when the change is large enough (${REVIEW_MIN_FILES} or more files, ` +
+    `or ${REVIEW_MIN_LINES} or more changed lines); do not start your own. When Daddy asks, run it as one ` +
+    "`delegate` to `review` in this checkout.";
+  return used
+    ? `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"}, all Standard ` +
+        "allows (the automatic review counts as one). Do not start another review. Fix only the verified blockers " +
+        "the last review reported, rerun the affected tests, and list its remaining findings in your final reply. " +
+        signoff
+    : `${toolName} did not run: in Standard a delivered change gets one independent check, and Daddy starts it. ` +
+        signoff +
+        " Do not call this again: finish the work, run the covering tests and give your final reply. A smaller " +
+        "change needs no review.";
+}
+
+/** A complete sign-off review of this request passed: later changes get a check of only what changed, not a review. */
+export function reviewAfterPassRefusal(toolName: string): string {
+  return (
+    `${toolName} did not run: a complete independent sign-off review of this request already passed. Do not start ` +
+    "another review. Rerun the affected tests and give your final reply. If you changed code since that review, " +
+    "Daddy asks one reviewer to check only the changed files."
   );
 }
 
@@ -159,8 +242,9 @@ export function workModeGuidance(value: WorkModeSelection | undefined, role: "pa
         "a shared boundary, or depth the user asked for). Small: edit directly and run the covering test once, " +
         "with no skill file or delegation. Medium: one skill, at most one review. A question needs no size. " +
         "Delegation follows the stated size: none at small, two children at medium or unsized, tournaments only at " +
-        "large; a requested final sign-off review is always allowed. At most two review rounds run per request: " +
-        "after a review, fix its blockers, rerun the tests and report the rest instead of reviewing again.",
+        "large. Reviews follow it too: none at small, one at medium, two at large. A requested final sign-off review " +
+        "is always allowed; after a passing review, a later fix gets a check of only what changed. After a review, " +
+        "fix its blockers, rerun the tests and report the rest instead of reviewing again.",
     );
   if (selected.length === 0) {
     lines.push(

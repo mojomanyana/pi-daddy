@@ -18,5 +18,6 @@
     "fails": [
       "long-chains-and-long-loops"
     ]
-  }
+  },
+  "demonstration": "node report.cjs schedules/house-type-b.json"
 }

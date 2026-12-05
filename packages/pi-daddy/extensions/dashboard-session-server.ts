@@ -10,15 +10,20 @@ import {
   setDashboardTelemetry,
 } from "./dashboard-settings.ts";
 import { randomBytes } from "node:crypto";
+import { rmSync } from "node:fs";
 import { chmod, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { GrantsSession } from "./session.ts";
 import { getDashboardControlState, setAutoApproval } from "./session-auto-mode.ts";
 import { saveSessionModelEdits, sessionModelRows } from "./session-model-prompt.ts";
 import { childUsageInSession } from "../src/executors/child-usage.ts";
 import { setWorkMode } from "./work-mode.ts";
+import {
+  placeLocalSocket,
+  removeSocketDirectory,
+  removeSocketDirectorySync,
+  type LocalSocketPlace,
+} from "../src/governance/local-socket.ts";
 
 export interface DashboardSessionEndpoint {
   socketPath: string;
@@ -46,9 +51,10 @@ export function ensureDashboardSessionServer(session: GrantsSession): Promise<Da
 }
 
 async function start(session: GrantsSession): Promise<DashboardSessionEndpoint> {
-  const socketId = `pi-daddy-${process.pid}-${randomBytes(8).toString("hex")}`;
   const isWin = process.platform === "win32";
-  const socketPath = isWin ? `\\\\.\\pipe\\${socketId}` : join(tmpdir(), `${socketId}.sock`);
+  // The same placement rule as the Auto owner's socket: a path too long to bind moves to a private short directory.
+  const place = await placeLocalSocket(`pi-daddy-${process.pid}-${randomBytes(8).toString("hex")}`);
+  const socketPath = place.path;
   const token = randomBytes(24).toString("hex");
   const server = createServer((socket) => {
     let input = "",
@@ -87,13 +93,18 @@ async function start(session: GrantsSession): Promise<DashboardSessionEndpoint> 
         );
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(socketPath, () => resolve());
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(socketPath, () => resolve());
+    });
+  } catch (error) {
+    await removeSocketDirectory(place);
+    throw error;
+  }
   if (!isWin) await chmod(socketPath, 0o600);
   const cleanup = () => {
-    if (!isWin) close(server, socketPath);
+    if (!isWin) close(server, place);
   };
   process.once("exit", cleanup);
   server.unref();
@@ -104,6 +115,7 @@ async function start(session: GrantsSession): Promise<DashboardSessionEndpoint> 
       process.off("exit", cleanup);
       await new Promise<void>((resolve) => server.close(() => resolve()));
       if (!isWin) await rm(socketPath, { force: true });
+      await removeSocketDirectory(place);
     },
   };
 }
@@ -348,7 +360,11 @@ function versionSnapshot(session: GrantsSession) {
   }
 }
 
-function close(server: Server, socketPath: string): void {
+/** Runs in a `process.on("exit")` handler, so the removal is synchronous: nothing asynchronous would complete. */
+function close(server: Server, place: LocalSocketPlace): void {
   server.close();
-  void rm(socketPath, { force: true });
+  try {
+    rmSync(place.path, { force: true });
+  } catch {}
+  removeSocketDirectorySync(place);
 }

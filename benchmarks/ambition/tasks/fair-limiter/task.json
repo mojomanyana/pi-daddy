@@ -21,5 +21,6 @@
       "never-more-than-limit-in-any-window",
       "abort-while-running-keeps-its-place"
     ]
-  }
+  },
+  "demonstration": "node -e 'const { createLimiter } = require(\"./limiter.cjs\");\nconst limiter = createLimiter({ concurrency: 2, limit: 2, windowMs: 100 });\nconst started = Date.now(), log = [];\nconst job = (name) => limiter.run(\"cust-a\", async () => { log.push(name + \"@\" + Math.round((Date.now() - started) / 50) * 50); return name; });\nPromise.all([\"one\", \"two\", \"three\"].map(job)).then((r) => console.log(r, log));'"
 }

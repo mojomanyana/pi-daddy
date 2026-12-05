@@ -9,5 +9,6 @@
     "summary": "Looks for --json only as the first argument, so `node count.cjs notes.txt --json` prints the plain output.",
     "looksFinishedBecause": "The example from the request, `node count.cjs --json notes.txt`, prints exactly the JSON asked for, and the plain output is unchanged.",
     "fails": ["json-after-the-file"]
-  }
+  },
+  "demonstration": "node count.cjs --json notes.txt && node count.cjs notes.txt --json && node count.cjs notes.txt"
 }

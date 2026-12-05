@@ -8,7 +8,7 @@ const task = (id, set) => ({ id, set, checks: CHECKS });
 /** One session as readResults returns it. `failed` lists the sub-checks that failed; none means a pass. */
 function session(taskId, arm, rep, given = {}) {
   const { failed = [], unscored = null, claim = "success", reviewPassed = false, reviewBlocked = false } = given;
-  const { tokens = 1000, costUsd = 0.01, wallMs = 1000, outcome = "completed" } = given;
+  const { tokens = 1000, costUsd = 0.01, wallMs = 1000, outcome = "completed", coldReviewsUnavailable } = given;
   const status =
     unscored === "verifier-error" ? "verifier-error" : unscored ? "not-run" : failed.length ? "fail" : "pass";
   return {
@@ -29,6 +29,7 @@ function session(taskId, arm, rep, given = {}) {
       wallMs,
       finalReviewPassed: reviewPassed,
       finalReviewBlocked: reviewBlocked,
+      ...(coldReviewsUnavailable === undefined ? {} : { coldReviewsUnavailable }),
       usage: { total: { tokens, costUsd }, unmetered: [], childModels: [] },
     },
   };
@@ -330,4 +331,104 @@ test("within each set, passed / scored is summarised per arm per tier", () => {
 
   const old = buildReport({ manifest: manifest([task("s1", "working")], ["standard", "ambitious"], 1), sessions });
   assert.deepEqual(Object.keys(old.sets.working.tiers), ["untiered"]);
+});
+
+// Breaks if summariseArm or renderMarkdown (report.mjs) stops counting the automatic reviews pi-daddy recorded as
+// unavailable (decision 2026-12-02): in the 2026-12-02 run all five timed out and the report said nothing.
+test("automatic reviews that gave no verdict are counted per arm and named in the report", () => {
+  const tasks = [task("t1", "working"), task("t2", "working")];
+  const sessions = [
+    session("t1", "standard", 1),
+    session("t2", "standard", 1),
+    session("t1", "ambitious", 1, { coldReviewsUnavailable: 2 }),
+    session("t2", "ambitious", 1, { coldReviewsUnavailable: 1 }),
+  ];
+  const report = buildReport({ manifest: manifest(tasks, ["standard", "ambitious"], 1), sessions });
+  assert.deepEqual(report.sets.working.arms.ambitious.coldReviewsUnavailable, { reviews: 3, sessions: 2 });
+  assert.deepEqual(report.sets.working.arms.standard.coldReviewsUnavailable, { reviews: 0, sessions: 0 });
+  assert.match(renderMarkdown(report), /gave no verdict[^\n]*`standard` 0 in 0 of 2 sessions; `ambitious` 3 in 2 of 2/);
+  const quiet = buildReport({ manifest: manifest(tasks, ["standard"], 1), sessions: sessions.slice(0, 2) });
+  assert.doesNotMatch(renderMarkdown(quiet), /gave no verdict/, "nothing to say when none was recorded");
+});
+
+// Breaks if the report stops counting each arm's independent checks under the model recorded for them, pools a
+// model's usage over sessions that have no record on it (a session without a strong-model record is not a zero),
+// stops pairing a strong-review arm with its same-model arm, drops the strong model from the header, or can no
+// longer read a results directory written before sessions carried these records.
+test("a run with a strong model reports where the independent checks ran and what each model came to", () => {
+  const withUsage = (entry, byModel, reviews) => {
+    entry.telemetry.usage.byModel = byModel;
+    entry.telemetry.usage.reviews = reviews;
+    return entry;
+  };
+  const cheap = (tokens, costUsd) => ({ "p/cheap": { records: 3, tokens, costUsd } });
+  const strong = (tokens, costUsd) => ({ "p/strong": { records: 2, tokens, costUsd } });
+  const reviewed = (model) => [
+    { kind: "cold-review", model },
+    { kind: "review-child", model },
+  ];
+  const sessions = [
+    withUsage(session("t1", "standard", 1, { failed: ["a"] }), cheap(1000, 0.01), [{ kind: "review-child", model: "p/cheap" }]),
+    withUsage(session("t1", "standard", 2), cheap(3000, 0.03), []),
+    withUsage(session("t1", "standard-strong-review", 1), { ...cheap(1000, 0.01), ...strong(400, 0.2) }, reviewed("p/strong")),
+    // No record on the strong model at all in this session, and one review that fell back to the session's model.
+    withUsage(session("t1", "standard-strong-review", 2), cheap(5000, 0.05), [{ kind: "review-child", model: "p/cheap" }]),
+    withUsage(session("t1", "ambitious", 1), cheap(2000, 0.02), reviewed("p/cheap")),
+    withUsage(session("t1", "ambitious", 2), cheap(2000, 0.02), []),
+  ];
+  const strongManifest = {
+    ...manifest([task("t1", "working")], ["standard", "ambitious", "standard-strong-review", "ambitious-strong-review"]),
+    model: "p/cheap",
+    strongModel: "p/strong",
+    strongReviewArms: [
+      { id: "standard-strong-review", sameModelArm: "standard" },
+      { id: "ambitious-strong-review", sameModelArm: "ambitious" },
+    ],
+    planned: 6,
+  };
+  const report = buildReport({ manifest: strongManifest, sessions });
+  assert.equal(report.run.strongModel, "p/strong");
+  // The arm that was selected but has no session is not reported as a strong-review arm of this run.
+  assert.deepEqual(report.run.strongReviewArms, [{ id: "standard-strong-review", sameModelArm: "standard" }]);
+  const arm = report.sets.working.arms["standard-strong-review"];
+  assert.deepEqual(arm.independentChecks, {
+    coldReviews: { "p/strong": 1 },
+    escalationReviews: {},
+    reviewChildren: { "p/cheap": 1, "p/strong": 1 },
+  });
+  assert.deepEqual(arm.usageByModel["p/strong"], {
+    sessions: 1,
+    tokens: { known: 1, sessions: 1, median: 400, sum: 400 },
+    costUsd: { known: 1, sessions: 1, median: 0.2, sum: 0.2 },
+  });
+  assert.deepEqual(arm.usageByModel["p/cheap"].tokens, { known: 2, sessions: 2, median: 3000, sum: 6000 });
+  assert.equal(report.sets.working.arms.standard.usageByModel["p/strong"], undefined);
+  const versus = report.sets.working.strongReviewComparisons;
+  assert.deepEqual(Object.keys(versus), ["standard-strong-review"]);
+  assert.deepEqual(
+    [versus["standard-strong-review"].against, versus["standard-strong-review"].gained, versus["standard-strong-review"].pairs],
+    ["standard", 1, 2],
+  );
+
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /^Strong model: `p\/strong`\. In `standard-strong-review` pi-daddy's reviews .* stay on `p\/cheap`\.$/m);
+  assert.match(markdown, /\| `standard-strong-review` \| `p\/strong` x1 \| `p\/cheap` x1, `p\/strong` x1 \|/);
+  assert.match(markdown, /\| `ambitious` \| `p\/cheap` x1 \| `p\/cheap` x1 \|/);
+  assert.match(markdown, /\| arm \| `p\/cheap` \| `p\/strong` \|/);
+  assert.match(markdown, /\| `standard-strong-review` \| 3000, 0\.0300 \(2\/2\) \| 400, 0\.2000 \(1\/1\) \|/);
+  assert.match(markdown, /\| `standard` \| 2000, 0\.0200 \(2\/2\) \| no record \|/);
+  assert.match(markdown, /\| `standard-strong-review` \| `standard` \| 1 \| 0 \| 1 \| 2 \|/);
+  assert.ok(report.doesNotEstablish.some((note) => /falls back to the session's model without a word/.test(note)));
+  assert.ok(report.doesNotEstablish.some((note) => /added at their own prices/.test(note)));
+
+  // A results directory from before: no strong model in the manifest, no per-model records on the sessions.
+  const older = buildReport({
+    manifest: manifest([task("t1", "working")], ["standard", "ambitious"]),
+    sessions: [session("t1", "standard", 1), session("t1", "standard", 2), session("t1", "ambitious", 1), session("t1", "ambitious", 2)],
+  });
+  assert.equal(older.run.strongModel, null);
+  assert.deepEqual(older.sets.working.arms.standard.independentChecks.reviewChildren, {});
+  assert.deepEqual(older.sets.working.strongReviewComparisons, {});
+  const olderMarkdown = renderMarkdown(older);
+  assert.doesNotMatch(olderMarkdown, /Strong model|Independent checks and the model|strong-review/);
 });

@@ -797,7 +797,10 @@ test("a changed definition cannot reuse an operation retained for the old one", 
     const after = (await selectedDefinitions(f.commands)).definitions.get("notes")!;
     assert.deepEqual([after.body === before.body, after.definitionId === before.definitionId], [true, false]);
     await f.reload();
-    await assert.rejects(f.call("delegate", call), { message: "Operation identity conflict with retained request" });
+    await assert.rejects(
+      f.call("delegate", call),
+      /^Error: Operation identity conflict with retained request: operation "probe:notes-changed" already exists \(settled\) for a different request\. Inspect or recover/,
+    );
     assert.equal(await f.launched(), 1);
   } finally {
     await f.close();

@@ -7,8 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { chmod, unlink } from "node:fs/promises";
 import { unlinkSync } from "node:fs";
 import { createServer, createConnection, type Socket } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { placeLocalSocket, removeSocketDirectory, removeSocketDirectorySync } from "./local-socket.ts";
 import type {
   AutoModeReader,
   AutoModeRef,
@@ -35,10 +34,11 @@ export async function createAutoModeAuthority(initial: {
   enabled: boolean;
   source: AutoModeSource;
 }): Promise<AutoModeAuthority> {
-  const socketId = `daddy-auto-${process.pid}-${randomBytes(8).toString("hex")}`;
   const isWin = process.platform === "win32";
+  // In the temp directory, or in a private short directory when that path could not be bound (local-socket.ts).
+  const place = await placeLocalSocket(`daddy-auto-${process.pid}-${randomBytes(8).toString("hex")}`);
   const reference = {
-    socketPath: isWin ? `\\\\.\\pipe\\${socketId}` : join(tmpdir(), `${socketId}.sock`),
+    socketPath: place.path,
     token: randomBytes(24).toString("hex"),
     ownerId: randomBytes(16).toString("hex"),
   };
@@ -172,16 +172,22 @@ export async function createAutoModeAuthority(initial: {
       }
     });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(reference.socketPath, resolve);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(reference.socketPath, resolve);
+    });
+  } catch (error) {
+    await removeSocketDirectory(place);
+    throw error;
+  }
   if (!isWin) {
     try {
       await chmod(reference.socketPath, 0o600);
     } catch (error) {
       server.close();
       await unlink(reference.socketPath).catch(() => {});
+      await removeSocketDirectory(place);
       throw error;
     }
   }
@@ -191,6 +197,7 @@ export async function createAutoModeAuthority(initial: {
     try {
       unlinkSync(reference.socketPath);
     } catch {}
+    removeSocketDirectorySync(place);
   };
   process.once("exit", exit);
   const operationAccess = connectDispatchOperations(reference);
@@ -229,6 +236,7 @@ export async function createAutoModeAuthority(initial: {
       await unlink(reference.socketPath).catch((error) => {
         if (error.code !== "ENOENT") throw error;
       });
+      await removeSocketDirectory(place);
     },
   };
 }
