@@ -40,6 +40,9 @@ const KEYS = [
   ENV_FANOUT,
   ENV_PARENT_ID,
   ENV_ACTIVITY_TIMELINE,
+  // The owning parent's offer switches (extensions/delegation-activation.ts, 2026-12-05): set per harness, never leaked.
+  "PI_DADDY_OFFER_CHAIN",
+  "PI_DADDY_REQUIRE_DESCRIBE",
 ];
 const saved = new Map<string, string | undefined>();
 

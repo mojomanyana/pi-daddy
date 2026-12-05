@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
-import { ENV_REVIEW_THINKING, GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
+import { ENV_OFFER_CHAIN, ENV_REVIEW_THINKING, GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
 import { ENV_ACTIVITY_CONTENT, ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
 
 /**
@@ -153,6 +153,8 @@ test("every environment variable the documents name is a current one, and no leg
     "PI_DADDY_PROBE_SESSIONS",
     // The operator's override of both review gates' thinking level (decision 2026-12-04); read, never propagated.
     ENV_REVIEW_THINKING,
+    // The owning parent's switch for delegate_chain (decision 2026-12-05); read, never propagated.
+    ENV_OFFER_CHAIN,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];
