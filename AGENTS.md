@@ -219,6 +219,38 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-05 — A request's "done when" lines are its contract, recorded and judged line by line
+
+The rule: a `Done when:` list in the user's request is the request's contract in either work mode. In Ambitious, the
+parent guidance (`CONTRACT_GUIDANCE` in `src/kernel/contract.ts`) asks the worker for one under its `Size:` line at
+medium or large size when the request has none: 3 to 6 checkable lines, a conflict in the request as one line with the
+choice made, then start at once, with no approval stop; the final reply marks each line met or not met. Standard gets
+no guidance. `extensions/request-contract.ts` keeps the owning parent's record: `contractLines` reads the last list in
+a reply (Markdown, bullets, numbers and checkboxes; at most 8 lines of 300 characters; a sentence starting "Done when"
+is not a heading), each version is a `pi-daddy-contract` entry, an identical restatement adds none, and the worker's
+list never replaces the user's. Both reviews get the lines with one rule (`contractForReview`): an unmet line is a
+blocker of kind 1 when the reviewer names the line and what shows it unmet, a requirement the lines left out still
+counts, and the lines never make something a blocker that the five kinds do not; a line the request does not support
+is a request conflict. A complete sign-off also answers a `CONTRACT:` section, one `N. MET|NOT MET|UNCONFIRMED` line
+each; `extensions/final-review.ts` reads a NOT MET line as a blocker, so a PASS with one is no verdict and an
+UNVERIFIED with one is a FAIL. Narrower checks (fix, evidence, change) see the lines without being asked to judge
+them, and a later PASS marks the lines an earlier review left open as met. The health line carries the contract
+(`contract 4/5 met`, `contract: N lines, not judged`, or `contract: none` when an Ambitious request at medium or large
+size gave no list) and flags lines not met. Child sessions keep no contract. `PI_DADDY_CONTRACT=0` turns the ask, the
+record and the review rule off; the benchmark's `ambitious-no-contract` arm sets it.
+What forces it: the 2026-12-04 full Luna run. split-bill passed 0 of 8 times in the reviewed arms because no session
+named the request's conflict, and wrong floor-area deliveries were signed off twice (and again in the 2026-12-05
+smoke run): the reviewer had no written statement of done to check against. Item 2 of the 2026-12-03 build order;
+the Bookie half (save, recover after compaction or in a new session, close each line) is item 3.
+Pass marks fixed before measuring (Ambitious with the contract against `ambitious-no-contract`, Luna at medium,
+complex tier plus split-bill, 4 repetitions): split-bill at least 2 of 4; no drop in passes; a contract present in at
+least 80 percent of the sessions that owe one; cost up at most 10 percent. The contract stays on by default only if
+they hold. Pinned by `test/request-contract.test.ts` (reading lists and statuses, the user's list winning, versions,
+the switch, children, the per-line record, the health line, the sign-off reading NOT MET as a blocker) and
+`test/review-calibration.test.ts` (the cold review gets the lines and is not asked to judge them).
+Not established: whether a cheap model writes useful lines, whether reviewers judge lines more reliably than the
+request, and whether naming a conflict up front makes the delivery handle it; none of it has run live yet.
+
 ### 2026-12-05 — Every request of the owning parent ends with a health line; the chat sees it only when something is off
 
 The rule: when a request of the owning parent has settled (`agent_settled`), `extensions/request-health.ts` computes

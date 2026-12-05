@@ -14,6 +14,7 @@
  * is a lower bound when any part is unknown, and the line says so.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ContractSummary } from "./request-contract.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
@@ -57,6 +58,8 @@ export interface RequestHealth {
   sentOn: number;
   verifyNudges: number;
   toolErrors: number;
+  /** The request's `Done when:` lines and the sign-off's judgement of them (request-contract.ts, 2026-12-05). */
+  contract?: ContractSummary;
   flags: string[];
 }
 
@@ -93,7 +96,12 @@ const DELEGATION_TOOLS = new Set(["delegate", "delegate_all", "delegate_chain", 
  * adding). `wallMs` is measured by the caller, and `signoffs` is the sign-off reviews the gate counted
  * (final-review.ts), which no entry records apart from other delegations.
  */
-export function requestHealth(entries: readonly unknown[], wallMs: number, signoffs = 0): RequestHealth {
+export function requestHealth(
+  entries: readonly unknown[],
+  wallMs: number,
+  signoffs = 0,
+  contract?: ContractSummary,
+): RequestHealth {
   let costKnown = false;
   const health: RequestHealth = {
     v: 1,
@@ -108,6 +116,7 @@ export function requestHealth(entries: readonly unknown[], wallMs: number, signo
     sentOn: 0,
     verifyNudges: 0,
     toolErrors: 0,
+    ...(contract ? { contract } : {}),
     flags: [],
   };
   const add = (value: number | undefined) => {
@@ -162,6 +171,8 @@ export function requestHealth(entries: readonly unknown[], wallMs: number, signo
   if (health.sentOn) flags.push("the request was sent on after only announcing a plan");
   if (health.verifyNudges >= VERIFY_NUDGES_FLAGGED) flags.push(`${health.verifyNudges} reminders to verify the work`);
   if (health.toolErrors >= TOOL_ERRORS_FLAGGED) flags.push(`${health.toolErrors} tool calls failed`);
+  if (contract && "notMet" in contract && contract.notMet)
+    flags.push(`${plural(contract.notMet, "contract line")} not met`);
   return health;
 }
 
@@ -189,12 +200,21 @@ export function healthLine(health: RequestHealth): string {
           ? "reviewed, unconfirmed"
           : "";
   const end = [outcome, health.aborted ? "stopped" : ""].filter(Boolean);
+  const contract = health.contract;
+  const terms = !contract
+    ? []
+    : !("met" in contract)
+      ? ["contract: none"]
+      : contract.judged
+        ? [`contract ${contract.met}/${contract.lines} met`]
+        : [`contract: ${plural(contract.lines, "line")}, not judged`];
   return [
     calls,
     `${seconds} s`,
     money,
     ...(health.delegations ? [plural(health.delegations, "delegation")] : []),
     `reviews: ${reviews.length ? reviews.join(", ") : "none"}`,
+    ...terms,
     ...end,
   ].join(" · ");
 }

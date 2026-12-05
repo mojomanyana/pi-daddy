@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
-import { ENV_OFFER_TOOLS, ENV_REVIEW_THINKING, GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
+import { ENV_CONTRACT, ENV_OFFER_TOOLS, ENV_REVIEW_THINKING, GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
 import { ENV_ACTIVITY_CONTENT, ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
 
 /**
@@ -155,6 +155,8 @@ test("every environment variable the documents name is a current one, and no leg
     ENV_REVIEW_THINKING,
     // The owning parent's switch for delegate_chain (decision 2026-12-05); read, never propagated.
     ENV_OFFER_TOOLS,
+    // The request contract's off switch (decision 2026-12-05); read, never propagated.
+    ENV_CONTRACT,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];
@@ -179,6 +181,8 @@ test("every environment variable the documents name is a current one, and no leg
  */
 const NOT_REFUSAL_CODES = new Set([
   "REFUSAL_CODES",
+  // The Ambitious parent's ask for a `Done when:` list (src/kernel/contract.ts, decision 2026-12-05).
+  "CONTRACT_GUIDANCE",
   // POSIX open(2) flag. Named in the bounded-reader entry because it is the specific thing that keeps a FIFO
   // from wedging session start, and no vaguer wording would let a reader check the claim.
   "O_NONBLOCK",

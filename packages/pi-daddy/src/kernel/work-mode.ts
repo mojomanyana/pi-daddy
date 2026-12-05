@@ -1,5 +1,6 @@
 /** Optional working-style guidance. This data never participates in execution authority or task identity. */
 export { ENV_WORK_MODE } from "./env-names.ts";
+import { CONTRACT_GUIDANCE } from "./contract.ts";
 export const WORK_MODE_EMPHASES = ["speed", "altitude", "depth", "range"] as const;
 export type WorkModeEmphasis = (typeof WORK_MODE_EMPHASES)[number];
 export interface WorkModeSelection {
@@ -224,8 +225,15 @@ export function ambitiousEffortRefusal(
   );
 }
 
-/** Standard is a strict prompt no-op. Concise, non-contradictory guidance for open-weight models. */
-export function workModeGuidance(value: WorkModeSelection | undefined, role: "parent" | "child"): string | undefined {
+/**
+ * Standard is a strict prompt no-op. Concise, non-contradictory guidance for open-weight models. `contract` adds the
+ * parent's `Done when:` ask (src/kernel/contract.ts, decision 2026-12-05).
+ */
+export function workModeGuidance(
+  value: WorkModeSelection | undefined,
+  role: "parent" | "child",
+  options: { contract?: boolean } = {},
+): string | undefined {
   if (!value || value.mode === "standard") return;
   const selected = value.emphases;
   const lines = [
@@ -246,6 +254,7 @@ export function workModeGuidance(value: WorkModeSelection | undefined, role: "pa
         "is always allowed; after a passing review, a later fix gets a check of only what changed. After a review, " +
         "fix its blockers, rerun the tests and report the rest instead of reviewing again.",
     );
+  if (role === "parent" && options.contract) lines.push(CONTRACT_GUIDANCE);
   if (selected.length === 0) {
     lines.push(
       role === "child"

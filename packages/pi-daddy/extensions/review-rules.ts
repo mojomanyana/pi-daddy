@@ -70,7 +70,7 @@ export function reviewVerdict(text: string): ReviewVerdict | undefined {
   return match ? (match[1] as ReviewVerdict) : undefined;
 }
 
-const SECTIONS = ["BLOCKERS", "UNCONFIRMED", "NOTES", "REQUEST CONFLICT"] as const;
+const SECTIONS = ["BLOCKERS", "UNCONFIRMED", "NOTES", "REQUEST CONFLICT", "CONTRACT"] as const;
 export type ReviewSectionName = (typeof SECTIONS)[number];
 const NOTHING = /^(?:[-*]\s*)?(?:none|n\/a|nothing)\.?$/i;
 

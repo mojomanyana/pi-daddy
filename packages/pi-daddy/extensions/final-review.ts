@@ -29,6 +29,7 @@ import {
   signoffCallInstruction,
 } from "./review-records.ts";
 import { BLOCKER_STANDARD, reviewSection, reviewVerdict, SIGNOFF_ANSWER_FORMAT } from "./review-rules.ts";
+import { contractLinesNotMet, contractReviewText, noteContractReview } from "./request-contract.ts";
 import { noteReviewFinding, reviewEvidence, reviewHistory } from "./review-evidence.ts";
 
 const MAX_CONTINUATIONS = 3;
@@ -257,6 +258,8 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
   const evidence = reviewEvidence(session);
   const history = reviewHistory(session);
   const diff = files ? deliveryDiff(request.cwd, base) : undefined;
+  // The request's contract (decision 2026-12-05): a complete review judges each line; a narrower check sees them.
+  const contract = contractReviewText(session, !findings);
   return {
     request,
     base,
@@ -266,6 +269,7 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
     ...(findings?.unconfirmed !== undefined ? { evidenceCheck: findings.unconfirmed } : {}),
     ...(findings && findings.text === undefined && findings.unconfirmed === undefined ? { changeCheck: true } : {}),
     preexisting: preexistingWorkNotice(request.start),
+    ...(contract ? { contract } : {}),
     ...(evidence ? { evidence } : {}),
     ...(history ? { history } : {}),
     ...(callId ? { callId } : {}),
@@ -320,6 +324,7 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
   return (
     [
       kind + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT + "\n",
+      ...(assignment.contract ? [assignment.contract] : []),
       files,
       ...(assignment.diff !== undefined
         ? [
@@ -380,8 +385,9 @@ export function startIndependentReview(
         Boolean(capturedFinalSession(final));
       const answer = completed ? final.text.trim() : "";
       const said = reviewVerdict(answer);
-      // A PASS that lists blockers says two things and is no verdict; an UNVERIFIED that lists blockers is a FAIL.
-      const blockers = reviewSection(answer, "BLOCKERS").length > 0;
+      // A PASS that lists blockers says two things and is no verdict; an UNVERIFIED that lists blockers is a FAIL. A
+      // contract line judged NOT MET is a blocker (decision 2026-12-05).
+      const blockers = reviewSection(answer, "BLOCKERS").length > 0 || contractLinesNotMet(session, answer).length > 0;
       const verdict = said === "PASS" && blockers ? undefined : said === "UNVERIFIED" && blockers ? "FAIL" : said;
       if (!start || !completed || !verdict) {
         invalidate(request, SIGNOFF_REASONS.noVerdict);
@@ -408,6 +414,7 @@ export function startIndependentReview(
       request.signoffs++;
       delete request.unconfirmedSettle;
       noteReviewFinding(session, "sign-off review", verdict, answer);
+      noteContractReview(session, verdict, answer);
       if (verdict === "FAIL") {
         // A complete review that reported blockers: the next sign-off review checks only the fix for them.
         if (reviewed) request.findings = { base: reviewed, text: answer.slice(0, 2_000) };
