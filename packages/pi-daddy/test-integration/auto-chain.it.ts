@@ -22,6 +22,7 @@ test("a real chain completes its admitted first child but OFF refuses the next s
     "PI_DADDY_AUTO_MODE",
     "PI_DADDY_AUTO_MODE_REF",
     "PI_DADDY_APPROVED",
+    "PI_DADDY_OFFER_TOOLS",
     "PATH",
   ];
   const before = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
@@ -29,6 +30,8 @@ test("a real chain completes its admitted first child but OFF refuses the next s
     PI_DADDY_GRANT: "tool:*",
     PI_DADDY_GATED: "tool:bash",
     PI_DADDY_AUTO_MODE: "1",
+    // The owning parent is offered the chain only when asked for (decision 2026-12-05).
+    PI_DADDY_OFFER_TOOLS: "delegate_chain",
   });
   delete process.env.PI_DADDY_AUTO_MODE_REF;
   delete process.env.PI_DADDY_APPROVED;

@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
-import { ENV_OFFER_CHAIN, ENV_REQUIRE_DESCRIBE } from "../src/kernel/env-names.ts";
+import { ENV_OFFER_TOOLS, ENV_REQUIRE_DESCRIBE } from "../src/kernel/env-names.ts";
 
 const ALL_DELEGATION_TOOL_NAMES = [
   "delegate",
@@ -14,15 +14,24 @@ const ALL_DELEGATION_TOOL_NAMES = [
 /**
  * Delegation tools the owning parent is offered only when asked for (decision 2026-12-05). In 282 benchmark sessions
  * `delegate_chain` was called 0 times and `delegate_describe` 82 times, every one an extra model call before a
- * `delegate` that binds the definition it selects anyway (bindDescribedDefinitions). `delegate_chain` comes back with
- * PI_DADDY_OFFER_CHAIN=1 or the dashboard's tool switch; `delegate_describe` when PI_DADDY_REQUIRE_DESCRIBE=1 makes
- * a describe a precondition. Child sessions keep whatever their grant activates.
+ * `delegate` that binds the definition it selects anyway (bindDescribedDefinitions). Asked for means named in
+ * PI_DADDY_OFFER_TOOLS or in Pi's own `--tools` list, or switched on in the dashboard; `delegate_describe` is also
+ * offered when PI_DADDY_REQUIRE_DESCRIBE=1 makes a describe a precondition. Child sessions keep whatever their grant
+ * activates.
  */
+const ON_REQUEST = new Set(["delegate_chain", "delegate_describe"]);
+
+/** Whether the operator named the tool: in PI_DADDY_OFFER_TOOLS, or in the `--tools`/`-t` list Pi was started with. */
+export function askedForTool(name: string, env = process.env, argv = process.argv): boolean {
+  const names = (list: string | undefined) => (list ?? "").split(",").map((item) => item.trim());
+  if (names(env[ENV_OFFER_TOOLS]).includes(name)) return true;
+  return argv.some((arg, i) => (arg === "--tools" || arg === "-t") && names(argv[i + 1]).includes(name));
+}
+
 function offeredOnRequest(name: string, root: boolean): boolean {
-  if (!root) return false;
-  if (name === "delegate_chain") return process.env[ENV_OFFER_CHAIN] !== "1";
-  if (name === "delegate_describe") return process.env[ENV_REQUIRE_DESCRIBE] !== "1";
-  return false;
+  if (!root || !ON_REQUEST.has(name)) return false;
+  if (name === "delegate_describe" && process.env[ENV_REQUIRE_DESCRIBE] === "1") return false;
+  return !askedForTool(name);
 }
 
 function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): void {

@@ -219,6 +219,24 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-05 — The owning parent is offered `delegate_chain` and `delegate_describe` only when asked for
+
+The rule: `extensions/delegation-activation.ts` leaves `delegate_chain` and `delegate_describe` out of the owning
+parent's active tools unless the operator asks for them: names them in Pi's `--tools` (`-t`) list or in
+`PI_DADDY_OFFER_TOOLS` (a comma list), or, for the chain, switches it on in the dashboard. `PI_DADDY_REQUIRE_DESCRIBE=1`,
+which makes a describe a precondition of `delegate`, also brings `delegate_describe` back. A tool named in `--tools`
+counts because the operator chose it; a pattern does not.
+Child sessions keep whatever their grant activates. `delegate` binds the definition it selects
+(`bindDescribedDefinitions`), so nothing a describe did is lost. What forced it: in 282 benchmark sessions
+`delegate_chain` was called 0 times and `delegate_describe` 82 times, each an extra model call before a `delegate`
+that bound the same definition; every offered tool's schema is also in every request's context. Pinned by
+`test/delegate-chain-wiring.test.ts` (including `askedForTool`), `test/definition-input-recovery.test.ts` and the
+integration runs that name the tools in `--tools` (`parent-run-tools`, `child-tool-delivery`, `child-usage-total`). Not established: that no workflow
+needs the chain unprompted; the switch is one variable away.
+
+The temp folders child runs leave behind were looked at in the same batch and left alone: they hold the receipts the
+cleanup and retention checks read, so removing them needs a retention design first, not a sweep.
+
 ### 2026-12-04 — Both reviews share one definition of a blocker and see the worker's runs; UNVERIFIED is its own outcome
 
 The rule, in five parts the operator approved one by one.

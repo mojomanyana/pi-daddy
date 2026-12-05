@@ -322,8 +322,8 @@ Each child is a separate OS process with its own tool allowlist, its own instruc
 siblings. `delegate_all` runs children concurrently under the active descendant capacity limit. Within a batch,
 children that require a writer reservation on the same working copy take turns. Read-only children and writers in
 separate worktrees can run concurrently.
-The owning session is offered `delegate_chain` only when `PI_DADDY_OFFER_CHAIN=1` is set or the dashboard's tool
-switch turns it on: in 282 benchmark sessions it was never called. Child sessions keep it when their grant includes
+The owning session is offered `delegate_chain` only when asked for: named in Pi's `--tools` list or in
+`PI_DADDY_OFFER_TOOLS` (a comma list), or switched on in the dashboard. In 282 benchmark sessions it was never called. Child sessions keep it when their grant includes
 it. `delegate_chain` runs steps in sequence; each step receives its predecessor's complete verified final inside a
 fenced, labelled, nonce-delimited block. A required final exceeding the 32 KiB handoff bound stops dependent steps;
 the complete result remains available to the caller. The chain is planned and gated before any step runs. A child may itself hold `delegate` and spawn further, with the
@@ -831,7 +831,8 @@ When you name an agent in `delegate`, a `delegate_all` child or a `delegate_chai
 `definitionId`. By default, Daddy pins the current selected definition for that exact name. To inspect its
 identity and context ceiling first, call `delegate_describe({agent:"build"})`. This read-only tool remembers the ID for
 `build` in the current session. The owning session is offered `delegate_describe` only when
-`PI_DADDY_REQUIRE_DESCRIBE=1` (below); child sessions keep it when their grant includes it. Tool result details record the binding in `definitionBinding.source`.
+it is named in `--tools` or `PI_DADDY_OFFER_TOOLS`, or `PI_DADDY_REQUIRE_DESCRIBE=1` (below); child sessions keep it
+when their grant includes it. Tool result details record the binding in `definitionBinding.source`.
 
 - `supplied` means the caller passed an explicit ID. It takes precedence for this call.
 - `remembered` means Daddy used the last successful describe of this agent in this session.

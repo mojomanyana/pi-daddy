@@ -17,6 +17,7 @@ import { definition, harness, restoreEnv } from "./chain-harness.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { planDelegation } from "../src/kernel/delegate.ts";
 import { chainStepSpec } from "../src/kernel/chain.ts";
+import { askedForTool } from "../extensions/delegation-activation.ts";
 
 after(cleanupTempDirs);
 afterEach(restoreEnv);
@@ -35,11 +36,21 @@ test("Turn-1 offers the owning parent delegate and delegate_all; chain and descr
 
   const asked = await harness({
     [ENV_GRANT]: "tool:read,tool:delegate",
-    PI_DADDY_OFFER_CHAIN: "1",
+    PI_DADDY_OFFER_TOOLS: "delegate_chain",
     PI_DADDY_REQUIRE_DESCRIBE: "1",
   });
   for (const name of ["delegate_chain", "delegate_describe"])
     assert.ok(asked.activeTools.has(name), `${name} is offered when its switch is set`);
+
+  // Named in Pi's own --tools list is asked for; a pattern, another flag's value or a near name is not.
+  const argv = (...args: string[]) => ["node", "pi", ...args];
+  assert.equal(askedForTool("delegate_chain", {}, argv("--tools", "read,delegate_chain")), true);
+  assert.equal(askedForTool("delegate_describe", {}, argv("-t", "read, delegate_describe")), true);
+  assert.equal(askedForTool("delegate_chain", {}, argv("--tools", "delegate*")), false);
+  assert.equal(askedForTool("delegate_chain", {}, argv("--skill", "delegate_chain")), false);
+  assert.equal(askedForTool("delegate_chain", {}, argv("--tools", "delegate_chains")), false);
+  assert.equal(askedForTool("delegate_chain", { PI_DADDY_OFFER_TOOLS: "x, delegate_chain" }, argv()), true);
+  assert.equal(askedForTool("delegate_chain", { PI_DADDY_OFFER_TOOLS: "1" }, argv()), false);
 
   const child = await harness({ [ENV_GRANT]: "tool:read,tool:delegate", PI_DADDY_DEPTH: "1", PI_DADDY_MAX_DEPTH: "3" });
   for (const name of ["delegate", "delegate_all", "delegate_chain", "delegate_describe"])
