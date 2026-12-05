@@ -9,7 +9,7 @@ import {
 import { recordRequestHealth, requestHealth } from "./request-health.ts";
 import {
   beginContract,
-  contractEnabled,
+  contractAsked,
   contractReviewText,
   contractSummary,
   forgetContract,
@@ -428,7 +428,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     beginContract(pi, session, lastPrompt, !state?.inherited && selected?.mode === "ambitious");
     typed = undefined;
     if (state?.inherited) return;
-    const guidance = workModeGuidance(selected, "parent", { contract: contractEnabled() });
+    const guidance = workModeGuidance(selected, "parent", { contract: contractAsked() });
     if (!guidance) return;
 
     // Mechanical lever 1: for explicit `speed` (without depth/altitude), lower thinking to "low".

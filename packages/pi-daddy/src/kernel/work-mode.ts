@@ -70,16 +70,25 @@ export function statedTaskSize(text: string): TaskSize | undefined {
 
 /**
  * Whether a reply only states the size and what the model is about to do: a `Size:` line, a first-person plan
- * ("I'll", "I will", "let me", ...), and no question to the user at its end. A request whose only reply is this,
- * with no tool run, has not started; pi-daddy sends it on once (AGENTS.md decision 2026-12-04). In the first Luna
- * run, 3 of 76 Ambitious sessions ended on such a reply and failed; no Standard or plain-Pi session did.
+ * ("I'll", "I will", "let me", ...), and no question to the user at its end; or nothing but the size line, with at
+ * most a parenthesised reason and a list under it. A request whose only reply is this, with no tool run, has not
+ * started; pi-daddy sends it on once (AGENTS.md decisions 2026-12-04 and 2026-12-05). In the first Luna run, 3 of 76
+ * Ambitious sessions ended on such a reply and failed; no Standard or plain-Pi session did. In the 2026-12-05 run one
+ * more ended on a reply of just `Size: small`.
  */
 export function announcedPlanOnly(text: string): boolean {
   if (!statedTaskSize(text)) return false;
   const lines = text.split("\n").filter((line) => line.trim());
   if (/\?[\s*_`)]*$/.test(lines.at(-1) ?? "")) return false;
+  // Nothing but the size line, perhaps with a list under it: the 2026-12-05 run had a reply of just `Size: small`.
+  if (lines.some((line) => SIZE_ONLY.test(line)) && lines.every((line) => SIZE_ONLY.test(line) || LIST_LINE.test(line)))
+    return true;
   return /\b(i['’]ll|i will|i am going to|i['’]m going to|let me|i['’]m about to)\b/i.test(text);
 }
+/** A line that states the size and at most a parenthesised reason. */
+const SIZE_ONLY = /^[\s>*_`-]*size[*_`]*\s*:\s*[*_`]*\s*(?:small|medium|large)\b[*_`]*\s*(?:\([^)]*\))?[\s.*_`]*$/i;
+/** A `Done when` heading or a bullet or numbered item. */
+const LIST_LINE = /^[\s>#*_`-]*done when\b|^\s*(?:[-*•+]|\d{1,2}[.)])\s+/i;
 
 /**
  * Child units an Ambitious parent request may start, by the size the model stated. A request with no stated size

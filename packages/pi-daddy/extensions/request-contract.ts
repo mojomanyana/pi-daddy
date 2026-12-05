@@ -3,10 +3,12 @@
  * version a later restatement makes, and the latest sign-off review's judgement of each line. Text handling is in
  * src/kernel/contract.ts.
  *
- * The lines are the user's when the request itself has a `Done when:` list; otherwise, in an Ambitious request, the
- * worker's, from the list the guidance asks for at medium or large size. A worker's list restated with other lines is
- * a new version, recorded beside the old one; a user's list is never replaced by the worker's. PI_DADDY_CONTRACT=0
- * turns the whole contract off, for a control arm. Child sessions keep no contract: their parent's reviews judge it.
+ * The lines are the user's when the request itself has a `Done when:` list. With PI_DADDY_CONTRACT=ask, an Ambitious
+ * request with none also takes the worker's, from the list the guidance then asks for at medium or large size; a
+ * worker's list restated with other lines is a new version, recorded beside the old one, and a user's list is never
+ * replaced by the worker's. The worker's list is off by default since the 2026-12-05 run (AGENTS.md): a reviewer
+ * checking the worker's own lines signed off work that missed a requirement the lines left out.
+ * PI_DADDY_CONTRACT=0 turns the whole contract off. Child sessions keep no contract: their parent's reviews judge it.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { contractForReview, contractLines, contractStatuses, type ContractStatus } from "../src/kernel/contract.ts";
@@ -32,9 +34,18 @@ interface State {
 }
 const states = new WeakMap<GrantsSession, State>();
 
-/** Whether the contract is on: everywhere unless PI_DADDY_CONTRACT=0. */
-export function contractEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[ENV_CONTRACT] !== "0";
+/**
+ * PI_DADDY_CONTRACT: `0` or `off` turns the contract off; `ask` (or `1`) also asks an Ambitious worker for its own
+ * list; anything else, or unset, keeps the user's own list only.
+ */
+export function contractMode(env: NodeJS.ProcessEnv = process.env): "off" | "user" | "ask" {
+  const value = env[ENV_CONTRACT]?.trim().toLowerCase();
+  if (value === "0" || value === "off") return "off";
+  return value === "ask" || value === "1" ? "ask" : "user";
+}
+/** Whether the Ambitious parent is asked for its own `Done when:` list (src/kernel/contract.ts, CONTRACT_GUIDANCE). */
+export function contractAsked(env: NodeJS.ProcessEnv = process.env): boolean {
+  return contractMode(env) === "ask";
 }
 
 function setContract(state: State, source: Contract["source"], lines: string[]): void {
@@ -49,12 +60,12 @@ function setContract(state: State, source: Contract["source"], lines: string[]):
 
 /**
  * A new request of the owning parent: its own `Done when:` list is the contract; `askWorker` (an Ambitious request)
- * lets the worker's list be one when the request has none.
+ * lets the worker's list be one when the request has none and the contract mode is `ask`.
  */
 export function beginContract(pi: State["pi"], session: GrantsSession, prompt: string, askWorker: boolean): void {
   states.delete(session);
-  if (!contractEnabled() || session.depth !== 0 || session.ownExecutionId) return;
-  const state: State = { pi, askWorker };
+  if (contractMode() === "off" || session.depth !== 0 || session.ownExecutionId) return;
+  const state: State = { pi, askWorker: askWorker && contractAsked() };
   states.set(session, state);
   const lines = contractLines(prompt);
   if (lines) setContract(state, "user", lines);

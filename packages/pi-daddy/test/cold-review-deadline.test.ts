@@ -95,7 +95,9 @@ async function settingRequest(t: test.TestContext, answer: Answer) {
     },
   };
   hooks.get("before_agent_start")!({ prompt: "Build the limiter", systemPromptOptions: { sections: {} } }, ctx);
-  hooks.get("message_end")!({ message: { role: "assistant", content: [{ type: "text", text: "Size: medium" }] } });
+  hooks.get("message_end")!({
+    message: { role: "assistant", content: [{ type: "text", text: "Size: medium. Changed the files." }] },
+  });
   await writeFile(join(cwd, "a.ts"), "export const a = 1;\n".repeat(40));
   await writeFile(join(cwd, "b.ts"), "export const b = 1;\n".repeat(40));
   const call = (toolName: string, input: unknown) =>

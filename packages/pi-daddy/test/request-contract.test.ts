@@ -17,6 +17,8 @@ import { standardWorkMode, workModeGuidance } from "../src/kernel/work-mode.ts";
 import {
   beginContract,
   CONTRACT_ENTRY,
+  contractAsked,
+  contractMode,
   contractLinesNotMet,
   contractReviewText,
   contractSummary,
@@ -110,9 +112,10 @@ test("Ambitious asks the parent for the list only with the contract on; Standard
   assert.equal(workModeGuidance(standardWorkMode(), "parent", { contract: true }), undefined);
 });
 
-test("the user's list is the contract in any mode; the worker's counts in Ambitious, and each new version is recorded", () => {
+test("the user's list is the contract in any mode; the worker's counts in Ambitious when asked, each version recorded", () => {
   // Breaks if: the worker can replace the user's list, a repeated list makes a new version, a list in a Standard
   // reply becomes a contract, or the entry stops carrying source, version and lines.
+  process.env.PI_DADDY_CONTRACT = "ask";
   const user = recorder();
   const a = owner();
   beginContract(user.pi, a, "Fix totals.\nDone when:\n- totals add up", false);
@@ -146,6 +149,31 @@ test("the user's list is the contract in any mode; the worker's counts in Ambiti
   assert.equal(contractReviewText(c, true), undefined);
 });
 
+// Breaks if the worker's own list comes back by default (decision 2026-12-05: the reviewer then checked the worker's
+// lines and signed off work missing a requirement they left out), or the user's list stops counting by default.
+test("by default only the user's own list is a contract; the worker is neither asked nor read", () => {
+  delete process.env.PI_DADDY_CONTRACT;
+  const { pi, entries } = recorder();
+  const a = owner();
+  beginContract(pi, a, "Fix totals", true);
+  noteContractText(a, "Size: large\nDone when:\n- mine");
+  assert.equal(entries.length, 0);
+  assert.equal(contractSummary(a), undefined, "nothing is owed when nothing was asked");
+  beginContract(pi, a, "Fix totals.\nDone when:\n- totals add up", true);
+  assert.deepEqual(
+    entries.map((e) => e.data.source),
+    ["user"],
+  );
+  assert.deepEqual(
+    [contractMode({}), contractMode({ PI_DADDY_CONTRACT: "ask" }), contractMode({ PI_DADDY_CONTRACT: "1" })],
+    ["user", "ask", "ask"],
+  );
+  assert.deepEqual(
+    [contractMode({ PI_DADDY_CONTRACT: "0" }), contractMode({ PI_DADDY_CONTRACT: "off" }), contractAsked({})],
+    ["off", "off", false],
+  );
+});
+
 test("PI_DADDY_CONTRACT=0 turns the contract off, and a child session keeps none", () => {
   process.env.PI_DADDY_CONTRACT = "0";
   const off = recorder();
@@ -177,6 +205,7 @@ test("a sign-off's judgement is kept per line; a later PASS settles what an earl
   assert.equal(contractSummary(a), undefined);
 
   const b = owner();
+  process.env.PI_DADDY_CONTRACT = "ask";
   beginContract(pi, b, "Fix it", true);
   noteContractText(b, "Size: small");
   assert.equal(contractSummary(b), undefined, "small work owes no list");

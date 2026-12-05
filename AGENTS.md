@@ -219,11 +219,35 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-05 — The benchmark reads typographic quotes as plain ones
+
+The verifier kit's `finalMessage` and the claim label (`judge.mjs`) read ’ ‘ ʼ as ' and “ ” as " (`plainQuotes` in
+`benchmarks/ambition/verifier-kit.mjs`). split-bill's `names-the-conflict` check is a word list written with plain
+apostrophes, and Luna writes "isn’t possible" and "can’t all be exactly equal": rescored with the quotes read as plain,
+split-bill went from 0 to 2 of 4 in the reviewed Ambitious arms of both the 2026-12-04 and the 2026-12-05 runs, so the
+earlier "split-bill 0 of 8 in the reviewed arms" was mostly this. The claim label missed "couldn’t" and "doesn’t
+work" the same way, so incorrect approvals were overcounted where a message admitted a problem with a curly
+apostrophe. The kit is a frozen file: every task digest changed, and results before and after must not be pooled.
+The slugify reference now reads its request literally (every combining mark stripped after decomposition, letters and
+digits of any script kept, a cap of 50 characters) after reviewers flagged the ASCII-only reference and then a
+version that kept marks. Pinned by `tasks.test.mjs` and `judge.test.mjs`.
+
 ### 2026-12-05 — A request's "done when" lines are its contract, recorded and judged line by line
 
-The rule: a `Done when:` list in the user's request is the request's contract in either work mode. In Ambitious, the
-parent guidance (`CONTRACT_GUIDANCE` in `src/kernel/contract.ts`) asks the worker for one under its `Size:` line at
-medium or large size when the request has none: 3 to 6 checkable lines, a conflict in the request as one line with the
+**Amended the same day, after measuring it: only the user's own list is a contract by default.** The worker's list
+is asked for and read only with `PI_DADDY_CONTRACT=ask` (the benchmark's `ambitious-contract` arm); `0` or `off` turns
+the user's list off too. The contract run of 2026-12-05 (Luna at medium, 96 sessions) missed two of the four pass
+marks fixed beforehand: passes 16 of 24 with the worker's list against 18 without (with split-bill rescored for the
+quote bug below: 18 against 20), and split-bill could not be tested, because Luna sized it small every time and was
+never asked for a list. A list was present in 18 of the 18 sessions that owed one (median 4 lines) and cost stayed
+within 10 percent. The losses point at anchoring: in both critical-path failures the worker's lines covered long
+chains but not long loops, the sign-off judged all lines met and signed off, and the verifier failed the long-loop
+checks; without the list the same task passed 4 of 4. A user's list is kept on because it is the user's own statement
+of done, costs nothing when absent, and was not what failed; it has not been measured.
+
+The rule as first built: a `Done when:` list in the user's request is the request's contract in either work mode. In
+Ambitious, the parent guidance (`CONTRACT_GUIDANCE` in `src/kernel/contract.ts`) asks the worker for one under its
+`Size:` line at medium or large size when the request has none: 3 to 6 checkable lines, a conflict in the request as one line with the
 choice made, then start at once, with no approval stop; the final reply marks each line met or not met. Standard gets
 no guidance. `extensions/request-contract.ts` keeps the owning parent's record: `contractLines` reads the last list in
 a reply (Markdown, bullets, numbers and checkboxes; at most 8 lines of 300 characters; a sentence starting "Done when"
@@ -360,6 +384,11 @@ weak test can lead a reviewer to PASS); that the contest is used once only (it i
 limit); that edits made by shell commands are seen as edits.
 
 ### 2026-12-04 — A request whose only reply announces its plan is sent on once
+
+**Amended 2026-12-05:** a reply that is nothing but the size line (with at most a parenthesised reason, and perhaps a
+list under it) counts too. In the contract run of 2026-12-05 one Ambitious glob-match session replied `Size: small`, ran no
+tool and ended after one model call with every check failed; it had no first-person phrase for the rule to read.
+Pinned by `test/work-mode-effort.test.ts`.
 
 The rule: when the owning parent's request is about to settle, no tool has run in it, and its last reply states a size
 and a first-person plan without ending on a question (`announcedPlanOnly` in `src/kernel/work-mode.ts`: a `Size:` line,

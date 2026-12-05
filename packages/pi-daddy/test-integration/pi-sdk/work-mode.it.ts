@@ -94,10 +94,10 @@ test("an Ambitious request whose only reply announces its plan is sent on once t
   }
 });
 
-// Breaks if the request contract (decision 2026-12-05) stops being asked for in a real Ambitious system prompt, read
-// from a real Pi assistant message at message_end, recorded in the session, or carried into the health record; or
-// if PI_DADDY_CONTRACT=0 stops turning all of it off.
-test("an Ambitious reply's Done when list is asked for, recorded and carried into the request's health", async () => {
+// Breaks if the request contract (decision 2026-12-05) stops being asked for in a real Ambitious system prompt with
+// PI_DADDY_CONTRACT=ask, read from a real Pi assistant message at message_end, recorded in the session, or carried
+// into the health record; or if the worker's list is asked for or read without it.
+test("with the contract asked for, an Ambitious reply's Done when list is recorded and carried into health", async () => {
   const keys = [
     ...GRANT_ENV_KEYS,
     "PI_CODING_AGENT_DIR",
@@ -109,7 +109,7 @@ test("an Ambitious reply's Done when list is asked for, recorded and carried int
   const reply =
     "Size: medium\n\nDone when:\n- totals add up to the bill\n- an empty list gives 0\n\nI ran the check: it passes.";
   try {
-    for (const contract of [undefined, "0"]) {
+    for (const contract of ["ask", undefined, "0"]) {
       for (const key of keys) delete process.env[key];
       process.env.PI_DADDY_ACTIVITY_TIMELINE = "off";
       if (contract) process.env.PI_DADDY_CONTRACT = contract;
@@ -131,7 +131,8 @@ test("an Ambitious reply's Done when list is asked for, recorded and carried int
         const entries = fixture.session.sessionManager.getEntries() as any[];
         const recorded = entries.filter((entry) => entry.customType === "pi-daddy-contract").map((entry) => entry.data);
         const health = entries.filter((entry) => entry.customType === "pi-daddy-request-health").at(-1)?.data;
-        if (contract) {
+        if (contract !== "ask") {
+          // Off by default since the 2026-12-05 run; PI_DADDY_CONTRACT=0 turns off the user's list as well.
           assert.doesNotMatch(prompt, /Done when:/);
           assert.deepEqual(recorded, []);
           assert.equal(health?.contract, undefined);

@@ -420,9 +420,10 @@ test("Standard at small, medium or unsized: no review round, no cold review, one
     f.settled();
   }
   assert.deepEqual(f.reviews, [], "no automatic cold review below large");
-  // A small change, whatever the size says: no hold, no review of any kind.
+  // A small change, whatever the size says: no hold, no review of any kind. The reply reports work: a bare size line
+  // with no tool run would be sent on (decision 2026-12-05).
   f.start();
-  f.say("Size: large");
+  f.say("Size: large. Changed app.ts.");
   await f.deliver(["app.ts"]);
   assert.equal(await f.settle(), undefined, "one file, two changed lines");
   assert.deepEqual(f.reviews, []);
@@ -443,7 +444,7 @@ test("Standard at large: one review round, which the automatic cold review uses 
   assert.deepEqual(f.reviews, [], "the model's review was the round: no cold review");
   f.settled();
   f.start();
-  f.say("Size: large");
+  f.say("Size: large. Changed app.ts and lib.ts.");
   await f.deliver(["app.ts", "lib.ts"]);
   assert.equal(typeOf(await f.settle()), "pi-daddy-final-review", "then the sign-off hold, in the same settle");
   assert.deepEqual(f.reviews, ["strong"], "no model review: the cold review is the round");
