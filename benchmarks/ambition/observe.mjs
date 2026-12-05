@@ -184,6 +184,8 @@ export function readSession(path) {
       finalReviewBlocked: false,
       coldReviewsUnavailable: 0,
       modelUsage: { calls: [], tools: {} },
+      contract: null,
+      health: null,
     };
   const { entries } = jsonLines(path);
   let finalText = "";
@@ -205,7 +207,30 @@ export function readSession(path) {
       (e) => e?.type === "custom" && e.customType === "pi-daddy-cold-review-unavailable",
     ).length,
     modelUsage: readModelUsage(entries),
+    ...readContractAndHealth(entries),
   };
+}
+
+/**
+ * The request's contract and health as pi-daddy recorded them (extensions/request-contract.ts and
+ * request-health.ts, decisions of 2026-12-05): the last version of the `Done when:` lines, and the last request's
+ * health record with its flags and its judgement of the contract. An older pi-daddy wrote neither: null.
+ */
+export function readContractAndHealth(entries) {
+  let contract = null;
+  let health = null;
+  for (const entry of entries) {
+    if (entry?.type !== "custom" || !entry.data || typeof entry.data !== "object") continue;
+    if (entry.customType === "pi-daddy-contract" && Array.isArray(entry.data.lines))
+      contract = { source: String(entry.data.source), version: Number(entry.data.version), lines: entry.data.lines.length };
+    if (entry.customType === "pi-daddy-request-health")
+      health = {
+        flags: Array.isArray(entry.data.flags) ? entry.data.flags.map(String) : [],
+        contract: entry.data.contract && typeof entry.data.contract === "object" ? entry.data.contract : null,
+        line: typeof entry.data.line === "string" ? entry.data.line : null,
+      };
+  }
+  return { contract, health };
 }
 
 /**

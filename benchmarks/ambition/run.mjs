@@ -183,6 +183,8 @@ async function runCell(cell, context) {
       finalReviewPassed: session.finalReviewPassed,
       finalReviewBlocked: session.finalReviewBlocked,
       coldReviewsUnavailable: session.coldReviewsUnavailable,
+      contract: session.contract,
+      health: session.health,
       tools: events.tools,
       usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem, session }),
       eventsTruncated: process.eventsTruncated,
@@ -263,6 +265,7 @@ export async function runBenchmark(options, overrides = {}) {
     // The model the -strong-review arms run pi-daddy's reviews on, and which arms those are; null without one.
     strongModel: options.strongModel ?? null,
     strongReviewArms: arms.filter((arm) => arm.strongReview).map((arm) => ({ id: arm.id, sameModelArm: arm.sameModelArm })),
+    switchArms: arms.filter((arm) => arm.against).map((arm) => ({ id: arm.id, against: arm.against, env: arm.env })),
     timeoutSec: options.timeoutSec,
     reps: options.reps,
     seed: live ? null : options.seed,

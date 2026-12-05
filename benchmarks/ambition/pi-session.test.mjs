@@ -10,6 +10,7 @@ import {
   ARMS,
   ECOSYSTEM_SETTINGS,
   STRONG_REVIEW_ARMS,
+  SWITCH_ARMS,
   WORK_MODE_ENTRY,
   armEnvironment,
   ecosystemSettings,
@@ -552,4 +553,23 @@ test("model tiers set in the operator's environment do not reach a session", asy
     assert.deepEqual(Object.keys(env).filter((key) => key.startsWith("PI_ECO_")), [], arm.id);
     assert.deepEqual(resolveEcosystemModelCandidates("strong", env), [], arm.id);
   }
+});
+
+// Breaks if a switch arm stops being its base arm plus one environment setting, joins a run nobody named it in,
+// or loses the setting on its way to the session's environment.
+test("a switch arm is its base arm plus one pi-daddy setting, and runs only when named", () => {
+  const [arm] = SWITCH_ARMS;
+  const base = ARMS.find((candidate) => candidate.id === arm.against);
+  assert.equal(arm.id, "ambitious-no-contract");
+  assert.deepEqual(arm.selection, base.selection);
+  assert.equal(arm.ecosystem, base.ecosystem);
+  assert.deepEqual(armEnvironment(arm, { ledgerPath: "/l" }), {
+    ...armEnvironment(base, { ledgerPath: "/l" }),
+    PI_DADDY_CONTRACT: "0",
+  });
+  assert.ok(!selectArms(null).some((candidate) => candidate.id === arm.id));
+  assert.deepEqual(
+    selectArms(["ambitious", "ambitious-no-contract"]).map((candidate) => candidate.id),
+    ["ambitious", "ambitious-no-contract"],
+  );
 });

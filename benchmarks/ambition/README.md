@@ -15,6 +15,7 @@ Every arm gets the same model, thinking level, starting files, request text and 
 | `ambitious` | the same | Ambitious, no emphasis (balanced) |
 | `ambitious-speed`, `-altitude`, `-depth`, `-range` | the same | Ambitious with that one emphasis |
 | `standard-strong-review`, `ambitious-strong-review` | the same, with two more settings in `ecosystem.json` | Standard, Ambitious balanced |
+| `ambitious-no-contract` | the same, with `PI_DADDY_CONTRACT=0` in the environment | Ambitious balanced |
 
 `standard` is the default baseline, because it differs from the Ambitious arms in the seeded mode alone. Choose another with `--baseline`, at run time or again at report time.
 
@@ -30,6 +31,8 @@ Three things follow from how pi-daddy reads those settings, and belong to what s
 - Nothing fails closed. A strong model Pi does not know, or has no credential for, leaves both reviews on the session's model without a word, and a session may name a model for a child itself. The report therefore prints the model each independent check was recorded on; read that table first.
 
 The operator's own `PI_ECO_*` variables (which win over `ecosystem.json` in pi-daddy) are removed from every session, so a model tier set in your shell cannot give an arm a tier its profile does not name.
+
+`ambitious-no-contract` is a switch arm: `ambitious` with one pi-daddy switch set, here the request contract turned off (no `Done when:` ask, record or review rule; pi-daddy's decision of 2026-12-05). A switch arm runs only when `--arms` names it, and the report pairs it with its base arm by task and repetition. With pi-daddy at that decision or later, `ambitious` itself has the contract.
 
 Three things the arms do by themselves are part of what is being measured, not differences this runner adds. The Faster delivery emphasis lowers the root's thinking level when it starts above `low` (at the default `--thinking low` that lever does nothing). Ambitious raises the default delegation fan-out. Balanced Ambitious and Deeper proof request an automatic cold review.
 
@@ -141,6 +144,9 @@ All counts are per set (working, holdout) and per arm.
 - **independent checks and the model each ran on** (runs with `--strong-model`): per arm, the automatic cold reviews counted under the model that answered them (from the session file's `pi-daddy:model-usage:v1` records) and the governed `review` children under the model pi-daddy started them on (from the governance ledger). A provider may name the answering model differently from the one asked for, so the labels are printed as recorded and nothing is matched against `--strong-model`. A strong-review arm whose checks are listed under the session's model did not get what the arm is for.
 - **usage by recorded model** (the same runs): per arm and model, over the scored sessions that have a record on that model, the median tokens and cost of those records. A session without a record on a model is left out of that model's figures; it is not a zero. Calls that left no record of their model are listed under `model not recorded` with an unknown figure.
 - **each strong-review arm against the same arm reviewing on the session's model**: gained, regressed, unchanged and pairs as above, with the same-model arm in the baseline's place. It is printed when both arms were run.
+- **each switch arm against its base arm**: the same pairing, with the switch named. Gained means the switch arm passed where the base arm failed.
+- **the request contract and health line** (pi-daddy at its decisions of 2026-12-05 or later): per arm, from each session's last `pi-daddy-request-health` record, how many sessions owed a contract (the record names one, or says one was due at medium or large size) and how many had one, the median number of lines, the lines met of the lines a final sign-off judged, and how many sessions the health line flagged, with each flag's count (numbers in a flag read as N). A session without a record is in none of these.
+- **by task**: passed / scored per arm for each task of the set.
 - **median wall s**: wall-clock time of scored sessions.
 - **median tokens, median cost (known/scored)**: the root session's own model calls plus children recorded in the governance ledger plus the model calls pi-daddy makes itself and records in the session file (`pi-daddy:model-usage:v1`: the automatic cold review, `quick_review`, a tournament's candidates and judge), and how many scored sessions had a known total. A quantity nobody recorded is `unknown`; it is never counted as zero and no total is printed over a set that includes one. Cost is Pi's figure, a catalog estimate unless the provider billed it; a zero estimate is treated as no price, not as free.
 

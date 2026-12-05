@@ -432,3 +432,69 @@ test("a run with a strong model reports where the independent checks ran and wha
   const olderMarkdown = renderMarkdown(older);
   assert.doesNotMatch(olderMarkdown, /Strong model|Independent checks and the model|strong-review/);
 });
+
+// Breaks if a switch arm stops being paired with its base arm, the contract figures stop counting only sessions
+// whose record owes a contract, lines met stop coming from judged sessions only, or the health flags stop being
+// counted by kind (pi-daddy's decisions of 2026-12-05).
+test("a switch arm is paired with its base arm, and the contract and health line are summarised per arm", () => {
+  const tasks = [task("t1", "working"), task("t2", "working")];
+  const withHealth = (s, health, contract = null) => {
+    s.telemetry.health = health;
+    s.telemetry.contract = contract;
+    return s;
+  };
+  const judged = (lines, met, notMet) => ({ lines, source: "worker", met, notMet, unconfirmed: 0, judged: true });
+  const sessions = [
+    session("t1", "plain-pi", 1),
+    session("t2", "plain-pi", 1),
+    // Lines no sign-off judged count as present, not as met or judged.
+    withHealth(
+      session("t1", "ambitious", 1),
+      { flags: [], contract: { ...judged(4, 0, 0), judged: false } },
+      { lines: 4 },
+    ),
+    withHealth(
+      session("t2", "ambitious", 1, { failed: ["a"] }),
+      { flags: ["1 contract line not met", "the delivery settled BLOCKED"], contract: judged(5, 3, 1) },
+      { lines: 5 },
+    ),
+    withHealth(session("t1", "ambitious-no-contract", 1, { failed: ["b"] }), { flags: [], contract: null }),
+    withHealth(session("t2", "ambitious-no-contract", 1, { failed: ["a"] }), {
+      flags: ["2 calls refused by Daddy's limits"],
+      contract: null,
+    }),
+  ];
+  const report = buildReport({
+    manifest: {
+      ...manifest(tasks, ["plain-pi", "ambitious", "ambitious-no-contract"], 1),
+      baseline: "plain-pi",
+      switchArms: [{ id: "ambitious-no-contract", against: "ambitious", env: { PI_DADDY_CONTRACT: "0" } }],
+    },
+    sessions,
+  });
+  const set = report.sets.working;
+  assert.deepEqual(
+    [set.switchComparisons["ambitious-no-contract"].against, set.switchComparisons["ambitious-no-contract"].regressed],
+    ["ambitious", 1],
+  );
+  assert.deepEqual(set.arms.ambitious.contract, {
+    owed: 2,
+    present: 2,
+    medianLines: 4.5,
+    linesMet: 3,
+    linesJudged: 5,
+    linesNotMet: 1,
+  });
+  assert.deepEqual(set.arms["ambitious-no-contract"].contract.owed, 0);
+  assert.deepEqual(set.arms.ambitious.health, {
+    recorded: 2,
+    flagged: 1,
+    byFlag: { "N contract line not met": 1, "the delivery settled BLOCKED": 1 },
+  });
+  assert.equal(set.arms["plain-pi"].health.recorded, 0);
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /\| `ambitious-no-contract` \| `PI_DADDY_CONTRACT=0` \| `ambitious` \| 0 \| 1 \| 1 \| 2 \|/);
+  assert.match(markdown, /\| `ambitious` \| 2 \/ 2 \| 4\.5 \| 3 \/ 5 \| 1 \/ 2 \| N contract line not met \(1\); the delivery/);
+  assert.match(markdown, /\| `ambitious-no-contract` \| 0 \/ 0 \| unknown \| 0 \/ 0 \| 1 \/ 2 \| N calls refused/);
+  assert.match(markdown, /By task, passed \/ scored:\n\n\| arm \| `t1` \| `t2` \|/);
+});

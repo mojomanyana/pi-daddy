@@ -626,3 +626,16 @@ test("a live strong-review profile holds both providers' credentials, every othe
     /Provider "absent" not configured in auth\.json/,
   );
 });
+
+// Breaks if run.mjs stops keeping the contract and health record pi-daddy wrote (decisions of 2026-12-05) in the
+// session's telemetry, where the report reads them.
+test("the request's contract and health line reach the report", async (t) => {
+  const health = { line: "2 model calls", flags: ["the delivery settled BLOCKED"], contract: { lines: 1, judged: false } };
+  const run = await runBenchmark(options(t, ["--tasks", "order-total", "--arms", "ambitious", "--reps", "1"]), {
+    ...nothingLive(),
+    behaviour: () => ({ solution: "reference", says: "success", usage: "known", health }),
+  });
+  const [row] = run.report.sessions;
+  assert.deepEqual(row.contract, { source: "worker", version: 1, lines: 1 });
+  assert.deepEqual(row.health, { flags: health.flags, contract: health.contract, line: health.line });
+});
