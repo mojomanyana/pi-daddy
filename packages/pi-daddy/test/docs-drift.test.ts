@@ -196,6 +196,8 @@ const NOT_REFUSAL_CODES = new Set([
   "REFUSAL_CODES",
   // The Ambitious parent's ask for a `Done when:` list (src/kernel/contract.ts, decision 2026-12-05).
   "CONTRACT_GUIDANCE",
+  // What is on when neither the environment nor the saved settings name a feature (extensions/features.ts).
+  "DEFAULT_FEATURES",
   // POSIX open(2) flag. Named in the bounded-reader entry because it is the specific thing that keeps a FIFO
   // from wedging session start, and no vaguer wording would let a reader check the claim.
   "O_NONBLOCK",

@@ -51,8 +51,9 @@ export const ENV_OFFER_TOOLS = "PI_DADDY_OFFER_TOOLS";
  */
 export const ENV_CONTRACT = "PI_DADDY_CONTRACT";
 /**
- * Comma list of quality features under measurement, each off unless named (extensions/features.ts, 2026-12-06):
- * `editcheck`, `brief`, `answer`, `ledger`, `oracle`, `acceptance`; `all` turns those on. `profile` only by name.
+ * Comma list of features under measurement (extensions/features.ts, 2026-12-06): `editcheck`, `brief`, `answer`,
+ * `ledger`, `oracle`, `acceptance`, `fixfirst`; `all` turns those on; `profile` only by name. Set, even empty, it
+ * decides alone; unset, the `features` list saved in ecosystem.json does (the dashboard's Quality features).
  */
 export const ENV_FEATURES = "PI_DADDY_FEATURES";
 /** `provider/model` for the planning check and the acceptance tests; unset: the strong tier, then the session's model. */

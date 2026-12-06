@@ -219,6 +219,37 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-06 — The features are settings too: the dashboard switches them, the environment still decides alone
+
+Asked for by the owner the day the features were built: switch them in the dashboard, and try them on by default.
+
+`extensions/features.ts` now reads a feature from three places, in this order. `PI_DADDY_FEATURES`, when the
+variable is set at all, decides alone: an empty value means none. Otherwise the `features` list saved in
+`ecosystem.json`. Otherwise `DEFAULT_FEATURES`, which is empty. The saved list is re-read when the file changes, so
+a toggle applies from the next request without a restart.
+
+The dashboard lists every feature with one line on what it does and costs: a card in the web view, and a section
+under Settings in the terminal panel with `[u]` to toggle one, all, or none. A toggle goes through `/api/config`
+(`toggleFeature`) to `setFeature`, which writes the list back and touches no other setting. It is refused while
+the variable is set (the screen says the environment decides), for an unknown name, and for `ledger` while `oracle`
+or `acceptance` needs it. "All on" leaves out `profile`, which sends requests to another provider.
+
+On by default: not shipped. The rule of the same day stands, that a feature becomes a default when its pass marks
+hold on a live run, and the smoke run gives two reasons to keep it: with Sol as the strong tier the planning call
+and the tests cost about 0.15 dollars a request, and tests written by a small model passed on a wrong delivery.
+The owner can have them on in every session of a profile from the dashboard, which is what trying them needs; the
+shipped default is one constant to change when the run is read.
+
+So that this cannot disturb a measurement, the benchmark sets `PI_DADDY_FEATURES` in every ecosystem arm's session,
+empty for an arm that names none, and `npm test` does the same for the unit suites.
+
+Found on the way and fixed: the web dashboard's Enable and Disable buttons for optional tools did nothing. The
+tool's name was written into an inline `onclick` inside double quotes, so its own quotes ended the attribute and
+the click raised a syntax error. Both sets of buttons now carry the name in a data attribute and one listener
+reads it; checked in Chromium.
+
+Pinned by `test/feature-settings.test.ts`.
+
 ### 2026-12-06 — After a FAIL sign-off the hold says to fix the blockers first (feature `fixfirst`, off until measured)
 
 The quality smoke run of 2026-12-06 (Luna at medium, floor-area and order-total, five Standard arms) had four

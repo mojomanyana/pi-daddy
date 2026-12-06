@@ -276,8 +276,7 @@ test("nothing is asked or recorded unless the feature is named, and never for a 
   // child's request is profiled.
   process.env.PI_DADDY_PROFILE_MODEL = MODEL;
   for (const features of [undefined, "all", "ledger,acceptance"]) {
-    if (features === undefined) delete process.env.PI_DADDY_FEATURES;
-    else process.env.PI_DADDY_FEATURES = features;
+    process.env.PI_DADDY_FEATURES = features ?? "";
     const pi = wired(owner());
     await pi.emit("before_agent_start", { prompt: PROMPT });
     await pi.reply("Done.");

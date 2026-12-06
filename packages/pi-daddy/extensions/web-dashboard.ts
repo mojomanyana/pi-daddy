@@ -19,6 +19,7 @@ import {
   type WebDashboardTask,
 } from "../src/products/web-dashboard.ts";
 import { PanelServerLifecycle } from "../src/products/panel-server-lifecycle.ts";
+import { featureStates, setFeature } from "./features.ts";
 import { formatPanelCommand, openInBrowser, openTerminalSplit } from "../src/products/terminal-split.ts";
 import {
   classifyHarvestCandidate,
@@ -132,6 +133,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       autoEnabled: effectiveAuto,
       activeTools,
       optionalTools: OPTIONAL_TOOLS,
+      features: featureStates(),
       modelTiers: {
         fast: tierLabel("fast"),
         work: tierLabel("work"),
@@ -205,6 +207,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       throw new Error("Unsupported thinking level");
     if (patch.toggleTool && !(OPTIONAL_TOOLS as readonly string[]).includes(patch.toggleTool.name))
       throw new Error("Unknown toggleable tool");
+    // Saved for every session of this profile; it applies from the next request (extensions/features.ts).
+    if (patch.toggleFeature) record("config", setFeature(patch.toggleFeature.name, patch.toggleFeature.enabled));
     if (patch.modelTiers) {
       const cfg = readEcosystemConfig() ?? {};
       const models = { ...cfg.models };

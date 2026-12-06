@@ -108,7 +108,7 @@ test("the check names every clause and asks for a run per condition; reviewers a
 });
 
 test("every feature is off unless PI_DADDY_FEATURES names it", () => {
-  assert.equal(featureOn("ledger", {}), false);
+  assert.equal(featureOn("ledger", { PI_CODING_AGENT_DIR: "/nonexistent-profile-dir" }), false);
   assert.equal(featureOn("ledger", { PI_DADDY_FEATURES: " Ledger , brief" }), true);
   assert.equal(featureOn("oracle", { PI_DADDY_FEATURES: "ledger,brief" }), false);
   assert.equal(featureOn("acceptance", { PI_DADDY_FEATURES: "all" }), true);
@@ -234,7 +234,7 @@ test("as a request begins: the final-answer section, the brief once per session,
     return { result: await hooks.get("before_agent_start")!(event, ctx), event };
   };
 
-  delete process.env.PI_DADDY_FEATURES;
+  process.env.PI_DADDY_FEATURES = "";
   const plain = owner();
   const off = await start(plain, wired(plain));
   assert.equal(off.result, undefined);
@@ -276,7 +276,7 @@ test("the edit check answers a broken file through the tool_result hook, only wh
     content: [{ type: "text", text: "wrote" }],
     isError: false,
   };
-  delete process.env.PI_DADDY_FEATURES;
+  process.env.PI_DADDY_FEATURES = "";
   assert.equal(await hooks.get("tool_result")!(event, { cwd }), undefined);
   process.env.PI_DADDY_FEATURES = "editcheck";
   const result = await hooks.get("tool_result")!(event, { cwd });

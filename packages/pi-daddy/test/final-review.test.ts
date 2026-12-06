@@ -591,8 +591,7 @@ test("with fixfirst named, a FAIL sign-off is answered by a hold that says to fi
   t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
   const verdict = "VERDICT: FAIL\n\nBLOCKERS\n- `app:9` accepts a ring that touches itself";
   const holds = async (features: string | undefined) => {
-    if (features === undefined) delete process.env.PI_DADDY_FEATURES;
-    else process.env.PI_DADDY_FEATURES = features;
+    process.env.PI_DADDY_FEATURES = features ?? "";
     const request = await heldRequest();
     const first = contentOf(settleReviewedRequest(request.session, boundary));
     await request.call("c1", { paths: ["app", "lib"], verdict });
