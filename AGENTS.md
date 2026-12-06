@@ -219,6 +219,76 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-06 — The first quality run: what held, what did not, and the marks for the holdout run
+
+The quality run of 2026-12-06 (Luna at medium, 252 sessions: the working set's 7 complex tasks and 5 probes, 7
+arms, 3 repetitions; every session completed and was scored).
+
+| arm | passed of 36 | complex of 21 | probes of 15 | total cost | mean wall | ended BLOCKED |
+| --- | --- | --- | --- | --- | --- | --- |
+| `plain-pi` | 29 | 19 | 10 | $0.048 | 30 s | 0 |
+| `standard` | 32 | 20 | 12 | $0.125 | 51 s | 3 |
+| `standard-fix` | 32 | 20 | 12 | $0.127 | 51 s | 0 |
+| `standard-checks` | 33 | 19 | 14 | $0.131 | 54 s | 0 |
+| `standard-ledger` | 34 | 21 | 13 | $0.152 | 70 s | 0 |
+| `standard-tests` | 34 | 20 | 14 | $0.211 | 81 s | 1 |
+| `standard-tests-strong` | 34 | 20 | 14 | over $3.02 | 145 s | 0 |
+
+The set was too easy to carry the marks written for it. Nine of the twelve tasks passed in every session of every
+arm, plain Pi included, so each arm's result rests on floor-area, crew-roster and split-bill, nine sessions an arm.
+`standard` already passed 20 of 21 complex sessions, which made "at least 2 more" and "at least 3 more complex
+passes" impossible before the run began. Those marks were set without a baseline for the new task set; that was the
+mistake, and they are recorded as missed, not reinterpreted.
+
+Against the marks:
+
+- `standard-fix` against `standard`: FAIL sign-offs acted on, 2 of 2, held; 2 more complex passes, missed (20
+  against 20); probes 12 against 12, held; at most 2 pairs that pass in `standard` and fail here, missed (3, with 3
+  gained: the per-task totals of the two arms are identical, and the pairs differ only in which repetition failed);
+  cost 0.0024 against 0.0026 at the median, held. What it shows beyond the marks: over the five arms that have
+  `fixfirst`, 17 of 20 sessions with a FAIL sign-off changed a file afterwards (15 of the 17 then passed the
+  verifier), against 1 of 5 in `standard`; and `standard` ended BLOCKED three times, each on work the verifier
+  passes, against once in the 180 sessions of those five arms.
+- `standard-checks` against `standard-fix`: 33 against 32 and a lower median cost. Both marks held. split-bill
+  passed 12 of 12 sessions in the four arms that have the standard final answer and 2 of 6 in the two Standard arms
+  without it (plain Pi 0 of 3): the answer shape asks for conflicts and the choice made, and that is what the probe
+  checks. crew-roster, the other conflict probe, did not move.
+- `standard-ledger` against `standard-fix`: 3 more complex passes, missed (21 of 21 against 20, the most the set
+  allowed); probes 13 against 12, held. It is the only arm that passed floor-area three times and the only one with
+  no incorrect approval among its failures. It costs about a fifth more than `standard-fix` and takes about 40
+  percent longer on average.
+- `standard-tests`: 20 of 21 complex, held (so did `standard`); wrong tests, missed: all 4 of its failing acceptance
+  checks were wrong tests when read by hand (an invented lower-case key, a floating-point sum compared with 100, an
+  expected list that contradicts the request, a fixture that never ends); median cost 0.0048 against a limit of
+  0.0039, missed. In each case the worker said the test was wrong and did not bend the code to it.
+- `standard-tests-strong`: 20 of 21 complex, held; its 2 failing checks both state split-bill's own impossible
+  requirement, so neither is a wrong test; cost missed by a factor of about forty. Sol at high thinking did not
+  deliver the tests within the 180 second limit in 8 of 27 sessions, and a delivered suite cost 0.144 dollars at the
+  median. Both test arms passed all their tests on a floor-area delivery the verifier failed.
+
+Decisions. `oracle` and `acceptance` stay off and are not measured further as they are: they added nothing over the
+ledger on this set, the small model's tests were wrong where they failed and blind where it mattered, and the
+strong model's cost and delay rule it out. `editcheck`, `brief` and `answer` held their marks and go to the holdout
+run, as the rule says. `fixfirst` and `ledger` missed marks that this set could not have met; they stay off, and
+are measured again in the same holdout run against marks that depend on the room there is.
+
+Marks for the holdout run, fixed before it (Luna at medium; the holdout set's 7 complex tasks and 2 probes, 4
+repetitions, 36 sessions an arm; arms `plain-pi`, `standard`, `standard-fix`, `standard-checks`,
+`standard-ledger`):
+
+- `standard-checks` against `standard-fix`: at most 1 pass fewer over 36, and a median cost at most 15 percent
+  higher. If both hold, `editcheck`, `brief` and `answer` become defaults.
+- `standard-fix` against `standard`: at least 3 in 4 sessions with a FAIL sign-off change a file afterwards; at
+  most 1 pass fewer over 36; no more sessions that end BLOCKED on work the verifier passes; a median cost at most
+  1.5 times. If all hold, `fixfirst` becomes a default.
+- `standard-ledger` against `standard-fix`: with F the sessions `standard-fix` fails, the ledger arm fails at most
+  F less a third of F rounded up (and none when F is 0); no more incorrect approvals; a median cost at most 1.5
+  times and a mean wall time at most twice. If all hold, `ledger` becomes a default.
+
+Not established by this run: anything about pass rates beyond three tasks; whether the gains hold on other models
+or on real work; and whether a fix made for a reviewer's wrong blocker ever breaks correct work (none was seen: no
+arm with `fixfirst` passed fewer sessions than `standard`).
+
 ### 2026-12-06 — The features are settings too: the dashboard switches them, the environment still decides alone
 
 Asked for by the owner the day the features were built: switch them in the dashboard, and try them on by default.
