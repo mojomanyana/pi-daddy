@@ -59,18 +59,23 @@ export async function classifierCatalog(registry: Registry) {
   return { models: [...models].sort(), errors };
 }
 
-export async function askClassifier(
+export type DecisionQuestion = Question;
+/** One answer: a probability for a yes/no question, the chosen label for a choice; undefined when not given. */
+export type Decision = number | string | undefined;
+
+/** Several questions about one state in a single call. Throws when the model cannot be asked. */
+export async function askDecisions(
   registry: Registry,
   model: string,
   state: State,
-  question: Question,
+  questions: Record<string, Question>,
   signal: AbortSignal,
-) {
+): Promise<{ answers: Record<string, Decision>; model: string }> {
   const slash = model.indexOf("/");
   if (slash <= 0 || slash === model.length - 1) throw Error("Classifier model must be provider/model: " + model);
   const provider = model.slice(0, slash);
   const id = model.slice(slash + 1);
-  const key = question.type === "bool" ? "save" : "route";
+  const keys = Object.keys(questions);
   if (provider === directProvider) {
     const token = process.env.OPENROUTER_API_KEY;
     if (!token) throw Error("OpenRouter direct requires OPENROUTER_API_KEY in Pi's environment.");
@@ -82,39 +87,46 @@ export async function askClassifier(
       body: JSON.stringify({
         model: id,
         state,
-        questions: { [key]: { ...question, type: question.type === "bool" ? "noul" : "choice" } },
+        questions: Object.fromEntries(
+          keys.map((key) => [key, { ...questions[key], type: questions[key]!.type === "bool" ? "noul" : "choice" }]),
+        ),
       }),
     });
     if (!response.ok) throw Error("OpenRouter returned HTTP " + response.status);
     const result = await response.json();
     if (result.error) throw Error("OpenRouter decision failed.");
-    const answer = result.answers?.[key];
-    return {
-      value:
-        question.type === "bool"
-          ? answer?.type === "noul"
-            ? answer.noul
-            : undefined
-          : answer?.type === "choice"
-            ? answer.choice
-            : undefined,
-      model: String(result.model ?? id),
+    const read = (key: string): Decision => {
+      const answer = result.answers?.[key];
+      if (questions[key]!.type === "bool") return answer?.type === "noul" ? answer.noul : undefined;
+      return answer?.type === "choice" ? answer.choice : undefined;
     };
+    return { answers: Object.fromEntries(keys.map((key) => [key, read(key)])), model: String(result.model ?? id) };
   }
   const selected = registry.getModelOfType("classifier", provider, id);
   if (!selected) throw Error("Classifier unavailable: " + model);
-  const result = await registry.classify(selected, { state, questions: { [key]: question } }, { signal });
+  const result = await registry.classify(selected, { state, questions }, { signal });
   if (result.stopReason !== "stop") throw Error("Classifier request failed: " + model);
-  const answer = result.answers[key];
+  const read = (key: string): Decision => {
+    const answer = result.answers[key];
+    if (questions[key]!.type === "bool") return answer?.type === "bool" ? answer.probability : undefined;
+    return answer?.type === "choice" ? answer.choice : undefined;
+  };
   return {
-    value:
-      question.type === "bool" && answer?.type === "bool"
-        ? answer.probability
-        : question.type === "choice" && answer?.type === "choice"
-          ? answer.choice
-          : undefined,
+    answers: Object.fromEntries(keys.map((key) => [key, read(key)])),
     model: result.provider + "/" + result.model,
   };
+}
+
+export async function askClassifier(
+  registry: Registry,
+  model: string,
+  state: State,
+  question: Question,
+  signal: AbortSignal,
+) {
+  const key = question.type === "bool" ? "save" : "route";
+  const { answers, model: answered } = await askDecisions(registry, model, state, { [key]: question }, signal);
+  return { value: answers[key], model: answered };
 }
 export async function harvestProbability(registry: Registry, model: string, digest: string, signal: AbortSignal) {
   const answer = await askClassifier(registry, model, { turn: digest }, harvestQuestion, signal);

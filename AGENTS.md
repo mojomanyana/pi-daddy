@@ -219,9 +219,54 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-06 — A decision model reads each request and reply in shadow; nothing acts on it yet
+
+Feature `profile` in `PI_DADDY_FEATURES`, off by default and not part of `all`: it sends the request, its numbered
+sentences and each reply the worker stops on to the decision model's provider (secrets redacted as for the harvest
+classifier), so it is on only when named itself. The model is `PI_DADDY_PROFILE_MODEL`, else the classifier chosen in
+the dashboard (`harvest.classifier`); with neither, the record says `no-model` and nothing is sent.
+
+`extensions/request-profile.ts` asks, for the owning parent's requests only (questions in
+`src/products/request-profile.ts`, several per call through `askDecisions` in `src/products/decision-classifier.ts`):
+
+- as the request begins, without delaying it: what it asks for (`change`, `answer`, `review`, `plan`), its size by
+  the definitions the worker is given (`small`, `medium`, `large`), and for each numbered sentence
+  (`requirementClauses`) the probability that it is a requirement and not background;
+- at each stop (`agent_before_settle`, the first 6 of a request): what the reply is (`finished`, `partial`,
+  `question`, `announcement`) and the probability that the delivery needs an independent review.
+
+One `pi-daddy-request-profile` entry is written when the request has settled, before the health line so that line
+counts the calls (metered as `request-profile`). It sets each answer beside what the harness did at the same point:
+the worker's own `Size:` line, the edits and runs so far, and after each reply whether the harness sent it on as an
+unstarted plan (`pi-daddy-plan-not-started`), continued the request for another reason, or settled. A call that
+gave no answer is named in `unavailable`; an answer outside what was offered is recorded as none. The settle waits
+at most 8 seconds for answers still on their way; a call is given 12.
+
+Nothing reads the entry back. No rule, review, tool list or prompt changes because of it, and no hook of this
+module returns anything to Pi.
+
+What forces it: the harness makes these decisions with fixed rules over the model's own words. Whether a reply
+announced a plan is a list of patterns, added on 2026-12-04 and widened the next day;
+the size is whatever the worker states, and Luna sized split-bill small every time; which sentences of a request
+are requirements is left to whoever reads the list. A decision model may judge these better. Replacing a rule with
+a model that is wrong more often would be worse than the rule, so the model is measured against the rules first.
+
+Decided against, for now: a decision model choosing between variants of each tool, and a plan inside a plan. Both
+change what the worker sees on every call, and neither has a measurement that says where the current tools fail.
+
+Not established: everything. No decision model has been asked these questions on a live run; the question wording
+is a first draft; and agreement with the harness is not correctness, since the harness's rule may be the one that
+is wrong. The benchmark's `standard-profile` arm records it, and the report sets the answers against the task tier
+(size), the harness's action (reply), the verifier (review needed) and the worker's stated size. What would let an
+answer steer, to be fixed as pass marks once the first run shows the base rates: the reply question must agree with
+the verifier-checked outcome more often than `announcedPlanOnly` does, and "review needed" must be higher on
+deliveries the verifier failed than on ones it passed.
+
+Pinned by `test/request-profile.test.ts` and, against real Pi, `test-integration/pi-sdk/work-mode.it.ts`.
+
 ### 2026-12-06 — Six quality features, each off until a live run shows its pass marks hold
 
-`PI_DADDY_FEATURES` is a comma list (`all` for every one) read by `extensions/features.ts`; nothing is on without it.
+`PI_DADDY_FEATURES` is a comma list (`all` for these six) read by `extensions/features.ts`; nothing is on without it.
 `extensions/quality.ts` wires all six into Pi's events for the owning parent's requests, in either work mode; a child
 session that inherits the variable gets the edit check and nothing else:
 

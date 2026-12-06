@@ -52,6 +52,9 @@ export const STRONG_REVIEW_ARMS = [strongReview("standard"), strongReview("ambit
  *   standard-tests-strong  the same, with the planning call and the tests on the run's `--strong-model`
  *                          (PI_DADDY_PLANNER_MODEL); the session and the reviews stay on `--model`.
  *   ambitious-ledger       `standard-ledger`'s features in balanced Ambitious.
+ *   standard-profile       PI_DADDY_FEATURES=profile: a decision model (the run's `--decision-model`,
+ *                          PI_DADDY_PROFILE_MODEL) reads each request and each reply, and its reading is recorded
+ *                          beside what the harness did. It steers nothing.
  */
 const switched = (baseId, suffix, label, env) => {
   const base = ARMS.find((arm) => arm.id === baseId);
@@ -72,9 +75,17 @@ export const SWITCH_ARMS = [
     strongPlanner: true,
   },
   switched("ambitious", "ledger", "the checks and the requirements check", { PI_DADDY_FEATURES: LEDGER }),
+  {
+    ...switched("standard", "profile", "a decision model's reading of each request and reply, recorded only", {
+      PI_DADDY_FEATURES: "profile",
+    }),
+    decisionModel: true,
+  },
 ];
 /** Whether an arm needs the run's `--strong-model`: for its reviews, or for its planning call and tests. */
 export const usesStrongModel = (arm) => Boolean(arm.strongReview || arm.strongPlanner);
+/** Whether an arm needs the run's `--decision-model`: the model its request profile asks. */
+export const usesDecisionModel = (arm) => Boolean(arm.decisionModel);
 /** Every arm a run could name, with or without a strong model. */
 export const ALL_ARMS = [...ARMS, ...STRONG_REVIEW_ARMS, ...SWITCH_ARMS];
 
@@ -160,8 +171,8 @@ export function armEnvironment(arm, { ledgerPath }) {
  * a strong model was named. Naming one without a strong model, or naming a strong model that no selected arm
  * would use, is refused: either would run something other than what was asked for.
  */
-export function selectArms(ids, { strongModel = null } = {}) {
-  const available = strongModel ? ALL_ARMS : ARMS;
+export function selectArms(ids, { strongModel = null, decisionModel = null } = {}) {
+  const available = (strongModel ? ALL_ARMS : ARMS).filter((arm) => !usesDecisionModel(arm) || decisionModel);
   if (!ids) return [...available];
   const unknown = ids.filter((id) => !ALL_ARMS.some((arm) => arm.id === id));
   if (unknown.length)
@@ -171,6 +182,12 @@ export function selectArms(ids, { strongModel = null } = {}) {
   if (needsStrong.length && !strongModel) {
     throw new Error(
       `${needsStrong.map((arm) => arm.id).join(", ")} run${needsStrong.length === 1 ? "s" : ""} pi-daddy's reviews on a second model: name it with --strong-model provider/id`,
+    );
+  }
+  const needsDecision = selected.filter(usesDecisionModel);
+  if (needsDecision.length && !decisionModel) {
+    throw new Error(
+      `${needsDecision.map((arm) => arm.id).join(", ")} record${needsDecision.length === 1 ? "s" : ""} a decision model's reading of each request: name the model with --decision-model provider/id`,
     );
   }
   if (strongModel && !needsStrong.length) {

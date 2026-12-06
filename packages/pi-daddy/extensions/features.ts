@@ -9,21 +9,23 @@
  *   ledger      the request's own requirement clauses, quoted, checked once before the request settles and by reviews
  *   oracle      one planning call to the strong model: conflicts between clauses and what to watch in each
  *   acceptance  tests written from the clauses without the implementation, run when the request settles
+ *   profile     a decision model's reading of each request and reply, recorded and never acted on (request-profile.ts)
  */
 import { ENV_FEATURES } from "../src/kernel/env-names.ts";
 
-export const FEATURES = ["editcheck", "brief", "answer", "ledger", "oracle", "acceptance"] as const;
+export const FEATURES = ["editcheck", "brief", "answer", "ledger", "oracle", "acceptance", "profile"] as const;
 export type Feature = (typeof FEATURES)[number];
 
 /**
- * Whether PI_DADDY_FEATURES names the feature (or `all`). Unknown names are ignored. `oracle` and `acceptance` work
- * from the numbered sentences, so naming either one turns `ledger` on with it.
+ * Whether PI_DADDY_FEATURES names the feature. Unknown names are ignored. `oracle` and `acceptance` work from the
+ * numbered sentences, so naming either one turns `ledger` on with it. `all` names every feature except `profile`,
+ * which sends the request to the decision model's provider and so is on only when named itself.
  */
 export function featureOn(feature: Feature, env: NodeJS.ProcessEnv = process.env): boolean {
   const named = (env[ENV_FEATURES] ?? "")
     .split(",")
     .map((item) => item.trim().toLowerCase())
     .filter(Boolean);
-  if (named.includes("all") || named.includes(feature)) return true;
+  if (named.includes(feature) || (named.includes("all") && feature !== "profile")) return true;
   return feature === "ledger" && (named.includes("oracle") || named.includes("acceptance"));
 }

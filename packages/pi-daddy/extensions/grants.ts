@@ -2,6 +2,7 @@ import { registerProjectMemoryOwner } from "./project-memory-owner.ts";
 import { mcpIsRelevant, mcpPinSummary } from "./child-mcp-host.ts";
 import { registerWorkMode } from "./work-mode.ts";
 import { registerQuality } from "./quality.ts";
+import { registerRequestProfile } from "./request-profile.ts";
 import { registerTournamentTools } from "./tournament.ts";
 import { registerWebDashboard } from "./web-dashboard.ts";
 import { registerDashboardSettings, childExecutionLimits, closeDashboardTelemetry } from "./dashboard-settings.ts";
@@ -98,6 +99,8 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   registerWebDashboard(pi, session);
   const runtimeSnapshot = registerRuntimeSnapshot(pi, session);
   registerDashboardSettings(pi, session);
+  // Before work mode: its settle hooks see each stop first, and its record is written before the health line.
+  registerRequestProfile(pi, session);
   const beginWorkMode = registerWorkMode(pi, session);
   // After work mode: its before_agent_start begins the request's contract, which the ledger may fill.
   registerQuality(pi, session);

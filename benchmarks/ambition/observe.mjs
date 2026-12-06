@@ -190,6 +190,7 @@ export function readSession(path) {
       contract: null,
       health: null,
       quality: readQuality([]),
+      profile: null,
     };
   const { entries } = jsonLines(path);
   let finalText = "";
@@ -213,6 +214,57 @@ export function readSession(path) {
     modelUsage: readModelUsage(entries),
     ...readContractAndHealth(entries),
     quality: readQuality(entries),
+    profile: readProfile(entries),
+  };
+}
+
+/**
+ * The decision model's reading of the request, as pi-daddy's `profile` feature records it beside what the harness
+ * did (one `pi-daddy-request-profile` entry per request; the last one is kept). It steers nothing. Anything
+ * malformed becomes null, an empty list or zero; an unknown harness action reads as "settled". Null when the
+ * session has no such entry.
+ */
+const PROFILE_KINDS = ["change", "answer", "review", "plan", "abstain"];
+const PROFILE_SIZES = ["small", "medium", "large", "abstain"];
+const PROFILE_REPLIES = ["finished", "partial", "question", "announcement", "abstain"];
+const PROFILE_HARNESS = ["sent-on", "continued", "settled"];
+export function readProfile(entries) {
+  let data = null;
+  for (const entry of entries)
+    if (
+      entry?.type === "custom" &&
+      entry.customType === "pi-daddy-request-profile" &&
+      entry.data &&
+      typeof entry.data === "object"
+    )
+      data = entry.data;
+  if (!data) return null;
+  const probability = (value) => (finite(value) && value >= 0 && value <= 1 ? value : null);
+  const oneOf = (list, value) => (list.includes(value) ? value : null);
+  const natural = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+  const milliseconds = (value) => (finite(value) && value >= 0 ? value : null);
+  const facts = data.facts && typeof data.facts === "object" ? data.facts : {};
+  const ms = data.ms && typeof data.ms === "object" ? data.ms : {};
+  return {
+    v: 1,
+    model: typeof data.model === "string" && data.model ? data.model : null,
+    threshold: probability(data.threshold),
+    kind: oneOf(PROFILE_KINDS, data.kind),
+    size: oneOf(PROFILE_SIZES, data.size),
+    clauses: Array.isArray(data.clauses) ? data.clauses.map(probability) : [],
+    boundaries: (Array.isArray(data.boundaries) ? data.boundaries : []).map((boundary) => ({
+      reply: oneOf(PROFILE_REPLIES, boundary?.reply),
+      review: probability(boundary?.review),
+      harness: PROFILE_HARNESS.includes(boundary?.harness) ? boundary.harness : "settled",
+    })),
+    facts: {
+      edits: natural(facts.edits),
+      runs: natural(facts.runs),
+      statedSize: oneOf(["small", "medium", "large"], facts.statedSize),
+      clauseCount: natural(facts.clauseCount),
+    },
+    unavailable: Array.isArray(data.unavailable) ? data.unavailable.filter((name) => typeof name === "string") : [],
+    ms: { opening: milliseconds(ms.opening), clauses: milliseconds(ms.clauses), boundary: milliseconds(ms.boundary) },
   };
 }
 

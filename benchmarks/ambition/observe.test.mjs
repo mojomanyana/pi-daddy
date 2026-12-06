@@ -9,6 +9,7 @@ import {
   QUALITY_MARKS,
   readLedger,
   readContractAndHealth,
+  readProfile,
   readQuality,
   readSession,
   readUsage,
@@ -513,4 +514,78 @@ test("the quality features' traces are read from the session file", () => {
   for (const name of ["pi-daddy-request-brief", "pi-daddy-requirements-check"])
     assert.ok(source("extensions/quality.ts").includes(`"${name}"`), name);
   assert.ok(source("extensions/request-health.ts").includes('"pi-daddy-acceptance"'));
+  // The request profile's entry (readProfile) is named the same in pi-daddy.
+  assert.ok(source("extensions/request-profile.ts").includes('"pi-daddy-request-profile"'));
+});
+
+// Breaks if readProfile stops keeping the last request's profile (a session has one entry per request), lets a
+// malformed field through (a probability outside 0..1 would skew the report's medians), reads an unknown harness
+// action as anything but "settled", keeps fields pi-daddy did not define, or returns a record for a session
+// without one (readSession must say null, not an empty profile).
+test("the request profile keeps the last entry and normalises what is malformed", () => {
+  const entry = (data) => ({ type: "custom", customType: "pi-daddy-request-profile", data });
+  assert.equal(readProfile([]), null);
+  assert.equal(readProfile([{ type: "custom", customType: "pi-daddy-request-health", data: {} }]), null);
+  const good = {
+    v: 1,
+    model: "openrouter-direct/typesafe/jev-1.14",
+    threshold: 0.6,
+    kind: "change",
+    size: "medium",
+    clauses: [0.9, null, 0.1],
+    boundaries: [{ reply: "finished", review: 0.7, harness: "sent-on" }],
+    facts: { edits: 3, runs: 2, statedSize: "small", clauseCount: 3 },
+    unavailable: ["boundary"],
+    ms: { opening: 120, clauses: 80, boundary: null },
+  };
+  assert.deepEqual(readProfile([entry({ ...good, kind: "answer" }), entry(good)]), good);
+  assert.deepEqual(
+    readProfile([
+      entry({
+        model: "",
+        threshold: 2,
+        kind: "poem",
+        size: "huge",
+        clauses: [0.5, 1.5, "x", -0.1, 0],
+        boundaries: [
+          { reply: "chatting", review: Number.NaN, harness: "gave-up", extra: true },
+          { reply: "partial", review: 1, harness: "continued" },
+          null,
+        ],
+        facts: { edits: -1, runs: 1.5, statedSize: "huge", clauseCount: "3" },
+        unavailable: ["opening", 7],
+        ms: { opening: -5, clauses: "fast" },
+        surprise: true,
+      }),
+    ]),
+    {
+      v: 1,
+      model: null,
+      threshold: null,
+      kind: null,
+      size: null,
+      clauses: [0.5, null, null, null, 0],
+      boundaries: [
+        { reply: null, review: null, harness: "settled" },
+        { reply: "partial", review: 1, harness: "continued" },
+        { reply: null, review: null, harness: "settled" },
+      ],
+      facts: { edits: 0, runs: 0, statedSize: null, clauseCount: 0 },
+      unavailable: ["opening"],
+      ms: { opening: null, clauses: null, boundary: null },
+    },
+  );
+  assert.deepEqual(readProfile([entry("not an object")]), null);
+  assert.deepEqual(readProfile([entry({})]).boundaries, []);
+  const dir = mkdtempSync(join(tmpdir(), "ambition-profile-"));
+  try {
+    const path = join(dir, "session.jsonl");
+    writeFileSync(path, [{ type: "session" }, entry(good)].map((line) => JSON.stringify(line) + "\n").join(""));
+    assert.deepEqual(readSession(path).profile, good);
+    writeFileSync(path, JSON.stringify({ type: "session" }) + "\n");
+    assert.equal(readSession(path).profile, null);
+    assert.equal(readSession(join(dir, "missing.jsonl")).profile, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

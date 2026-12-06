@@ -52,11 +52,13 @@ export const ENV_OFFER_TOOLS = "PI_DADDY_OFFER_TOOLS";
 export const ENV_CONTRACT = "PI_DADDY_CONTRACT";
 /**
  * Comma list of quality features under measurement, each off unless named (extensions/features.ts, 2026-12-06):
- * `editcheck`, `brief`, `answer`, `ledger`, `oracle`, `acceptance`; `all` turns every one on.
+ * `editcheck`, `brief`, `answer`, `ledger`, `oracle`, `acceptance`; `all` turns those on. `profile` only by name.
  */
 export const ENV_FEATURES = "PI_DADDY_FEATURES";
 /** `provider/model` for the planning check and the acceptance tests; unset: the strong tier, then the session's model. */
 export const ENV_PLANNER_MODEL = "PI_DADDY_PLANNER_MODEL";
+/** `provider/model` of the decision model the request profile asks; unset: the classifier chosen in the dashboard. */
+export const ENV_PROFILE_MODEL = "PI_DADDY_PROFILE_MODEL";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";

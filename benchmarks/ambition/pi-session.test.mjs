@@ -13,6 +13,7 @@ import {
   SWITCH_ARMS,
   WORK_MODE_ENTRY,
   armEnvironment,
+  usesDecisionModel,
   ecosystemSettings,
   selectArms,
   sessionSeed,
@@ -29,7 +30,7 @@ import {
   writeProfile,
 } from "./pi-session.mjs";
 import { REPOSITORY_ROOT, loadTasks } from "./tasks.mjs";
-import { parseArguments } from "./plan.mjs";
+import { USAGE, parseArguments } from "./plan.mjs";
 import { parseWorkMode, WORK_MODE_EMPHASES } from "../../packages/pi-daddy/src/kernel/work-mode.ts";
 
 const LIVE_BENCHMARK = join(REPOSITORY_ROOT, "packages/pi-daddy/scripts/benchmark-live-comparison.mjs");
@@ -421,7 +422,12 @@ test("a strong-review arm is its same-model arm plus the strong-model settings, 
     assert.equal(ecosystemSettings(arm, { strongModel }), ECOSYSTEM_SETTINGS, `${arm.id}: no tier with a strong model in the run`);
 
   assert.deepEqual(selectArms(null), ARMS, "without a strong model the default is the arms every run has");
-  assert.deepEqual(selectArms(null, { strongModel }), ALL_ARMS);
+  assert.deepEqual(
+    selectArms(null, { strongModel }),
+    ALL_ARMS.filter((arm) => !usesDecisionModel(arm)),
+    "the profile arm joins only with a decision model",
+  );
+  assert.deepEqual(selectArms(null, { strongModel, decisionModel: "d/model" }), ALL_ARMS);
   assert.deepEqual(
     selectArms(["standard-strong-review", "standard"], { strongModel }).map((arm) => arm.id),
     ["standard", "standard-strong-review"],
@@ -596,4 +602,45 @@ test("the quality arms add features to Standard step by step, and the strong pla
     ["standard", "standard-tests-strong"],
   );
   assert.throws(() => selectArms(["standard", "standard-ledger"], { strongModel: "p/strong" }), /none of the selected/);
+});
+
+// Breaks if the profile arm stops being Standard plus PI_DADDY_FEATURES=profile, is no longer paired against
+// Standard, can run without a decision model to ask (it would record nothing and look like a working arm), or
+// joins a run that did not name it.
+test("standard-profile is Standard plus the profile feature, paired with Standard, and needs --decision-model", () => {
+  const arm = SWITCH_ARMS.find((candidate) => candidate.id === "standard-profile");
+  const base = ARMS.find((candidate) => candidate.id === "standard");
+  assert.equal(arm.against, "standard");
+  assert.equal(arm.selection, base.selection);
+  assert.equal(arm.env.PI_DADDY_FEATURES, "profile");
+  assert.deepEqual(armEnvironment(arm, { ledgerPath: "/l" }), {
+    ...armEnvironment(base, { ledgerPath: "/l" }),
+    PI_DADDY_FEATURES: "profile",
+  });
+  assert.deepEqual(SWITCH_ARMS.filter(usesDecisionModel), [arm]);
+  assert.equal(usesDecisionModel(base), false);
+  assert.throws(() => selectArms(["standard", "standard-profile"]), /name the model with --decision-model provider\/id/);
+  assert.throws(
+    () => selectArms(["standard-profile"], { strongModel: "p/strong" }),
+    /standard-profile records .* --decision-model provider\/id/,
+  );
+  assert.deepEqual(
+    selectArms(["standard", "standard-profile"], { decisionModel: "p/decide" }).map((candidate) => candidate.id),
+    ["standard", "standard-profile"],
+  );
+  assert.ok(!selectArms(null, { decisionModel: "p/decide" }).some((candidate) => candidate.id === arm.id));
+});
+
+// Breaks if --decision-model stops being parsed, defaults to something, or accepts a value that is not
+// provider/id (it would reach the session as a model name nobody can resolve).
+test("--decision-model is parsed and must be provider/id", () => {
+  assert.equal(parseArguments([], {}).decisionModel, null);
+  assert.equal(
+    parseArguments(["--decision-model", "openrouter-direct/typesafe/jev-1.14"], {}).decisionModel,
+    "openrouter-direct/typesafe/jev-1.14",
+  );
+  assert.equal(parseArguments(["--model", "p/m", "--decision-model", "p/other"], {}).decisionModel, "p/other");
+  assert.throws(() => parseArguments(["--decision-model", "jev"], {}), /--decision-model must be provider\/id, got jev/);
+  assert.throws(() => parseArguments(["--decision-model"], {}), /--decision-model needs a value/);
+  assert.match(USAGE, /--decision-model PROVIDER\/ID/);
 });

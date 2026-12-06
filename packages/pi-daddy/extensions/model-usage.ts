@@ -43,7 +43,8 @@ export type ModelUsagePurpose =
   | "classifier-routing"
   | "classifier-test"
   | "planning-oracle"
-  | "acceptance-tests";
+  | "acceptance-tests"
+  | "request-profile";
 
 export type RecordedUsage = ChildUsageTotals & { cost: ChildUsageTotals["cost"] & { totalFromProvider?: true } };
 

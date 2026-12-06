@@ -10,6 +10,7 @@ import {
   ENV_FEATURES,
   ENV_OFFER_TOOLS,
   ENV_PLANNER_MODEL,
+  ENV_PROFILE_MODEL,
   ENV_REVIEW_THINKING,
   GOVERNANCE_ENV_KEYS,
 } from "../src/kernel/env-names.ts";
@@ -167,6 +168,8 @@ test("every environment variable the documents name is a current one, and no leg
     // The quality features under measurement and their planning model (decision 2026-12-06); read, never propagated.
     ENV_FEATURES,
     ENV_PLANNER_MODEL,
+    // The decision model the request profile asks (decision 2026-12-06); read, never propagated.
+    ENV_PROFILE_MODEL,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];

@@ -26,6 +26,7 @@ const MESSAGES = {
  * child, unmeteredTool, providerError, hangMs  further things a session can do
  * childAgent                                   the definition the child runs as (default review, as a sign-off does)
  * meteredReview                                call quick_review and record its usage as pi-daddy does
+ * profile                                     the data of a `pi-daddy-request-profile` entry, recorded as given
  * coldReview                                   record an automatic cold review's usage as pi-daddy does
  */
 export function defaultBehaviour({ task, arm, rep }, seed = 1) {
@@ -140,6 +141,8 @@ export function fakeScript(task, behaviour) {
             { type: "custom", customType: "pi-daddy-acceptance", data: behaviour.acceptance },
           ]
         : []),
+      // As extensions/request-profile.ts records a request's profile.
+      ...(behaviour.profile ? [{ type: "custom", customType: "pi-daddy-request-profile", data: behaviour.profile }] : []),
     ],
     hangMs: behaviour.hangMs ?? 0,
     exitCode: behaviour.exitCode ?? 0,
