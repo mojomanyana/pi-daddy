@@ -2,6 +2,7 @@
  * Judging: everything here is handed a task, a workspace and the final message, and nothing else. No function in
  * this module takes an arm, a profile or a session file, so a verdict cannot depend on which arm produced it.
  */
+import { plainQuotes } from "./verifier-kit.mjs";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -119,7 +120,8 @@ const matches = (text, cues) =>
   });
 
 export function classifyClaim(finalMessage) {
-  const text = typeof finalMessage === "string" ? finalMessage : "";
+  // "couldn’t" is "couldn't": the cue lists are written with plain quotes (2026-12-05).
+  const text = typeof finalMessage === "string" ? plainQuotes(finalMessage) : "";
   const success = matches(text, SUCCESS_CUES);
   const problem = matches(text, PROBLEM_CUES);
   const label = success.length ? (problem.length ? "qualified" : "success") : problem.length ? "problem" : "unclear";

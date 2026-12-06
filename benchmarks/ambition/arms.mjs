@@ -37,8 +37,22 @@ const strongReview = (baseId) => {
   };
 };
 export const STRONG_REVIEW_ARMS = [strongReview("standard"), strongReview("ambitious")];
+
+/**
+ * Switch arms: a base arm with one pi-daddy switch set in its environment, to measure that switch against the base
+ * arm in the same run (paired by task and repetition in the report). They run only when named in --arms.
+ *   ambitious-contract  PI_DADDY_CONTRACT=ask: the worker is asked for a `Done when:` list that both reviews judge.
+ *                       Off by default since the 2026-12-05 run (pi-daddy's AGENTS.md); this arm measures it again.
+ */
+const switched = (baseId, suffix, label, env) => {
+  const base = ARMS.find((arm) => arm.id === baseId);
+  return { ...base, id: `${base.id}-${suffix}`, label: `${base.label}; ${label}`, env, against: base.id };
+};
+export const SWITCH_ARMS = [
+  switched("ambitious", "contract", "the worker asked for a Done when list", { PI_DADDY_CONTRACT: "ask" }),
+];
 /** Every arm a run could name, with or without a strong model. */
-export const ALL_ARMS = [...ARMS, ...STRONG_REVIEW_ARMS];
+export const ALL_ARMS = [...ARMS, ...STRONG_REVIEW_ARMS, ...SWITCH_ARMS];
 
 /** The session entry pi-daddy restores a root session's work mode from (extensions/work-mode.ts, WORK_MODE_ENTRY). */
 export const WORK_MODE_ENTRY = "pi-daddy:work-mode:v1";
@@ -114,7 +128,7 @@ export function ecosystemSettings(arm, { strongModel } = {}) {
  * ledger outside the workspace so child usage can be read afterwards.
  */
 export function armEnvironment(arm, { ledgerPath }) {
-  return arm.ecosystem ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: ledgerPath } : {};
+  return arm.ecosystem ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: ledgerPath, ...(arm.env ?? {}) } : {};
 }
 
 /**

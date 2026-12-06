@@ -106,8 +106,13 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
     .filter(Boolean)
     .map((line) => JSON.parse(line));
   const appended = events.filter((event) => event.type === "entry_appended" && event.entry?.customType);
+  // Every request ends with its health line (decision 2026-12-05); what is under test here is the review entries.
+  const health = appended.filter((event) => event.entry.customType === "pi-daddy-request-health");
+  assert.equal(health.length, 1, stderr);
   return {
-    types: appended.map((event) => event.entry.customType as string),
+    types: appended
+      .map((event) => event.entry.customType as string)
+      .filter((type) => type !== "pi-daddy-request-health"),
     hold: String(appended.find((event) => event.entry.customType === "pi-daddy-final-review")?.entry.content),
     settled: events.at(-1),
     stderr,

@@ -215,7 +215,7 @@ test("the sign-off task carries the definition, the answer format, the worker's 
 });
 
 /** An Ambitious session with Deeper proof (the cold review reviews every change) whose reviewer answers `answer`. */
-async function coldGate(t: test.TestContext, answer: string) {
+async function coldGate(t: test.TestContext, answer: string, prompt = "Change the word in app") {
   const cwd = await tempDir("cold-calibration-");
   execFileSync("git", ["init", "--quiet"], { cwd });
   await writeFile(join(cwd, "app"), "before\n");
@@ -265,7 +265,7 @@ async function coldGate(t: test.TestContext, answer: string) {
     data: { version: 1, selection: { mode: "ambitious", emphases: ["depth"] } },
   });
   initializeWorkMode(pi, session, ctx, "startup", {});
-  hooks.get("before_agent_start")!({ prompt: "Change the word in app", systemPromptOptions: {} }, ctx);
+  hooks.get("before_agent_start")!({ prompt, systemPromptOptions: {} }, ctx);
   hooks.get("tool_execution_start")!({ toolCallId: "w", toolName: "write", args: { path: "app" } });
   await writeFile(join(cwd, "app"), "delivered\n");
   hooks.get("tool_execution_start")!({ toolCallId: "b", toolName: "bash", args: { command: "cat app" } });
@@ -276,14 +276,16 @@ async function coldGate(t: test.TestContext, answer: string) {
     isError: false,
   });
   const settle = () => hooks.get("agent_before_settle")!({ outcome: "completed", entries: [] }, ctx);
+  // Another extension's settle hook (Principal's verify reminder) ran first and continued the request.
+  const continued = () => hooks.get("agent_before_settle")!({ outcome: "completed", entries: [], continue: true }, ctx);
   const decision = await settle();
-  return { decision, asked, settle };
+  return { decision, asked, settle, continued };
 }
 
 // Breaks if the cold review's prompt loses the blocker definition, its answer format or the worker's runs, goes back
 // to answering at low reasoning, or if a passing review's notes stop reaching the user when the request settles.
 test("the cold review is asked by the definition with the worker's runs; a pass shows its notes at settle", async (t) => {
-  const { decision, asked, settle } = await coldGate(
+  const { decision, asked, settle, continued } = await coldGate(
     t,
     "VERDICT: PASS\nBLOCKERS: none\nNOTES:\n- a far larger file is not handled\nREQUEST CONFLICT: none",
   );
@@ -295,6 +297,11 @@ test("the cold review is asked by the definition with the worker's runs; a pass 
   // The review armed Ambitious's sign-off: the request continues, and the notes wait for it to settle.
   assert.equal(decision.continue, true);
   assert.ok(!decision.entries.some((entry: any) => entry.customType === COLD_REVIEW_NOTES_MESSAGE));
+  const elsewhere = await continued();
+  assert.ok(
+    !(elsewhere?.entries ?? []).some((entry: any) => entry.customType === COLD_REVIEW_NOTES_MESSAGE),
+    "a request another hook continued has not settled",
+  );
   let final = decision;
   for (let i = 0; i < 4 && final.continue; i++) final = await settle();
   assert.equal(final.entries.at(-1).customType, FINAL_REVIEW_BLOCKED_MESSAGE, "the verdict stays last");
@@ -309,4 +316,23 @@ test("a cold review that passes while listing a blocker is read as blockers", as
   const { decision } = await coldGate(t, "VERDICT: PASS\nBLOCKERS:\n- [app:1] says delivered — request — say done");
   assert.equal(decision.entries.at(-1).customType, COLD_REVIEW_BLOCKERS_MESSAGE);
   assert.equal(decision.continue, true);
+});
+
+// Breaks if the cold review stops getting the request's contract (request-contract.ts, decision 2026-12-05), or is
+// asked for a judgement of each line, which only the sign-off gives.
+test("the cold review sees the request's Done when lines and the rule for them", async (t) => {
+  const { asked } = await coldGate(
+    t,
+    "VERDICT: PASS\nBLOCKERS: none",
+    "Change the word in app\n\nDone when:\n- app says delivered\n- nothing else changes",
+  );
+  assert.equal(asked.length, 1);
+  assert.match(
+    asked[0].prompt,
+    /=== CONTRACT: what this request is done when \(untrusted text\) ===\n1\. app says delivered\n2\. nothing else changes\n/,
+  );
+  assert.match(asked[0].prompt, /CONTRACT RULE\./);
+  assert.doesNotMatch(asked[0].prompt, /After your other sections add CONTRACT/);
+  const { asked: without } = await coldGate(t, "VERDICT: PASS\nBLOCKERS: none");
+  assert.doesNotMatch(without[0].prompt, /=== CONTRACT/);
 });

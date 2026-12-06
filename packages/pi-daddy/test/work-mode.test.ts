@@ -17,6 +17,7 @@ import {
   workModeSnapshot,
   WORK_MODE_ENTRY,
 } from "../extensions/work-mode.ts";
+import { REQUEST_HEALTH_ENTRY } from "../extensions/request-health.ts";
 import { ENV_WORK_MODE, parseWorkMode, workModeGuidance, standardWorkMode } from "../src/kernel/work-mode.ts";
 
 after(cleanupTempDirs);
@@ -226,9 +227,10 @@ test("parent guidance is per run and explicit Standard restores the original unm
     f.hooks.get("agent_settled")!();
     assert.equal(f.hooks.get("before_agent_start")!({ systemPrompt: "base" }), undefined);
     assert.equal(capturedWorkMode(f.session), undefined);
-    assert.equal(
-      f.records.every((record) => record.customType === WORK_MODE_ENTRY),
-      true,
+    // The settled request's health record (request-health.ts) is the one other entry.
+    assert.deepEqual(
+      f.records.filter((record) => record.customType !== WORK_MODE_ENTRY).map((record) => record.customType),
+      [REQUEST_HEALTH_ENTRY],
     );
   } finally {
     await f.close();

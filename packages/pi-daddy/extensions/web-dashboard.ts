@@ -9,7 +9,6 @@ import { connectedEcosystemPreferences, repairUnavailableTiers } from "./ecosyst
 import { thresholdFor } from "../src/products/decision-classifier.ts";
 import { createClassifierSettings } from "./classifier-settings.ts";
 import { registerClassifierShadow } from "./classifier-shadow.ts";
-import { spawn } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   startWebDashboard,
@@ -20,7 +19,7 @@ import {
   type WebDashboardTask,
 } from "../src/products/web-dashboard.ts";
 import { PanelServerLifecycle } from "../src/products/panel-server-lifecycle.ts";
-import { formatPanelCommand, openTerminalSplit } from "../src/products/terminal-split.ts";
+import { formatPanelCommand, openInBrowser, openTerminalSplit } from "../src/products/terminal-split.ts";
 import {
   classifyHarvestCandidate,
   createTurnHarvestTracker,
@@ -43,27 +42,12 @@ import { setWorkMode, workModeSnapshot } from "./work-mode.ts";
 import { setAutoApproval } from "./session-auto-mode.ts";
 import type { GrantsSession } from "./session.ts";
 import { usageMeter } from "./model-usage.ts";
+import { requestHealthFeed } from "./request-health.ts";
 
 const MAX_EVENTS = 60;
 const MAX_TASKS = 30;
 const OPTIONAL_TOOLS = ["delegate_tournament", "quick_review", "delegate_all", "delegate_chain"] as const;
 const THINKING_ALLOWED = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
-
-function openInBrowser(url: string): void {
-  try {
-    const command =
-      process.platform === "darwin"
-        ? "open"
-        : process.platform === "win32" || process.env.WSL_DISTRO_NAME
-          ? "explorer.exe"
-          : "xdg-open";
-    const child = spawn(command, [url], { detached: true, stdio: "ignore", windowsHide: true });
-    child.once("error", () => {});
-    child.unref();
-  } catch {
-    /* Best-effort browser open; URL is always printed. */
-  }
-}
 
 export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): void {
   const panel = new PanelServerLifecycle();
@@ -98,6 +82,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
   const harvestTracker = createTurnHarvestTracker();
   const recent: WebDashboardEvent[] = [];
   const ecosystemActivity: WebDashboardEvent[] = [];
+  // The last requests' health lines (request-health.ts): read back from the branch, then added as requests settle.
+  const health = requestHealthFeed(pi, () => panel.current?.push(stateOf()));
   const runningTools = new Map<string, string>();
   function activity(detail: string) {
     ecosystemActivity.push({ at: new Date().toISOString(), kind: "ecosystem", detail });
@@ -167,6 +153,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
         shadow: Boolean(selected && classifierSettings.shadowModel() === selected),
       },
       ...(harvestInfo ? { harvest: harvestInfo } : {}),
+      requestHealth: health.lines,
     };
   };
 
@@ -394,6 +381,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     turns = 0;
     harvestInfo = undefined;
     pendingHarvestSuggestion = undefined;
+    health.read(ctx);
     const generation = panel.generation;
     await syncAuto();
     if (generation !== panel.generation || lastCtx !== ctx) return;
@@ -432,7 +420,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
         (modelTiers) => applyConfig({ modelTiers }),
       );
   });
-  pi.on("session_tree", () => {
+  pi.on("session_tree", (_ev, ctx) => {
+    health.read(ctx);
     harvestGeneration++;
     retryHarvest = undefined;
     pendingHarvestSuggestion = undefined;

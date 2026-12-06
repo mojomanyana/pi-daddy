@@ -85,7 +85,9 @@ test("describe returns the exact dispatch pair without claiming work or widening
     // explanations, so only `delegate` carries this text; none of the three may tell the model to copy the ID.
     assert.equal(single.definitionId.description, definitionIdDescription);
     for (const schema of [single, batch, chain]) {
-      assert.match(schema.agent.description, /delegate_describe binds its definitionId\./);
+      // 2026-12-05: delegate_describe is no longer offered by default; the call itself binds what it selects.
+      assert.match(schema.agent.description, /The call binds the definition it selects\./);
+      assert.doesNotMatch(schema.agent.description, /delegate_describe/);
       assert.doesNotMatch(
         `${schema.definitionId.description ?? ""} ${schema.agent.description}`,
         /copy|delegationArguments/i,

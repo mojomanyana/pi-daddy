@@ -103,6 +103,13 @@ export function fakeScript(task, behaviour) {
       ...(behaviour.reviewPassed
         ? [{ type: "custom", customType: "pi-daddy-final-review-passed", data: { candidate: "fake", observedFiles: 1 } }]
         : []),
+      // As extensions/request-contract.ts and request-health.ts record them.
+      ...(behaviour.health
+        ? [
+            { type: "custom", customType: "pi-daddy-contract", data: { v: 1, source: "worker", version: 1, lines: ["done"] } },
+            { type: "custom", customType: "pi-daddy-request-health", data: behaviour.health },
+          ]
+        : []),
     ],
     hangMs: behaviour.hangMs ?? 0,
     exitCode: behaviour.exitCode ?? 0,

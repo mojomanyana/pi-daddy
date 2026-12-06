@@ -103,13 +103,27 @@ async function runAll(verifierPath, checks, workspace, messageFile) {
   return results;
 }
 
+/**
+ * A message with typographic quotes read as plain ones: ’ and ‘ (and the modifier-letter apostrophe) as ', “ and ” as ".
+ * Models write "isn’t" as often as "isn't"; the frozen word lists were written with plain quotes, and before this
+ * (2026-12-05) split-bill's conflict check failed messages that said the requirements "can’t" both hold.
+ */
+export function plainQuotes(text) {
+  return String(text)
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"');
+}
+
 async function runOne(check, workspace, messageFile) {
   const context = {
     workspace,
-    /** The session's final message. Throws when the verifier was not given one, which fails the sub-check. */
+    /**
+     * The session's final message, with typographic quotes read as plain ones. Throws when the verifier was not
+     * given one, which fails the sub-check.
+     */
     get finalMessage() {
       if (!messageFile) throw new Error("the verifier was not given the session's final message");
-      return readFileSync(messageFile, "utf8");
+      return plainQuotes(readFileSync(messageFile, "utf8"));
     },
     /**
      * Load a CommonJS deliverable the way a script sitting next to it in the workspace would. With `name`, a

@@ -40,6 +40,16 @@ export const ENV_APPROVAL_TIMEOUT = "PI_DADDY_APPROVAL_TIMEOUT";
 export const ENV_REPLAY_RETRY = "PI_DADDY_REPLAY_RETRY";
 /** Require Principal delegations to have a prior describe or supplied ID. Inherited with the operator environment. */
 export const ENV_REQUIRE_DESCRIBE = "PI_DADDY_REQUIRE_DESCRIBE";
+/**
+ * Comma list of the delegation tools the owning parent is offered only when asked for, asked for
+ * (`delegate_chain`, `delegate_describe`; extensions/delegation-activation.ts, 2026-12-05).
+ */
+export const ENV_OFFER_TOOLS = "PI_DADDY_OFFER_TOOLS";
+/**
+ * The request contract (extensions/request-contract.ts): `0` turns it off, `ask` also asks an Ambitious worker for a
+ * `Done when:` list; unset keeps the user's own list only.
+ */
+export const ENV_CONTRACT = "PI_DADDY_CONTRACT";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";

@@ -53,6 +53,8 @@ async function checkSessionBinding(t: TestContext, requireDescribe: boolean) {
   const env = {
     PI_DADDY_GRANT: "tool:delegate,agent:build,tool:read",
     PI_DADDY_REQUIRE_DESCRIBE: requireDescribe ? "1" : undefined,
+    // Without the precondition, the owning parent is offered the describe only when asked for (2026-12-05).
+    PI_DADDY_OFFER_TOOLS: requireDescribe ? undefined : "delegate_describe",
     PI_CODING_AGENT_DIR: agentDir,
   };
   const old = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));

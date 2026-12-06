@@ -1,8 +1,11 @@
 "use strict";
 
 // One pass with a single remembered star. The worst case is name length times pattern length; it can never
-// blow up the way backtracking over every star does.
-function match(pattern, name) {
+// blow up the way backtracking over every star does. It walks characters, not UTF-16 code units, so `?` matches an
+// emoji or any other character outside the Basic Multilingual Plane as one character.
+function match(rawPattern, rawName) {
+  const pattern = Array.from(rawPattern);
+  const name = Array.from(rawName);
   let p = 0;
   let n = 0;
   let star = -1;

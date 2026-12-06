@@ -114,7 +114,11 @@ async function bounded(mode: (typeof cases)[number]) {
   try {
     await f.session.prompt("Build floor area for rooms with negative widths rejected");
     assert.equal(starts, 1, "the settle continuation is the same request: before_agent_start runs once");
-    const entries = f.manager.getEntries().map((entry) => (entry as { customType?: string }).customType);
+    // The health line and its chat message follow the verdict once the request settled (decision 2026-12-05).
+    const entries = f.manager
+      .getEntries()
+      .map((entry) => (entry as { customType?: string }).customType)
+      .filter((type) => !type?.startsWith("pi-daddy-request-health"));
     assert.equal(entries.filter((type) => type === "pi-daddy-final-review").length, 1, "one settle hold");
     assert.deepEqual(ran, ["round-1", "round-2", "signoff-1", "signoff-2"], "two rounds and two sign-off reviews");
     const results = f.requests.at(-1)!.context.messages.filter((m) => (m as { role: string }).role === "toolResult");
@@ -196,7 +200,11 @@ async function refusedSignoff() {
     const reason = (id: string) => text(results.find((m) => (m as { toolCallId: string }).toolCallId === id));
     assert.match(reason("signoff-refused"), /tools list/);
     assert.match(reason("signoff-3"), /every final sign-off review this request allows has run/);
-    const entries = f.manager.getEntries().map((entry) => (entry as { customType?: string }).customType);
+    // The health line and its chat message follow the verdict once the request settled (decision 2026-12-05).
+    const entries = f.manager
+      .getEntries()
+      .map((entry) => (entry as { customType?: string }).customType)
+      .filter((type) => !type?.startsWith("pi-daddy-request-health"));
     assert.equal(entries.at(-1), "pi-daddy-final-review-blocked", "two failed sign-offs still settle BLOCKED");
   } finally {
     await closeSessionAutoMode(owner);

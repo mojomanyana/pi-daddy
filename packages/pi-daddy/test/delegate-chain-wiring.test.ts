@@ -17,16 +17,44 @@ import { definition, harness, restoreEnv } from "./chain-harness.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { planDelegation } from "../src/kernel/delegate.ts";
 import { chainStepSpec } from "../src/kernel/chain.ts";
+import { askedForTool } from "../extensions/delegation-activation.ts";
 
 after(cleanupTempDirs);
 afterEach(restoreEnv);
 
-test("Turn-1 exposes all eligible delegation tools by default; PI_DADDY_LEAN_TOOLS=1 opts into lean Turn-1", async () => {
+// Breaks if the owning parent is offered delegate_chain or delegate_describe by default again, if the switches that
+// bring them back stop working, or if a child session loses what its grant activates (decision 2026-12-05: 0 chain
+// calls and 82 describe calls before a delegate that binds the definition anyway, in 282 benchmark sessions).
+test("Turn-1 offers the owning parent delegate and delegate_all; chain and describe only when asked for", async () => {
   const full = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
-  for (const name of ["delegate", "delegate_all", "delegate_chain", "delegate_describe"]) {
+  for (const name of ["delegate", "delegate_all", "delegate_chain", "delegate_describe"])
     assert.ok(full.tools.has(name), `${name} must be registered provisionally`);
+  for (const name of ["delegate", "delegate_all"])
     assert.ok(full.activeTools.has(name), `${name} must be active by default on Turn 1`);
-  }
+  for (const name of ["delegate_chain", "delegate_describe"])
+    assert.ok(!full.activeTools.has(name), `${name} is not offered by default`);
+
+  const asked = await harness({
+    [ENV_GRANT]: "tool:read,tool:delegate",
+    PI_DADDY_OFFER_TOOLS: "delegate_chain",
+    PI_DADDY_REQUIRE_DESCRIBE: "1",
+  });
+  for (const name of ["delegate_chain", "delegate_describe"])
+    assert.ok(asked.activeTools.has(name), `${name} is offered when its switch is set`);
+
+  // Named in Pi's own --tools list is asked for; a pattern, another flag's value or a near name is not.
+  const argv = (...args: string[]) => ["node", "pi", ...args];
+  assert.equal(askedForTool("delegate_chain", {}, argv("--tools", "read,delegate_chain")), true);
+  assert.equal(askedForTool("delegate_describe", {}, argv("-t", "read, delegate_describe")), true);
+  assert.equal(askedForTool("delegate_chain", {}, argv("--tools", "delegate*")), false);
+  assert.equal(askedForTool("delegate_chain", {}, argv("--skill", "delegate_chain")), false);
+  assert.equal(askedForTool("delegate_chain", {}, argv("--tools", "delegate_chains")), false);
+  assert.equal(askedForTool("delegate_chain", { PI_DADDY_OFFER_TOOLS: "x, delegate_chain" }, argv()), true);
+  assert.equal(askedForTool("delegate_chain", { PI_DADDY_OFFER_TOOLS: "1" }, argv()), false);
+
+  const child = await harness({ [ENV_GRANT]: "tool:read,tool:delegate", PI_DADDY_DEPTH: "1", PI_DADDY_MAX_DEPTH: "3" });
+  for (const name of ["delegate", "delegate_all", "delegate_chain", "delegate_describe"])
+    assert.ok(child.activeTools.has(name), `a child keeps ${name}`);
 
   const lean = await harness({ [ENV_GRANT]: "tool:read,tool:delegate", PI_DADDY_LEAN_TOOLS: "1" });
   assert.ok(lean.activeTools.has("delegate"), "delegate stays active in opt-in lean mode");

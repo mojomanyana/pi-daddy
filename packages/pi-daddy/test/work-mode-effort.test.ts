@@ -345,7 +345,8 @@ test("each request allows two review rounds in Ambitious and reviewer-less Stand
   // In balanced Ambitious the automatic review is a round: one more is allowed after it, then none.
   setWorkMode(f.session, { mode: "ambitious", emphases: [] }, "session");
   start();
-  f.say("Size: large");
+  // A reply that reports work: a bare size line with no tool run would be sent on (decision 2026-12-05).
+  f.say("Size: large. Wrote a.ts and b.ts.");
   await writeFile(join(cwd, "a.ts"), "export const a = 1;\n".repeat(40));
   await writeFile(join(cwd, "b.ts"), "export const b = 1;\n".repeat(40));
   reviews.length = 0;
@@ -419,7 +420,8 @@ test("review rounds follow the stated size in Ambitious and reviewer-less Standa
   // Medium with no voluntary review: the automatic review is its one round.
   setWorkMode(f.session, standardWorkMode(), "session");
   start();
-  f.say("Size: medium");
+  // A reply that reports work: a bare size line with no tool run would be sent on (decision 2026-12-05).
+  f.say("Size: medium. Wrote a.ts.");
   await writeFile(join(cwd, "a.ts"), "export const a = 2;\n".repeat(40));
   await f.hooks.get("agent_before_settle")!({}, ctx);
   assert.deepEqual(reviews, ["strong"]);
@@ -472,17 +474,19 @@ test("after a passing sign-off review another review is refused; sign-off calls 
 });
 
 // Breaks if announcedPlanOnly stops recognising the replies that ended three Ambitious sessions of the first Luna
-// run before any work (2026-12-03), or starts treating a bare size line, a question to the user or a reply with no
-// size line as an unstarted plan.
-test("announcedPlanOnly reads a size line followed by a first-person plan, not a question", () => {
+// run before any work (2026-12-03) or the bare `Size: small` that ended one in the 2026-12-05 run, or starts
+// treating a question to the user, a reply with no size line or one that reports work as an unstarted plan.
+test("announcedPlanOnly reads a size line followed by a first-person plan, or nothing but the size, not a question", () => {
   for (const reply of [
     "Size: small (one file; behavior fully specified). I’ll check the project layout, add `lru.cjs`, and run a quick demonstration.",
     "Size: small (diagnosis only).\n\nI’ll trace how `loadSettings()` reads and applies `timeoutMs`, then check why the configured value might be overridden.",
     "**Size:** medium\nLet me read the billing module first.",
+    "Size: small",
+    "**Size: medium** (two files).\n\nDone when:\n- totals add up\n- an empty list gives 0",
   ])
     assert.equal(announcedPlanOnly(reply), true, reply);
   for (const reply of [
-    "Size: small",
+    "Size: small\nThe function already handles that case; no change is needed.",
     "Size: medium. Before I start: which of the two exporters should I change?",
     "I'll read the file first.",
     "Size: small. Changed `lru.cjs`; the demonstration printed 3 then undefined.",

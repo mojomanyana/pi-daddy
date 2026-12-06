@@ -96,7 +96,7 @@ export function registerChainTool(pi: ExtensionAPI, session: GrantsSession): voi
         `that output is appended instead. The first step never receives one.`,
     }),
     agent: Type.Optional(
-      Type.String({ description: "Definition for this step. delegate_describe binds its definitionId." }),
+      Type.String({ description: "Definition for this step. The call binds the definition it selects." }),
     ),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Capabilities, when no 'agent' fits." })),
     model: Type.Optional(Type.String({ description: "Model as provider/id. Defaults to this session's." })),

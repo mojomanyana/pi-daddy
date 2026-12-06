@@ -206,3 +206,20 @@ export function detectSupportedSplitters(
   }
   return splitters;
 }
+
+/** Opens the dashboard URL in the desktop browser, best effort (moved from extensions/web-dashboard.ts). */
+export function openInBrowser(url: string): void {
+  try {
+    const command =
+      process.platform === "darwin"
+        ? "open"
+        : process.platform === "win32" || process.env.WSL_DISTRO_NAME
+          ? "explorer.exe"
+          : "xdg-open";
+    const child = spawn(command, [url], { detached: true, stdio: "ignore", windowsHide: true });
+    child.once("error", () => {});
+    child.unref();
+  } catch {
+    /* Best-effort browser open; URL is always printed. */
+  }
+}

@@ -7,6 +7,7 @@ import {
   createEventReader,
   MODEL_USAGE_ENTRY,
   readLedger,
+  readContractAndHealth,
   readSession,
   readUsage,
   sessionOutcome,
@@ -411,4 +412,23 @@ test("a session on two models is costed record by record, and each independent c
     "p/cheap": { records: 3, tokens: 3000, costUsd: 3 * 2 ** -10 },
   });
   assert.deepEqual(unrecorded.reviews, []);
+});
+
+// Breaks if the contract or the health record pi-daddy writes (decisions of 2026-12-05) stops being read, an earlier
+// version wins over a later one, or a session without them stops reading as not recorded.
+test("the request's contract and health line are read from the session file, the last of each", () => {
+  const entries = [
+    { type: "custom", customType: "pi-daddy-contract", data: { v: 1, source: "worker", version: 1, lines: ["a"] } },
+    { type: "custom", customType: "pi-daddy-contract", data: { v: 1, source: "worker", version: 2, lines: ["a", "b"] } },
+    {
+      type: "custom",
+      customType: "pi-daddy-request-health",
+      data: { line: "3 model calls", flags: ["the delivery settled BLOCKED"], contract: { lines: 2, judged: false } },
+    },
+  ];
+  assert.deepEqual(readContractAndHealth(entries), {
+    contract: { source: "worker", version: 2, lines: 2 },
+    health: { flags: ["the delivery settled BLOCKED"], contract: { lines: 2, judged: false }, line: "3 model calls" },
+  });
+  assert.deepEqual(readContractAndHealth([]), { contract: null, health: null });
 });

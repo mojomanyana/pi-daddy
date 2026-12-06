@@ -53,7 +53,41 @@ export function sessionRow(session) {
     // written before these were kept has neither, which reads as nothing recorded.
     byModel: telemetry.usage?.byModel ?? {},
     reviews: telemetry.usage?.reviews ?? [],
+    // pi-daddy's records of 2026-12-05: the request's contract and health line. Null when not recorded.
+    contract: telemetry.contract ?? null,
+    health: telemetry.health ?? null,
   };
+}
+
+/**
+ * The contract over an arm's sessions: how many owed one (pi-daddy's health record names a contract, or says one
+ * was expected at medium or large size) and how many had one, the median number of lines, and the lines the final
+ * sign-off judged met. A session without a health record is in none of these.
+ */
+function contractSummary(rows) {
+  const owed = rows.filter((row) => row.health?.contract);
+  const present = owed.filter((row) => row.health.contract.lines > 0);
+  const judged = present.filter((row) => row.health.contract.judged);
+  return {
+    owed: owed.length,
+    present: present.length,
+    medianLines: median(present.map((row) => row.health.contract.lines)),
+    linesMet: judged.reduce((sum, row) => sum + row.health.contract.met, 0),
+    linesJudged: judged.reduce((sum, row) => sum + row.health.contract.lines, 0),
+    linesNotMet: judged.reduce((sum, row) => sum + row.health.contract.notMet, 0),
+  };
+}
+
+/** Health-line flags over an arm's sessions: sessions with a record, sessions flagged, and each flag's count. */
+function healthSummary(rows) {
+  const recorded = rows.filter((row) => row.health);
+  const byFlag = {};
+  for (const row of recorded)
+    for (const flag of row.health.flags) {
+      const kind = flag.replace(/\d+/g, "N");
+      byFlag[kind] = (byFlag[kind] ?? 0) + 1;
+    }
+  return { recorded: recorded.length, flagged: recorded.filter((row) => row.health.flags.length).length, byFlag };
 }
 
 const median = (values) => {
@@ -159,6 +193,8 @@ export function summariseArm(rows, tasks, reps) {
       reviewChildren: checksByModel(rows, ["review-child"]),
     },
     usageByModel: usageByModel(scored),
+    contract: contractSummary(rows),
+    health: healthSummary(rows),
   };
 }
 
@@ -259,6 +295,18 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
         ),
       };
     }
+    // A switch arm against its base arm: the same setup with one pi-daddy switch set (arms.mjs, SWITCH_ARMS).
+    summary.switchComparisons = {};
+    for (const { id, against } of manifest.switchArms ?? []) {
+      if (!arms.includes(id) || !arms.includes(against)) continue;
+      summary.switchComparisons[id] = {
+        against,
+        ...pairOutcomes(
+          inSet.filter((row) => row.arm === id),
+          inSet.filter((row) => row.arm === against),
+        ),
+      };
+    }
     sets[set] = summary;
   }
   const planned = manifest.planned ?? sessions.length;
@@ -274,6 +322,7 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
       thinking: manifest.thinking,
       strongModel: manifest.strongModel ?? null,
       strongReviewArms: (manifest.strongReviewArms ?? []).filter((arm) => arms.includes(arm.id)),
+      switchArms: (manifest.switchArms ?? []).filter((arm) => arms.includes(arm.id)),
       timeoutSec: manifest.timeoutSec,
       repetitions: manifest.reps,
       ecosystem: manifest.ecosystem,
@@ -457,6 +506,58 @@ export function renderMarkdown(report) {
         );
       }
     }
+    const switches = Object.entries(set.switchComparisons ?? {});
+    if (switches.length) {
+      const envOf = (arm) =>
+        Object.entries((run.switchArms ?? []).find((entry) => entry.id === arm)?.env ?? {})
+          .map(([key, value]) => `${key}=${value}`)
+          .join(" ");
+      lines.push(
+        "Each switch arm against its base arm, paired by task and repetition (gained: the switch arm passed where the base arm failed):",
+        "",
+        "| arm | switch | against | gained | regressed | unchanged | pairs |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        ...switches.map(
+          ([arm, pair]) =>
+            `| \`${arm}\` | \`${envOf(arm)}\` | \`${pair.against}\` | ${pair.gained} | ${pair.regressed} | ${pair.unchanged} | ${pair.pairs} |`,
+        ),
+        "",
+      );
+    }
+    if (report.arms.some((arm) => set.arms[arm].health?.recorded)) {
+      lines.push(
+        "The request contract and health line, as pi-daddy recorded them (an arm without pi-daddy records neither). Owed: sessions whose record names a contract or says one was due at medium or large size. Lines met: of the lines in sessions whose final sign-off judged them.",
+        "",
+        "| arm | contract present / owed | median lines | lines met / judged | sessions flagged / recorded | flags |",
+        "| --- | --- | --- | --- | --- | --- |",
+        ...report.arms.map((arm) => {
+          const contract = set.arms[arm].contract;
+          const health = set.arms[arm].health;
+          const flags = Object.entries(health.byFlag)
+            .sort((a, b) => b[1] - a[1])
+            .map(([flag, n]) => `${flag} (${n})`)
+            .join("; ");
+          return `| \`${arm}\` | ${contract.present} / ${contract.owed} | ${count(contract.medianLines)} | ${contract.linesMet} / ${contract.linesJudged} | ${health.flagged} / ${health.recorded} | ${flags || "none"} |`;
+        }),
+        "",
+      );
+    }
+    lines.push(
+      "By task, passed / scored:",
+      "",
+      `| arm | ${set.tasks.map((task) => `\`${task}\``).join(" | ")} |`,
+      `| --- | ${set.tasks.map(() => "---").join(" | ")} |`,
+      ...report.arms.map(
+        (arm) =>
+          `| \`${arm}\` | ${set.tasks
+            .map((task) => {
+              const entry = set.arms[arm].perTask.find((item) => item.task === task);
+              return entry ? `${entry.passed} / ${entry.of}` : "";
+            })
+            .join(" | ")} |`,
+      ),
+      "",
+    );
     const tiers = Object.entries(set.tiers ?? {});
     if (tiers.length) {
       lines.push(

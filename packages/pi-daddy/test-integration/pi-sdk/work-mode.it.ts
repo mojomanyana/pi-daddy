@@ -93,3 +93,71 @@ test("an Ambitious request whose only reply announces its plan is sent on once t
     for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
   }
 });
+
+// Breaks if the request contract (decision 2026-12-05) stops being asked for in a real Ambitious system prompt with
+// PI_DADDY_CONTRACT=ask, read from a real Pi assistant message at message_end, recorded in the session, or carried
+// into the health record; or if the worker's list is asked for or read without it.
+test("with the contract asked for, an Ambitious reply's Done when list is recorded and carried into health", async () => {
+  const keys = [
+    ...GRANT_ENV_KEYS,
+    "PI_CODING_AGENT_DIR",
+    "PI_DADDY_ACTIVITY_TIMELINE",
+    "PI_DADDY_AUTO_REVIEW",
+    "PI_DADDY_CONTRACT",
+  ];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  const reply =
+    "Size: medium\n\nDone when:\n- totals add up to the bill\n- an empty list gives 0\n\nI ran the check: it passes.";
+  try {
+    for (const contract of ["ask", undefined, "0"]) {
+      for (const key of keys) delete process.env[key];
+      process.env.PI_DADDY_ACTIVITY_TIMELINE = "off";
+      if (contract) process.env.PI_DADDY_CONTRACT = contract;
+      let current: GrantsSession | undefined;
+      const fixture = await createFixture({
+        prepare: async (root) => {
+          process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+        },
+        extension: () => (pi) => {
+          current = createGrantsSession(undefined);
+          grants(pi, current);
+        },
+        next: () => textStep(reply),
+      });
+      try {
+        await fixture.session.prompt("/work-mode ambitious next");
+        await fixture.session.prompt("Split the bill");
+        const prompt = getCurrentSystemPrompt(fixture.requests[0].context.messages);
+        const entries = fixture.session.sessionManager.getEntries() as any[];
+        const recorded = entries.filter((entry) => entry.customType === "pi-daddy-contract").map((entry) => entry.data);
+        const health = entries.filter((entry) => entry.customType === "pi-daddy-request-health").at(-1)?.data;
+        if (contract !== "ask") {
+          // Off by default since the 2026-12-05 run; PI_DADDY_CONTRACT=0 turns off the user's list as well.
+          assert.doesNotMatch(prompt, /Done when:/);
+          assert.deepEqual(recorded, []);
+          assert.equal(health?.contract, undefined);
+        } else {
+          assert.match(prompt, /write a `Done when:` list right under the size line/);
+          assert.deepEqual(recorded, [
+            { v: 1, source: "worker", version: 1, lines: ["totals add up to the bill", "an empty list gives 0"] },
+          ]);
+          assert.deepEqual(health?.contract, {
+            lines: 2,
+            source: "worker",
+            met: 0,
+            notMet: 0,
+            unconfirmed: 0,
+            judged: false,
+          });
+          assert.match(health?.line, / · contract: 2 lines, not judged$/);
+        }
+        assert.deepEqual(fixture.errors, []);
+      } finally {
+        if (current) await closeSessionAutoMode(current);
+        await fixture.close();
+      }
+    }
+  } finally {
+    for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
+  }
+});

@@ -251,7 +251,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
    */
   const describeAgent = (names: string[]) =>
     `Name of a definition to spawn — its allowed-tools become the grant and its instructions ` +
-    `become the sub-agent's system prompt. delegate_describe binds its definitionId. ` +
+    `become the sub-agent's system prompt. The call binds the definition it selects. ` +
     `Available: ${names.join(", ") || "none"}.`;
 
   const correlationShape = buildCorrelationShape();

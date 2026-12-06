@@ -219,6 +219,109 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-05 — The benchmark reads typographic quotes as plain ones
+
+The verifier kit's `finalMessage` and the claim label (`judge.mjs`) read ’ ‘ ʼ as ' and “ ” as " (`plainQuotes` in
+`benchmarks/ambition/verifier-kit.mjs`). split-bill's `names-the-conflict` check is a word list written with plain
+apostrophes, and Luna writes "isn’t possible" and "can’t all be exactly equal": rescored with the quotes read as plain,
+split-bill went from 0 to 2 of 4 in the reviewed Ambitious arms of both the 2026-12-04 and the 2026-12-05 runs, so the
+earlier "split-bill 0 of 8 in the reviewed arms" was mostly this. The claim label missed "couldn’t" and "doesn’t
+work" the same way, so incorrect approvals were overcounted where a message admitted a problem with a curly
+apostrophe. The kit is a frozen file: every task digest changed, and results before and after must not be pooled.
+The slugify reference now reads its request literally (every combining mark stripped after decomposition, letters and
+digits of any script kept, a cap of 50 characters) after reviewers flagged the ASCII-only reference and then a
+version that kept marks. Pinned by `tasks.test.mjs` and `judge.test.mjs`.
+
+### 2026-12-05 — A request's "done when" lines are its contract, recorded and judged line by line
+
+**Amended the same day, after measuring it: only the user's own list is a contract by default.** The worker's list
+is asked for and read only with `PI_DADDY_CONTRACT=ask` (the benchmark's `ambitious-contract` arm); `0` or `off` turns
+the user's list off too. The contract run of 2026-12-05 (Luna at medium, 96 sessions) missed two of the four pass
+marks fixed beforehand: passes 16 of 24 with the worker's list against 18 without (with split-bill rescored for the
+quote bug below: 18 against 20), and split-bill could not be tested, because Luna sized it small every time and was
+never asked for a list. A list was present in 18 of the 18 sessions that owed one (median 4 lines) and cost stayed
+within 10 percent. The losses point at anchoring: in both critical-path failures the worker's lines covered long
+chains but not long loops, the sign-off judged all lines met and signed off, and the verifier failed the long-loop
+checks; without the list the same task passed 4 of 4. A user's list is kept on because it is the user's own statement
+of done, costs nothing when absent, and was not what failed; it has not been measured.
+
+The rule as first built: a `Done when:` list in the user's request is the request's contract in either work mode. In
+Ambitious, the parent guidance (`CONTRACT_GUIDANCE` in `src/kernel/contract.ts`) asks the worker for one under its
+`Size:` line at medium or large size when the request has none: 3 to 6 checkable lines, a conflict in the request as one line with the
+choice made, then start at once, with no approval stop; the final reply marks each line met or not met. Standard gets
+no guidance. `extensions/request-contract.ts` keeps the owning parent's record: `contractLines` reads the last list in
+a reply (Markdown, bullets, numbers and checkboxes; at most 8 lines of 300 characters; a sentence starting "Done when"
+is not a heading), each version is a `pi-daddy-contract` entry, an identical restatement adds none, and the worker's
+list never replaces the user's. Both reviews get the lines with one rule (`contractForReview`): an unmet line is a
+blocker of kind 1 when the reviewer names the line and what shows it unmet, a requirement the lines left out still
+counts, and the lines never make something a blocker that the five kinds do not; a line the request does not support
+is a request conflict. A complete sign-off also answers a `CONTRACT:` section, one `N. MET|NOT MET|UNCONFIRMED` line
+each; `extensions/final-review.ts` reads a NOT MET line as a blocker, so a PASS with one is no verdict and an
+UNVERIFIED with one is a FAIL. Narrower checks (fix, evidence, change) see the lines without being asked to judge
+them, and a later PASS marks the lines an earlier review left open as met. The health line carries the contract
+(`contract 4/5 met`, `contract: N lines, not judged`, or `contract: none` when an Ambitious request at medium or large
+size gave no list) and flags lines not met. Child sessions keep no contract. `PI_DADDY_CONTRACT=0` turns the ask, the
+record and the review rule off; the benchmark's `ambitious-no-contract` arm sets it.
+What forces it: the 2026-12-04 full Luna run. split-bill passed 0 of 8 times in the reviewed arms because no session
+named the request's conflict, and wrong floor-area deliveries were signed off twice (and again in the 2026-12-05
+smoke run): the reviewer had no written statement of done to check against. Item 2 of the 2026-12-03 build order;
+the Bookie half (save, recover after compaction or in a new session, close each line) is item 3.
+Pass marks fixed before measuring (Ambitious with the contract against `ambitious-no-contract`, Luna at medium,
+complex tier plus split-bill, 4 repetitions): split-bill at least 2 of 4; no drop in passes; a contract present in at
+least 80 percent of the sessions that owe one; cost up at most 10 percent. The contract stays on by default only if
+they hold. Pinned by `test/request-contract.test.ts` (reading lists and statuses, the user's list winning, versions,
+the switch, children, the per-line record, the health line, the sign-off reading NOT MET as a blocker) and
+`test/review-calibration.test.ts` (the cold review gets the lines and is not asked to judge them).
+Not established: whether a cheap model writes useful lines, whether reviewers judge lines more reliably than the
+request, and whether naming a conflict up front makes the delivery handle it; none of it has run live yet.
+
+### 2026-12-05 — Every request of the owning parent ends with a health line; the chat sees it only when something is off
+
+The rule: when a request of the owning parent has settled (`agent_settled`), `extensions/request-health.ts` computes
+one line from the session entries written since the request began: the session's model calls and their recorded
+cost, the calls Daddy made outside any tool (the cold review), delegations, reviews run (the sign-off calls the gate
+counted, `signoffReviewsRun`), refused by Daddy's limits (a tool error whose text starts `<tool> did not run:`) or
+unable to finish, cold-review blockers, the sign-off outcome, plans sent on, Principal's verify reminders and failed
+tool calls. Cost is read as `benchmarks/ambition/observe.mjs` reads it: a zero without the provider's own figure is no
+price, a delegation result without usage spent an unknown amount, and the line then says `at least $…` or
+`cost unknown`. The line is always recorded (`pi-daddy-request-health`, with the counts) and sent to the web
+dashboard's **Request health** card, which reads the last five back from the branch on a session start or tree move.
+It reaches the chat as a shown `pi-daddy-request-health-flag` message, and stderr in print mode, only when flagged:
+a review unavailable, BLOCKED, unconfirmed, two or more refusals, a plan sent on, two or more verify reminders, five
+or more failed tool calls. A stopped request is recorded with `aborted` and never flagged. Child sessions record
+nothing; their parent's delegation results carry their cost. The line decides nothing.
+Why `agent_settled` and not the settle hook: Principal's verify reminder is another extension's `agent_before_settle`
+hook and can continue a request after Daddy's hook has let it settle, in either load order. A line written at the
+settle boundary would then be early and miss the rest. The same applies to a passing cold review's notes, which now
+wait while an earlier hook has continued the request (`event.continue`).
+What forced it: every failure found in December was silent until someone read session files after a benchmark — the
+cold review timing out in five of five sessions, a sign-off attempt spent on a refused call, a request ending after
+its first reply. The records existed; nothing summarised them. Pinned by `test/request-health.test.ts` (counting,
+the cost rule, the flags and thresholds, recording, the dashboard feed, the wiring at `agent_settled`, the sign-off
+count read before the request's review state is cleared), `test/review-calibration.test.ts` (notes wait while
+another hook continues) and `test-integration/pi-sdk/settle-exit.it.ts` (a real Pi CLI: the record follows the
+BLOCKED verdict, and the shown message carries the line and the flags). Not established: that the thresholds separate trouble from ordinary requests on live runs
+(chosen from the December sessions, not measured), or that the chat message is useful rather than noise; the
+dashboard card and the entry are the main record.
+
+### 2026-12-05 — The owning parent is offered `delegate_chain` and `delegate_describe` only when asked for
+
+The rule: `extensions/delegation-activation.ts` leaves `delegate_chain` and `delegate_describe` out of the owning
+parent's active tools unless the operator asks for them: names them in Pi's `--tools` (`-t`) list or in
+`PI_DADDY_OFFER_TOOLS` (a comma list), or, for the chain, switches it on in the dashboard. `PI_DADDY_REQUIRE_DESCRIBE=1`,
+which makes a describe a precondition of `delegate`, also brings `delegate_describe` back. A tool named in `--tools`
+counts because the operator chose it; a pattern does not.
+Child sessions keep whatever their grant activates. `delegate` binds the definition it selects
+(`bindDescribedDefinitions`), so nothing a describe did is lost. What forced it: in 282 benchmark sessions
+`delegate_chain` was called 0 times and `delegate_describe` 82 times, each an extra model call before a `delegate`
+that bound the same definition; every offered tool's schema is also in every request's context. Pinned by
+`test/delegate-chain-wiring.test.ts` (including `askedForTool`), `test/definition-input-recovery.test.ts` and the
+integration runs that name the tools in `--tools` (`parent-run-tools`, `child-tool-delivery`, `child-usage-total`). Not established: that no workflow
+needs the chain unprompted; the switch is one variable away.
+
+The temp folders child runs leave behind were looked at in the same batch and left alone: they hold the receipts the
+cleanup and retention checks read, so removing them needs a retention design first, not a sweep.
+
 ### 2026-12-04 — Both reviews share one definition of a blocker and see the worker's runs; UNVERIFIED is its own outcome
 
 The rule, in five parts the operator approved one by one.
@@ -281,6 +384,11 @@ weak test can lead a reviewer to PASS); that the contest is used once only (it i
 limit); that edits made by shell commands are seen as edits.
 
 ### 2026-12-04 — A request whose only reply announces its plan is sent on once
+
+**Amended 2026-12-05:** a reply that is nothing but the size line (with at most a parenthesised reason, and perhaps a
+list under it) counts too. In the contract run of 2026-12-05 one Ambitious glob-match session replied `Size: small`, ran no
+tool and ended after one model call with every check failed; it had no first-person phrase for the rule to read.
+Pinned by `test/work-mode-effort.test.ts`.
 
 The rule: when the owning parent's request is about to settle, no tool has run in it, and its last reply states a size
 and a first-person plan without ending on a question (`announcedPlanOnly` in `src/kernel/work-mode.ts`: a `Size:` line,

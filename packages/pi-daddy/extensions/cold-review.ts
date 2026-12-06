@@ -46,7 +46,7 @@ export async function runColdDiffReview(
   explicitRoots?: readonly string[],
   since?: RequestSnapshot,
   purpose: "cold-review" | "escalation-review" = "cold-review",
-  record?: { evidence?: string; history?: string },
+  record?: { evidence?: string; history?: string; contract?: string },
 ): Promise<ColdReviewVerdict> {
   const scope = resolveReviewScope(ctx.cwd, originalPrompt, explicitRoots);
   const timeoutSec = reviewTimeoutSec();
@@ -89,6 +89,7 @@ export async function runColdDiffReview(
       "=== ORIGINAL REQUEST ===",
       originalPrompt.slice(0, 4000),
       "",
+      ...(record?.contract ? [record.contract, ""] : []),
       since ? "=== CHANGES MADE SINCE THIS REQUEST BEGAN ===" : "=== GIT DIFF & NEW FILES ===",
       clippedDiff,
       ...(since ? ["", preexistingWorkNotice(since)] : []),

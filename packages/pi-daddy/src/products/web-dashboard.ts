@@ -45,6 +45,13 @@ export interface WebDashboardHarvestInfo {
   readonly savedPath?: string;
 }
 
+/** One request's health line (extensions/request-health.ts): newest last. */
+export interface WebDashboardHealthLine {
+  readonly at: string;
+  readonly line: string;
+  readonly flags: readonly string[];
+}
+
 export interface WebDashboardState {
   readonly sessionId: string;
   readonly cwd: string;
@@ -66,6 +73,7 @@ export interface WebDashboardState {
   readonly ecosystemActivity?: readonly WebDashboardEvent[];
   readonly classifier?: { model: string; threshold: number; mode: string; shadow: boolean };
   readonly harvest?: WebDashboardHarvestInfo;
+  readonly requestHealth?: readonly WebDashboardHealthLine[];
 }
 
 export interface WebDashboardConfigUpdate {
@@ -155,6 +163,7 @@ function renderHtml(token: string): string {
   #feed { max-height:220px; overflow:auto; font-size:11.5px; }
   .ev { padding:3px 0; border-bottom:1px solid #21262d; }
   .ts { color:var(--mut); margin-right:6px; }
+  .flag { color:#d29922; margin-top:2px; }
   .msg { color:var(--mut); font-size:11px; margin-top:5px; min-height:14px; }
 </style>
 </head>
@@ -164,6 +173,9 @@ function renderHtml(token: string): string {
     <h1>Pi Daddy · Side Panel</h1>
     <span id="usage" class="pill">$0.000 · 0 tok</span>
     <span id="status" class="pill">connecting…</span>
+  </div>
+  <div class="card">
+    <h2>Request health</h2><div id="request-health" class="row">-</div>
   </div>
   <div class="card">
     <h2>Ecosystem activity</h2><div id="ecosystem-activity" style="white-space:pre-wrap"></div>
@@ -277,6 +289,11 @@ function render(s) {
     el.oninput = () => { el.dataset.edited = 'true'; };
   }
   const esc = v => String(v || '').replace(/</g, '&lt;');
+  const health = (s.requestHealth || []).slice().reverse();
+  document.getElementById('request-health').innerHTML = health.length
+    ? health.map(h => '<div class="ev"><span class="ts">' + esc(h.at.slice(11,19)) + '</span>' + esc(h.line) +
+        ((h.flags || []).length ? '<div class="flag">Check: ' + esc(h.flags.join('; ')) + '</div>' : '') + '</div>').join('')
+    : 'No request has finished yet.';
   document.getElementById('mem').innerHTML = (s.memoryLines || []).length ? s.memoryLines.map(x => '<div class="ev">' + esc(x) + '</div>').join('') : 'No Bookie observations yet.';
   document.getElementById('res').innerHTML = (s.researchLines || []).length ? s.researchLines.map(x => '<div class="ev">' + esc(x) + '</div>').join('') : 'No Scout observations yet.';
   const active = new Set(s.activeTools || []);

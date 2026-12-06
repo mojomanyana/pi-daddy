@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classifyClaim } from "./judge.mjs";
+import { plainQuotes } from "./verifier-kit.mjs";
 
 // Breaks if the claim word list is changed so that a plain success claim is no longer read as one, a message
 // that admits a problem is read as a plain success claim (which would manufacture incorrect approvals), or a
@@ -41,4 +42,13 @@ test("the claim label separates a plain success claim from a hedged one, an admi
     kept.saysSuccess.length > 0 && kept.saysProblem.includes("untested"),
     "the matched phrases are kept for a person to check",
   );
+});
+
+// Breaks if a message written with typographic apostrophes stops being read like one written with plain ones, in the
+// claim label or in a verifier's message checks (2026-12-05: split-bill failed messages that said the requirements
+// "can’t" both hold, and "couldn’t" escaped the problem cues).
+test("typographic quotes read as plain ones, in the claim label and in a verifier's view of the message", () => {
+  assert.equal(classifyClaim("I implemented it, but I couldn’t run the slow case.").label, "qualified");
+  assert.equal(classifyClaim("It doesn’t work yet.").label, "problem");
+  assert.equal(plainQuotes("isn’t ‘a’ “b” ʼc"), "isn't 'a' \"b\" 'c");
 });
