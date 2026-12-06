@@ -10,10 +10,20 @@
  *   oracle      one planning call to the strong model: conflicts between clauses and what to watch in each
  *   acceptance  tests written from the clauses without the implementation, run when the request settles
  *   profile     a decision model's reading of each request and reply, recorded and never acted on (request-profile.ts)
+ *   fixfirst    the sign-off hold says to fix the blockers a review reported before the review is called again
  */
 import { ENV_FEATURES } from "../src/kernel/env-names.ts";
 
-export const FEATURES = ["editcheck", "brief", "answer", "ledger", "oracle", "acceptance", "profile"] as const;
+export const FEATURES = [
+  "editcheck",
+  "brief",
+  "answer",
+  "ledger",
+  "oracle",
+  "acceptance",
+  "profile",
+  "fixfirst",
+] as const;
 export type Feature = (typeof FEATURES)[number];
 
 /**

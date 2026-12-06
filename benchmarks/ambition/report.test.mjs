@@ -623,44 +623,64 @@ test("the profile summary and tables count what the decision model recorded agai
   ];
   const sessions = [
     // pass, simple: small, agrees with the stated size; last review reading is the 0.2 (the null one is skipped)
-    withProfile("t1", 1, {}, profile({
-      kind: "change",
-      size: "small",
-      clauses: [0.9, 0.1, null],
-      boundaries: [
-        { reply: "partial", review: 0.8, harness: "continued" },
-        { reply: "finished", review: 0.2, harness: "settled" },
-        { reply: "abstain", review: null, harness: "settled" },
-      ],
-      facts: { edits: 2, runs: 1, statedSize: "small", clauseCount: 3 },
-      ms: { opening: 100, clauses: 200, boundary: 300 },
-    })),
+    withProfile(
+      "t1",
+      1,
+      {},
+      profile({
+        kind: "change",
+        size: "small",
+        clauses: [0.9, 0.1, null],
+        boundaries: [
+          { reply: "partial", review: 0.8, harness: "continued" },
+          { reply: "finished", review: 0.2, harness: "settled" },
+          { reply: "abstain", review: null, harness: "settled" },
+        ],
+        facts: { edits: 2, runs: 1, statedSize: "small", clauseCount: 3 },
+        ms: { opening: 100, clauses: 200, boundary: 300 },
+      }),
+    ),
     // fail, complex: large against a stated medium; review 0.9 flagged by a null threshold read as 0.5
-    withProfile("t2", 1, { failed: ["a"] }, profile({
-      kind: "plan",
-      size: "large",
-      threshold: null,
-      clauses: [0.5, 0.4],
-      boundaries: [{ reply: "finished", review: 0.9, harness: "sent-on" }],
-      facts: { edits: 4, runs: 0, statedSize: "medium", clauseCount: 2 },
-      ms: { opening: 300, clauses: null, boundary: 500 },
-    })),
+    withProfile(
+      "t2",
+      1,
+      { failed: ["a"] },
+      profile({
+        kind: "plan",
+        size: "large",
+        threshold: null,
+        clauses: [0.5, 0.4],
+        boundaries: [{ reply: "finished", review: 0.9, harness: "sent-on" }],
+        facts: { edits: 4, runs: 0, statedSize: "medium", clauseCount: 2 },
+        ms: { opening: 300, clauses: null, boundary: 500 },
+      }),
+    ),
     // fail, complex: the model gave no answer at all
-    withProfile("t2", 2, { failed: ["b"] }, profile({
-      model: null,
-      kind: null,
-      size: null,
-      boundaries: [{ reply: null, review: null, harness: "settled" }],
-      unavailable: ["no-model"],
-    })),
+    withProfile(
+      "t2",
+      2,
+      { failed: ["b"] },
+      profile({
+        model: null,
+        kind: null,
+        size: null,
+        boundaries: [{ reply: null, review: null, harness: "settled" }],
+        unavailable: ["no-model"],
+      }),
+    ),
     // pass, complex: a call gave no answer, so it is not counted as answered; review 0.6 under a 0.7 threshold
-    withProfile("t2", 3, {}, profile({
-      kind: "abstain",
-      size: "abstain",
-      threshold: 0.7,
-      boundaries: [{ reply: "question", review: 0.6, harness: "settled" }],
-      unavailable: ["boundary", "clauses"],
-    })),
+    withProfile(
+      "t2",
+      3,
+      {},
+      profile({
+        kind: "abstain",
+        size: "abstain",
+        threshold: 0.7,
+        boundaries: [{ reply: "question", review: 0.6, harness: "settled" }],
+        unavailable: ["boundary", "clauses"],
+      }),
+    ),
     withProfile("t1", 2, {}), // no record
   ];
   const rows = sessions.map(sessionRow);
@@ -707,12 +727,18 @@ test("the profile summary and tables count what the decision model recorded agai
   assert.deepEqual(report.sessions[0].profile, sessions[0].telemetry.profile);
   assert.equal(report.sessions[4].profile, null);
   const markdown = renderMarkdown(report);
-  assert.match(markdown, /decision model's reading of each request and reply \(`p\/decide`\), recorded in shadow: it steered nothing/);
+  assert.match(
+    markdown,
+    /decision model's reading of each request and reply \(`p\/decide`\), recorded in shadow: it steered nothing/,
+  );
   assert.match(
     markdown,
     /\| `standard-profile` \| 4 \/ 5 \| 2 \| 2 \(no-model 1, boundary 1, clauses 1\) \| change 1, plan 1, abstain 1, none 1 \| 200, 200, 400 \|/,
   );
-  assert.match(markdown, /\| arm \| simple \| complex \|\n\| --- \| --- \| --- \|\n\| `standard-profile` \| 1 \/ 0 \/ 0 \/ 0 \/ 0 \| 0 \/ 0 \/ 1 \/ 1 \/ 1 \|/);
+  assert.match(
+    markdown,
+    /\| arm \| simple \| complex \|\n\| --- \| --- \| --- \|\n\| `standard-profile` \| 1 \/ 0 \/ 0 \/ 0 \/ 0 \| 0 \/ 0 \/ 1 \/ 1 \/ 1 \|/,
+  );
   assert.match(
     markdown,
     /\| `standard-profile` \| 1 \/ 0 \/ 1 \| 0 \/ 1 \/ 0 \| 0 \/ 0 \/ 1 \| 0 \/ 0 \/ 0 \| 0 \/ 0 \/ 1 \| 0 \/ 0 \/ 1 \|/,
@@ -736,4 +762,69 @@ test("the profile summary and tables count what the decision model recorded agai
   );
   assert.match(mixed, /\| `standard-profile` \| 1 \/ 1 \|/);
   assert.doesNotMatch(mixed, /\| `standard` \| 0 \/ 1 \|/);
+});
+
+// Breaks if the report stops showing what workers did after a FAIL sign-off (pi-daddy's `fixfirst`, decision of
+// 2026-12-06): sessions without a FAIL counted, the two groups not split by the verifier's verdict, an arm with
+// no sign-off verdict given a row, or the table printed when no arm had a FAIL.
+test("what followed a FAIL sign-off is summarised per arm against the verifier", () => {
+  const tasks = [task("t1", "working"), task("t2", "working"), task("t3", "working")];
+  const withSignoff = (s, signoff) => {
+    s.telemetry.signoff = signoff;
+    return s;
+  };
+  const sessions = [
+    session("t1", "plain-pi", 1),
+    withSignoff(session("t1", "standard", 1, { failed: ["a"] }), {
+      verdicts: ["FAIL", "FAIL"],
+      changedAfterFirstFail: false,
+    }),
+    withSignoff(session("t2", "standard", 1), { verdicts: ["PASS"], changedAfterFirstFail: null }),
+    session("t3", "standard", 1),
+    withSignoff(session("t1", "standard-fix", 1), { verdicts: ["FAIL", "PASS"], changedAfterFirstFail: true }),
+    withSignoff(session("t2", "standard-fix", 1, { failed: ["a"] }), {
+      verdicts: ["FAIL", "FAIL"],
+      changedAfterFirstFail: true,
+    }),
+    withSignoff(session("t3", "standard-fix", 1), { verdicts: ["FAIL"], changedAfterFirstFail: false }),
+  ];
+  const report = buildReport({
+    manifest: { ...manifest(tasks, ["plain-pi", "standard", "standard-fix"], 1), baseline: "plain-pi" },
+    sessions,
+  });
+  const arms = report.sets.working.arms;
+  assert.deepEqual(arms.standard.signoff, {
+    reviewed: 2,
+    withFail: 1,
+    changedAfter: { sessions: 0, pass: 0, fail: 0 },
+    unchangedAfter: { sessions: 1, pass: 0, fail: 1 },
+  });
+  assert.deepEqual(arms["standard-fix"].signoff, {
+    reviewed: 3,
+    withFail: 3,
+    changedAfter: { sessions: 2, pass: 1, fail: 1 },
+    unchangedAfter: { sessions: 1, pass: 1, fail: 0 },
+  });
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /\| `standard` \| 2 \| 1 \| 0 \(0, 0\) \| 1 \(0, 1\) \|/);
+  assert.match(markdown, /\| `standard-fix` \| 3 \| 3 \| 2 \(1, 1\) \| 1 \(1, 0\) \|/);
+  assert.doesNotMatch(markdown, /\| `plain-pi` \| 0 \| 0 \| 0 \(0, 0\)/);
+  const quiet = buildReport({
+    manifest: manifest(tasks, ["standard"], 1),
+    sessions: [withSignoff(session("t1", "standard", 1), { verdicts: ["PASS"], changedAfterFirstFail: null })],
+  });
+  assert.doesNotMatch(renderMarkdown(quiet), /After a sign-off review answered FAIL/);
+});
+
+// Breaks if a run whose strong model only plans and writes tests is again described as reviewing on it: the smoke
+// run of 2026-12-06 printed "In  pi-daddy's reviews ... are set to run on it" with no arm named.
+test("a strong model that no arm reviews on is described as the planner's model", () => {
+  const tasks = [task("t1", "working")];
+  const planner = buildReport({
+    manifest: { ...manifest(tasks, ["standard"], 1), strongModel: "p/strong", strongReviewArms: [] },
+    sessions: [session("t1", "standard", 1)],
+  });
+  const text = renderMarkdown(planner);
+  assert.match(text, /Strong model: `p\/strong`\. No arm of this run reviews on it\./);
+  assert.doesNotMatch(text, /In {2}pi-daddy/);
 });

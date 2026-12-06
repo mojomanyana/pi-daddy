@@ -219,6 +219,44 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-06 — After a FAIL sign-off the hold says to fix the blockers first (feature `fixfirst`, off until measured)
+
+The quality smoke run of 2026-12-06 (Luna at medium, floor-area and order-total, five Standard arms) had four
+sessions whose sign-off review answered FAIL, each naming a concrete defect. In all four the worker changed no file
+afterwards, called the review again, got the same FAIL and settled BLOCKED, with replies such as "Per your
+instruction, I did not change the code" and "I left the implementation unchanged, as requested". The verifier
+failed all four; in two the reviewer's blocker concerned the check the verifier failed. In the full run of
+2026-12-05 (Ambitious arms) 10 of 23 sessions with a FAIL sign-off changed nothing afterwards.
+
+The cause is the hold's own wording (`settleReviewedRequest` in `extensions/final-review.ts`, texts in
+`extensions/review-records.ts`). It says "Make this call now, once" for the check that follows a FAIL, says to
+report the reviews' notes "instead of fixing the notes", and nowhere says to fix a blocker. A small model reads the
+first as "call the review again at once" and the second as "fix nothing". The automatic cold review's message
+says "Fix these blockers"; the sign-off hold did not.
+
+With `fixfirst` named in `PI_DADDY_FEATURES`: the hold after a FAIL shows the reviewer's answer again (up to 1,500
+characters), says to fix each blocker in the code and run what shows it fixed before the review is called, or to
+contest a blocker once, and only then gives the call ("Then make this call, once"); the first hold adds that a FAIL
+verdict is to be answered by a fix and not by another call; and the rule about notes reads "Blockers are to be
+fixed; notes are not". Budgets, verdict handling and what the reviewer is sent are unchanged.
+
+It is a switch and not the default because of the rule adopted the same day: a change becomes a default when its
+pass marks hold on a live run. The risk it carries is the worker "fixing" a blocker that was wrong: in the
+2026-12-05 run 9 of the 10 sessions that changed nothing after a FAIL had work the verifier passes.
+
+The benchmark's `standard-fix` arm measures it against `standard`, and every quality arm now includes it and is
+measured against `standard-fix`, so that a gain from fixing a reported blocker is not credited to the arm's own
+features. The report prints, per arm, the sessions with a FAIL sign-off, how many changed a file afterwards, and
+the verifier's verdict on each group (`readSignoffFollowUp` in `benchmarks/ambition/observe.mjs`).
+
+Pass marks, fixed before the run (the same 12 working-set tasks and 3 repetitions as the quality arms, so 36
+sessions an arm, `standard-fix` against `standard`): of the sessions with a FAIL sign-off, at least 3 in 4 change a
+file afterwards (the smoke run: 0 of 4); at least 2 more complex passes of 21; at most 1 fewer probe pass of 15; at
+most 2 sessions that pass in `standard` and fail here; median cost at most 1.5 times `standard`.
+
+Pinned by `test/final-review.test.ts` ("with fixfirst named, a FAIL sign-off is answered by a hold that says to
+fix the blockers first").
+
 ### 2026-12-06 — A decision model reads each request and reply in shadow; nothing acts on it yet
 
 Feature `profile` in `PI_DADDY_FEATURES`, off by default and not part of `all`: it sends the request, its numbered
@@ -317,12 +355,20 @@ name; the worker is told to say so instead of bending the code, and whether smal
 The requirements check adds one model turn to every request that changes a file.
 
 Pass marks, fixed before the first run (Luna at medium; the working set's 7 complex tasks and 5 probes, 3
-repetitions, so 21 complex and 15 probe sessions an arm; each quality arm against `standard`): `standard-checks` has
-at most 1 pass fewer over its 36 sessions and a median cost at most 15 percent higher; `standard-ledger` has at
-least 3 more complex passes and at most 1 fewer probe pass; `standard-tests` or `standard-tests-strong` passes at
-least 19 of the 21 complex sessions, at most 1 in 10 of its failing acceptance checks is a wrong test when read by
-hand, and its median cost is at most 3 times plain Pi's. A feature that misses its mark stays off. One that holds
-is run on the holdout set at 4 repetitions before it becomes a default.
+repetitions, so 21 complex and 15 probe sessions an arm). Changed on 2026-12-06 after the smoke run and before any
+measured run: every quality arm now includes `fixfirst` (the entry above) and is read against `standard-fix`, not
+`standard`; the numbers are as first written. `standard-checks` has at most 1 pass fewer over its 36 sessions and a
+median cost at most 15 percent higher; `standard-ledger` has at least 3 more complex passes and at most 1 fewer
+probe pass; `standard-tests` or `standard-tests-strong` passes at least 19 of the 21 complex sessions, at most 1 in
+10 of its failing acceptance checks is a wrong test when read by hand, and its median cost is at most 3 times plain
+Pi's. A feature that misses its mark stays off. One that holds is run on the holdout set at 4 repetitions before it
+becomes a default.
+
+What the smoke run already says about them (2 tasks, 1 repetition, so nothing about pass rates): every feature
+fired. Luna's own acceptance tests passed 12 of 12 on a floor-area delivery the verifier failed, so tests written
+by the session's model can be too weak to catch what it misses. Sol's tests were the only arm to pass floor-area,
+at a median of 0.149 dollars a session against 0.005 for `standard`: with Sol at high thinking the strong planner
+cannot meet the cost mark, and the run can only show what it buys.
 
 Pinned by `test/quality.test.ts`, `test/edit-check.test.ts`, `test/workspace-brief.test.ts`,
 `test/planning-oracle.test.ts`, `test/acceptance-tests.test.ts` and, against real Pi,

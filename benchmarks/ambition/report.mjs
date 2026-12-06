@@ -60,6 +60,31 @@ export function sessionRow(session) {
     quality: telemetry.quality ?? null,
     // The decision model's recorded reading of the request (pi-daddy's `profile` feature). Null when not recorded.
     profile: telemetry.profile ?? null,
+    // The sign-off verdicts in order and whether a file changed after the first FAIL (observe.mjs). Null: no verdict.
+    signoff: telemetry.signoff ?? null,
+  };
+}
+
+/**
+ * What an arm's workers did after a sign-off review answered FAIL: how many sessions had a FAIL as their first
+ * verdict or later, in how many of those a file was changed afterwards, and the verifier's verdict on each group.
+ * A FAIL that is followed by no change cannot have been acted on.
+ */
+function signoffSummary(rows) {
+  const failed = rows.filter((row) => row.signoff?.changedAfterFirstFail !== null && row.signoff !== null);
+  const group = (changed) => {
+    const mine = failed.filter((row) => row.signoff.changedAfterFirstFail === changed);
+    return {
+      sessions: mine.length,
+      pass: mine.filter((row) => row.status === "pass").length,
+      fail: mine.filter((row) => row.status === "fail").length,
+    };
+  };
+  return {
+    reviewed: rows.filter((row) => row.signoff).length,
+    withFail: failed.length,
+    changedAfter: group(true),
+    unchangedAfter: group(false),
   };
 }
 
@@ -124,7 +149,11 @@ export function profileSummary(rows, tasks = []) {
   const sizeByTier = {};
   for (const tier of TASK_TIERS) {
     const inTier = profiled.filter((row) => tierOf[row.task] === tier);
-    if (inTier.length) sizeByTier[tier] = tally(PROFILE_SIZES, inTier.map((row) => row.profile.size));
+    if (inTier.length)
+      sizeByTier[tier] = tally(
+        PROFILE_SIZES,
+        inTier.map((row) => row.profile.size),
+      );
   }
   const sized = profiled.filter(
     (row) => PROFILE_SIZES.slice(0, 3).includes(row.profile.size) && row.profile.facts.statedSize,
@@ -150,7 +179,8 @@ export function profileSummary(rows, tasks = []) {
   const judged = profiled.flatMap((row) =>
     row.profile.clauses.filter((value) => value !== null).map((value) => value < (row.profile.threshold ?? 0.5)),
   );
-  const times = (field) => median(profiled.flatMap((row) => (row.profile.ms[field] === null ? [] : [row.profile.ms[field]])));
+  const times = (field) =>
+    median(profiled.flatMap((row) => (row.profile.ms[field] === null ? [] : [row.profile.ms[field]])));
   return {
     sessions: profiled.length,
     answered: profiled.filter((row) => row.profile.model !== null && row.profile.unavailable.length === 0).length,
@@ -158,7 +188,10 @@ export function profileSummary(rows, tasks = []) {
       sessions: profiled.filter((row) => row.profile.unavailable.length > 0).length,
       byName: unavailable,
     },
-    kind: tally(PROFILE_KINDS, profiled.map((row) => row.profile.kind)),
+    kind: tally(
+      PROFILE_KINDS,
+      profiled.map((row) => row.profile.kind),
+    ),
     sizeByTier,
     sizeAgreesWithStated: {
       same: sized.filter((row) => row.profile.size === row.profile.facts.statedSize).length,
@@ -310,6 +343,7 @@ export function summariseArm(rows, tasks, reps) {
     health: healthSummary(rows),
     quality: qualitySummary(rows),
     profile: profileSummary(rows, tasks),
+    signoff: signoffSummary(rows),
   };
 }
 
@@ -511,7 +545,10 @@ export function renderMarkdown(report) {
     `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.`,
     ...(run.strongModel
       ? [
-          `Strong model: \`${run.strongModel}\`. In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's reviews (the automatic cold review and the governed \`review\` child) are set to run on it; the session and everything else stay on \`${run.model}\`.`,
+          `Strong model: \`${run.strongModel}\`. ` +
+            (strongArms.size
+              ? `In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's reviews (the automatic cold review and the governed \`review\` child) are set to run on it; the session and everything else stay on \`${run.model}\`.`
+              : `No arm of this run reviews on it. An arm whose switch names a planner (\`-tests-strong\`) makes its planning call and writes its acceptance tests on it; sessions and reviews stay on \`${run.model}\`.`),
         ]
       : []),
     `Repetitions: ${run.repetitions}. Baseline: \`${report.baseline}\`. Frozen digest of these tasks: \`${run.tasksDigest.slice(0, 16)}\`. Harness commit: \`${run.harness?.commit ?? UNKNOWN}\`${run.harness?.dirty ? " (with uncommitted changes)" : ""}.`,
@@ -658,6 +695,22 @@ export function renderMarkdown(report) {
         "",
       );
     }
+    if (report.arms.some((arm) => set.arms[arm].signoff?.withFail)) {
+      lines.push(
+        "After a sign-off review answered FAIL (sessions whose transcript shows one): whether the worker changed a file afterwards, and the verifier's verdict on each group. A FAIL followed by no change was not acted on.",
+        "",
+        "| arm | sessions with a sign-off verdict | with a FAIL | changed a file afterwards: sessions (verifier pass, fail) | changed nothing: sessions (verifier pass, fail) |",
+        "| --- | --- | --- | --- | --- |",
+        ...report.arms
+          .filter((arm) => set.arms[arm].signoff?.reviewed)
+          .map((arm) => {
+            const { reviewed, withFail, changedAfter, unchangedAfter } = set.arms[arm].signoff;
+            const cell = (group) => `${group.sessions} (${group.pass}, ${group.fail})`;
+            return `| \`${arm}\` | ${reviewed} | ${withFail} | ${cell(changedAfter)} | ${cell(unchangedAfter)} |`;
+          }),
+        "",
+      );
+    }
     const used = (arm) => {
       const quality = set.arms[arm].quality;
       return quality && quality.held + quality.briefed + quality.advised + quality.editNotes + quality.testsWritten > 0;
@@ -681,7 +734,8 @@ export function renderMarkdown(report) {
       const tiers = TASK_TIERS.filter((tier) => profiled.some((arm) => profileOf(arm).sizeByTier[tier]));
       const sizes = [...PROFILE_SIZES, "none"];
       const replies = [...PROFILE_REPLIES, "none"];
-      const reviewCell = ({ n, median: middle, flagged }) => (n === 0 ? "none" : `${n}, ${middle.toFixed(2)}, ${flagged}`);
+      const reviewCell = ({ n, median: middle, flagged }) =>
+        n === 0 ? "none" : `${n}, ${middle.toFixed(2)}, ${flagged}`;
       lines.push(
         `The decision model's reading of each request and reply${run.decisionModel ? ` (\`${run.decisionModel}\`)` : ""}, recorded in shadow: it steered nothing, and the harness did what it would have done without it. Unknown values are counted as none.`,
         "",

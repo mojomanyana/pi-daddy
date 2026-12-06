@@ -191,6 +191,7 @@ export function readSession(path) {
       health: null,
       quality: readQuality([]),
       profile: null,
+      signoff: null,
     };
   const { entries } = jsonLines(path);
   let finalText = "";
@@ -215,7 +216,35 @@ export function readSession(path) {
     ...readContractAndHealth(entries),
     quality: readQuality(entries),
     profile: readProfile(entries),
+    signoff: readSignoffFollowUp(entries),
   };
+}
+
+/**
+ * What the worker did with its sign-off reviews, from the transcript: each verdict a `delegate` result opened with,
+ * in order, and whether any `edit` or `write` call followed the first FAIL. Null when no result carried a verdict.
+ * A worker that changes nothing after a FAIL has not acted on the blockers (the quality smoke run of 2026-12-06:
+ * 4 of 4 Standard sessions; pi-daddy's `fixfirst` feature is aimed at it).
+ */
+export function readSignoffFollowUp(entries) {
+  const verdicts = [];
+  let firstFail = -1;
+  let changedAfterFirstFail = false;
+  for (const entry of entries) {
+    const message = entry?.type === "message" ? entry.message : null;
+    if (!message || !Array.isArray(message.content)) continue;
+    if (message.role === "toolResult" && message.toolName === "delegate") {
+      const verdict = /^\s*VERDICT:\s*(PASS|FAIL|UNVERIFIED)\b/.exec(textOf(message))?.[1];
+      if (!verdict) continue;
+      if (verdict === "FAIL" && firstFail < 0) firstFail = verdicts.length;
+      verdicts.push(verdict);
+    } else if (message.role === "assistant" && firstFail >= 0) {
+      if (message.content.some((part) => part?.type === "toolCall" && (part.name === "edit" || part.name === "write")))
+        changedAfterFirstFail = true;
+    }
+  }
+  if (!verdicts.length) return null;
+  return { verdicts, changedAfterFirstFail: firstFail < 0 ? null : changedAfterFirstFail };
 }
 
 /**

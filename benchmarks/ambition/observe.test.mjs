@@ -12,6 +12,7 @@ import {
   readProfile,
   readQuality,
   readSession,
+  readSignoffFollowUp,
   readUsage,
   sessionOutcome,
   sessionUsage,
@@ -588,4 +589,43 @@ test("the request profile keeps the last entry and normalises what is malformed"
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Breaks if the transcript stops being read for what the worker did after a FAIL sign-off: a verdict taken from a
+// tool other than delegate or from the middle of a result, an edit before the first FAIL counted as acting on it,
+// or a session with no verdict reported as having one. The quality smoke run of 2026-12-06 had four sessions
+// that changed nothing after a FAIL; the report's table of that comes from here.
+test("the sign-off verdicts and whether a file changed after the first FAIL are read from the transcript", () => {
+  const calls = (...names) => ({
+    type: "message",
+    message: { role: "assistant", content: names.map((name) => ({ type: "toolCall", name, arguments: {} })) },
+  });
+  const result = (toolName, text) => ({
+    type: "message",
+    message: { role: "toolResult", toolName, content: [{ type: "text", text }] },
+  });
+  const fail = result("delegate", "VERDICT: FAIL\n\nBLOCKERS\n- app:9 touches itself");
+  assert.deepEqual(readSignoffFollowUp([calls("write", "bash"), calls("delegate"), fail, calls("delegate"), fail]), {
+    verdicts: ["FAIL", "FAIL"],
+    changedAfterFirstFail: false,
+  });
+  assert.deepEqual(
+    readSignoffFollowUp([
+      calls("write"),
+      fail,
+      calls("bash", "edit"),
+      result("delegate", " VERDICT: PASS\nNOTES: none"),
+    ]),
+    { verdicts: ["FAIL", "PASS"], changedAfterFirstFail: true },
+  );
+  assert.deepEqual(readSignoffFollowUp([calls("edit"), result("delegate", "VERDICT: UNVERIFIED"), calls("write")]), {
+    verdicts: ["UNVERIFIED"],
+    changedAfterFirstFail: null,
+  });
+  // Not a sign-off: another tool's text, a delegate result that only mentions a verdict, and no review at all.
+  assert.equal(
+    readSignoffFollowUp([result("bash", "VERDICT: FAIL"), result("delegate", "The child said VERDICT: FAIL")]),
+    null,
+  );
+  assert.equal(readSignoffFollowUp([]), null);
 });

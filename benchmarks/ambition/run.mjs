@@ -220,6 +220,7 @@ async function runCell(cell, context) {
       health: session.health,
       quality: session.quality,
       profile: session.profile,
+      signoff: session.signoff,
       tools: events.tools,
       usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem, session }),
       eventsTruncated: process.eventsTruncated,

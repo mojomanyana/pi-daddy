@@ -743,7 +743,7 @@ test("the profile arm's session names the decision model, no other arm's does, a
       },
     },
   );
-  assert.deepEqual(seen.standard, { model: undefined, features: undefined, auth: undefined });
+  assert.deepEqual(seen.standard, { model: undefined, features: "", auth: undefined });
   assert.deepEqual(seen["standard-profile"], { model: decisionModel, features: "profile", auth: undefined });
   const manifest = JSON.parse(readFileSync(join(run.out, "run.json"), "utf8"));
   assert.equal(manifest.decisionModel, decisionModel);

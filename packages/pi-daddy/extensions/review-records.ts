@@ -68,9 +68,10 @@ export const SIGNOFF_REASONS = {
  *   change     after a sign-off review passed and the delivery changed again
  *   evidence   after a complete sign-off review found no blocker but could not confirm something (2026-12-04)
  */
-export function signoffCallInstruction(kind: "complete" | "fix" | "change" | "evidence"): string {
+export function signoffCallInstruction(kind: "complete" | "fix" | "change" | "evidence", fixFirst = false): string {
   return (
-    'Make this call now, once: delegate with agent "review" and a task, and no other argument. Do not pass tools, ' +
+    (fixFirst && kind === "fix" ? "Then make this call, once" : "Make this call now, once") +
+    ': delegate with agent "review" and a task, and no other argument. Do not pass tools, ' +
     "workspace, model or anything else: the reviewer's tools are fixed by its definition, so a tools list is " +
     "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
     "original requirements and " +
@@ -88,6 +89,35 @@ export function signoffCallInstruction(kind: "complete" | "fix" | "change" | "ev
     "A call refused before a review starts does not use up a sign-off review: correct it and call again. "
   );
 }
+
+/**
+ * Fix-first wording of the sign-off hold (feature `fixfirst`, AGENTS.md decision of 2026-12-06). What forced it: in
+ * the quality smoke run of 2026-12-06 every Standard session whose sign-off answered FAIL (4 of 4, Luna at medium)
+ * changed nothing afterwards and settled BLOCKED, saying "Per your instruction, I did not change the code". The hold
+ * said to make the review call "now" and to report notes "instead of fixing the notes", and nowhere said to fix a
+ * blocker. These three texts say it: after a FAIL, with the reviewer's own words shown again; in the first hold, for
+ * the verdict to come; and in the rule about notes.
+ */
+export const SIGNOFF_BLOCKERS_SHOWN = 1_500;
+export function signoffFixFirst(review: string | undefined): string {
+  const text = review?.trim() ?? "";
+  const shown = text.length > SIGNOFF_BLOCKERS_SHOWN ? `${text.slice(0, SIGNOFF_BLOCKERS_SHOWN)}\n[...]` : text;
+  return (
+    (shown ? `The review said:\n${shown}\n` : "") +
+    "Fix each blocker in the code now and run the command that shows it fixed; do not call the review again " +
+    "before you have. A blocker that does not meet the definition of a blocker you may contest once instead of " +
+    "fixing it. "
+  );
+}
+export const SIGNOFF_FAIL_RULE =
+  "If the review answers VERDICT: FAIL, do not stop there and do not call it again at once: fix each blocker it " +
+  "names, run what shows it fixed, and then reply. ";
+export const SIGNOFF_NOTES_RULE =
+  "Report the reviews' notes (at most 5, one line each) and any request conflict in your final reply instead of " +
+  "fixing the notes. ";
+export const SIGNOFF_NOTES_RULE_FIX_FIRST =
+  "Blockers are to be fixed; notes are not: report the reviews' notes (at most 5, one line each) and any request " +
+  "conflict in your final reply. ";
 
 const COLD_REVIEW_INSTRUCTION =
   "Fix these blockers, re-run tests to prove they pass, then provide your final reply. If one of them does not meet " +
