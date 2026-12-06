@@ -407,6 +407,35 @@ Pinned by `test/quality.test.ts`, `test/edit-check.test.ts`, `test/workspace-bri
 report has a table of what each feature did per arm, and `benchmarks/ambition/failures.mjs` sorts a run's failed
 sessions by how they ended. The same day the benchmark gained ten tasks (34 in all, 14 of them complex): the
 earlier tasks are unchanged, but a tier's total from before is not comparable with one from after.
+### 2026-12-06 — Windows Terminal is split even when the shell does not carry WT_SESSION
+
+`/dashboard split` and the automatic split at start found Windows Terminal only through `WT_SESSION`. A shell that
+Windows starts first and then hands to Windows Terminal as the default terminal (Command Prompt or a WSL
+distribution opened from the Start menu) is created before the terminal can set the variable, so the planner found
+no terminal and the command printed only the manual instructions, with no reason. Reported by the owner on
+2026-12-06 for both Command Prompt and WSL.
+
+`planTerminalSplit` (`src/products/terminal-split.ts`) now treats a Windows-hosted shell (native, or WSL by
+`WSL_DISTRO_NAME`) without `WT_SESSION` as inside Windows Terminal when a `WindowsTerminal.exe` process is running
+(`tasklist`, from WSL through interop, matched by image name because the rest of its output is localised) and
+nothing else claims the terminal (`TERM_PROGRAM`, `TERMINAL_EMULATOR`, ConEmu, Alacritty, a remote login). The pane
+goes to the most recently used window, which is what `wt -w 0` means; the confirmation says so, because that
+window was inferred. With `WT_SESSION` set nothing is probed and nothing changes. On native Windows the direct
+`wt` launch gets a fallback through Windows PowerShell for a machine where Node cannot start the app alias; a
+command that started and failed is not retried.
+
+When no pane can be opened, `openTerminalSplit` now returns the reason (`explainNoSplit`), so the command and the
+start-up warning say why: a classic console window, another program's terminal, or no supported terminal. The
+manual instructions (`panelFallbackText`) give the Command Prompt form beside the PowerShell form on Windows; the
+PowerShell form alone does not run in Command Prompt.
+
+Not established: none of the Windows paths has run on Windows here. The tests drive the planner with an injected
+probe, the launcher with stand-in executables, and the whole `/dashboard split` command in a WSL-shaped
+environment with stand-ins for `tasklist.exe` and `powershell.exe`. Whether Node starts the `wt` alias directly on
+the owner's machine is unknown, which is why the fallback exists. A classic console with a Windows Terminal window
+open elsewhere gets its pane in that other window.
+
+Pinned by `test/terminal-split.test.ts`.
 
 ### 2026-12-05 — The benchmark reads typographic quotes as plain ones
 

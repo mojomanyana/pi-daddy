@@ -20,7 +20,7 @@ import {
 } from "../src/products/web-dashboard.ts";
 import { PanelServerLifecycle } from "../src/products/panel-server-lifecycle.ts";
 import { featureStates, setFeature } from "./features.ts";
-import { formatPanelCommand, openInBrowser, openTerminalSplit } from "../src/products/terminal-split.ts";
+import { openInBrowser, openTerminalSplit, panelFallbackText } from "../src/products/terminal-split.ts";
 import {
   classifyHarvestCandidate,
   createTurnHarvestTracker,
@@ -644,19 +644,13 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       else if (sub === "split" || sub === "tui") {
         const split = await openTerminalSplit(started.url);
         if (split.ok) {
-          ctx.ui.notify(`Opened terminal side panel (${started.url}).`, "info");
+          const where = split.inferred ? " in the most recently used Windows Terminal window" : "";
+          ctx.ui.notify(`Opened terminal side panel${where} (${started.url}).`, "info");
           return;
         }
         splitError = split.error;
       }
-      const shell = process.platform === "win32" ? "PowerShell" : "shell";
-      ctx.ui.notify(
-        `${splitError ? `Terminal auto-split unavailable (${splitError}).\n` : ""}` +
-          `Pi Daddy Side Panel:\n` +
-          `  Browser: ${started.url}\n` +
-          `  Another ${shell}: ${formatPanelCommand(started.url)}`,
-        "info",
-      );
+      ctx.ui.notify(panelFallbackText(started.url, splitError), "info");
     },
   });
 }

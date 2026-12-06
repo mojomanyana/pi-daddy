@@ -224,7 +224,7 @@ pi
 Open Pi and start your task. An interactive parent discovers the agents Pi has selected and restores the
 project's saved permissions automatically. Additional agents supplied by extensions become available before
 the first task. In a fresh project the session uses its observed tools and the existing permission gates.
-Run `/dashboard split` in Pi to open the 5-tab side panel. Run `/dashboard` for the browser URL and the command for a second terminal.
+Run `/dashboard split` in Pi to open the 5-tab side panel. Run `/dashboard` for the browser URL and the command for a second terminal. In Windows Terminal the pane opens whether or not the shell knows it is there: a Command Prompt or WSL shell opened from the Start menu is handed to Windows Terminal without `WT_SESSION`, so Daddy looks for a running Windows Terminal and splits its most recently used window. A classic console window cannot be split; `/dashboard split` says so and prints the command for a second window, in both PowerShell and Command Prompt form on Windows.
 
 Use `/grants` to inspect access. To explicitly save a different project ceiling and enable the project governance
 ledger, use `/grants init`. It also creates the review copy at `.pi/pi-daddy/settings.json` and stores the enforced

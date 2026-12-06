@@ -198,6 +198,11 @@ const NOT_REFUSAL_CODES = new Set([
   "CONTRACT_GUIDANCE",
   // What is on when neither the environment nor the saved settings name a feature (extensions/features.ts).
   "DEFAULT_FEATURES",
+  // Environment variables of Windows Terminal and WSL, which the terminal split reads (decision 2026-12-06).
+  "WT_SESSION",
+  "WSL_DISTRO_NAME",
+  "TERM_PROGRAM",
+  "TERMINAL_EMULATOR",
   // POSIX open(2) flag. Named in the bounded-reader entry because it is the specific thing that keeps a FIFO
   // from wedging session start, and no vaguer wording would let a reader check the claim.
   "O_NONBLOCK",
