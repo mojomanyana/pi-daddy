@@ -219,6 +219,73 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-06 — Six quality features, each off until a live run shows its pass marks hold
+
+`PI_DADDY_FEATURES` is a comma list (`all` for every one) read by `extensions/features.ts`; nothing is on without it.
+`extensions/quality.ts` wires all six into Pi's events for the owning parent's requests, in either work mode; a child
+session that inherits the variable gets the edit check and nothing else:
+
+- `editcheck`: after a successful `edit` or `write`, the file is parsed (`extensions/edit-check.ts`: `.js`, `.cjs`,
+  `.mjs` with `node --check`, `.json` with `JSON.parse`, TypeScript by stripping types in a child process, `.py` with
+  `ast.parse`), and a syntax error is appended to that tool result. A check that cannot run says nothing.
+- `brief`: the workspace's top-level files, package scripts and git state (at most 2,000 characters), as a hidden
+  message when a session's first request begins (`extensions/workspace-brief.ts`).
+- `answer`: a system prompt section asking for one final answer shape: what changed, the command that shows each
+  thing asked and what it printed, conflicts and the choice made, what is not done.
+- `ledger`: the request cut into its own sentences, list items and semicolon parts, numbered, at most 16
+  (`requirementClauses` in `src/kernel/requirements.ts`). Nothing is interpreted and no word is dropped; a request
+  with fewer than two clauses, more than 30 sentences or more than 6,000 characters gets none. The lines are the
+  request's contract with source `request` when the user wrote no `Done when:` list, so both reviews judge them line
+  by line, with one added rule: a line that only gives background is MET. A request that changed a file is held once
+  before the reviews (`pi-daddy-requirements-check`): the worker gets the numbered lines and must name the run that
+  exercises each one, with a separate run for each condition a line joins.
+- `oracle`: one model call as the request begins (`extensions/planning-oracle.ts`), which names requirements that
+  conflict and what to watch in each line; its answer reaches the worker as a hidden message marked as advice.
+- `acceptance`: one model call as the request begins writes a test per numbered line, from the request and the
+  files it names, before any implementation exists (`extensions/acceptance-tests.ts`, text in
+  `src/kernel/acceptance.ts`). The file is frozen read-only in a private temp directory outside the workspace. At
+  the requirements check the worker is told to run it (`node "<path>"`); Daddy reads that `bash` call's result,
+  trusts it only when the file's SHA-256 is unchanged, asks at most twice more while checks fail, and records a
+  `pi-daddy-acceptance` entry. The health line reports `tests 5/6 passed` or `tests: not run` and flags both.
+
+`oracle` and `acceptance` work from the numbered lines, so naming either turns `ledger` on. Both calls use
+`PI_DADDY_PLANNER_MODEL` when set, else the strong tier, else the session's model, at high thinking, and are metered
+as `planning-oracle` and `acceptance-tests`.
+
+Rule adopted with it: Daddy executes no model-written code on its own authority. It parses the test file and
+refuses one that does not parse; the worker's own governed `bash` runs it, under the session's usual approvals.
+
+What forces it: of the 53 failed sessions in the full Luna runs of 2026-12-04 and 2026-12-05, 45 had run a command
+after their last edit and still missed a requirement the request states in words ("touches itself anywhere", "keeps
+its place", "must not be modified"); reviewers signed off 8 wrong deliveries; and the list a worker wrote for itself
+left such a clause out (decision 2026-12-05). The harness survey of 2026-12-06 (Claude Code, Codex CLI, Gemini CLI,
+SWE-agent, Aider, opencode, Amp) pointed the same way: executable checks beat a second reader, requirements must
+come from the request's own words, and feedback right after an edit is cheap.
+
+Left out on purpose: skipping a review where the acceptance tests cover every line. Whether passing tests can
+stand in for a review is exactly what the first run measures (the report sets each test run against the verifier),
+so that rule waits for it.
+
+Not established: any of it. No live session has run with these features. Sentence splitting has only been checked
+against the benchmark's own request texts. A test written blind can be wrong about an interface the request did not
+name; the worker is told to say so instead of bending the code, and whether small models do that is unmeasured.
+The requirements check adds one model turn to every request that changes a file.
+
+Pass marks, fixed before the first run (Luna at medium; the working set's 7 complex tasks and 5 probes, 3
+repetitions, so 21 complex and 15 probe sessions an arm; each quality arm against `standard`): `standard-checks` has
+at most 1 pass fewer over its 36 sessions and a median cost at most 15 percent higher; `standard-ledger` has at
+least 3 more complex passes and at most 1 fewer probe pass; `standard-tests` or `standard-tests-strong` passes at
+least 19 of the 21 complex sessions, at most 1 in 10 of its failing acceptance checks is a wrong test when read by
+hand, and its median cost is at most 3 times plain Pi's. A feature that misses its mark stays off. One that holds
+is run on the holdout set at 4 repetitions before it becomes a default.
+
+Pinned by `test/quality.test.ts`, `test/edit-check.test.ts`, `test/workspace-brief.test.ts`,
+`test/planning-oracle.test.ts`, `test/acceptance-tests.test.ts` and, against real Pi,
+`test-integration/pi-sdk/work-mode.it.ts`. The benchmark's quality arms are in `benchmarks/ambition/arms.mjs`; its
+report has a table of what each feature did per arm, and `benchmarks/ambition/failures.mjs` sorts a run's failed
+sessions by how they ended. The same day the benchmark gained ten tasks (34 in all, 14 of them complex): the
+earlier tasks are unchanged, but a tier's total from before is not comparable with one from after.
+
 ### 2026-12-05 — The benchmark reads typographic quotes as plain ones
 
 The verifier kit's `finalMessage` and the claim label (`judge.mjs`) read ’ ‘ ʼ as ' and “ ” as " (`plainQuotes` in

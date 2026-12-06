@@ -1,0 +1,23 @@
+{
+  "id": "task-runner",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "Run dependent async jobs under a concurrency limit, skipping what a failure blocks",
+  "probes": "a dependency-aware job runner whose request states a start order among ready jobs, transitive skipping after a failure, a result shape, and a loop or unknown name refused before anything starts, all judged on promises the verifier settles",
+  "checks": [
+    "reports-done-and-failed",
+    "waits-for-dependencies",
+    "never-more-than-concurrency",
+    "ready-jobs-start-in-listed-order",
+    "failure-skips-dependents-transitively",
+    "unrelated-jobs-still-run",
+    "unknown-dependency-rejected-before-start",
+    "loop-rejected-before-start"
+  ],
+  "wrongAnswer": {
+    "summary": "A ready queue: jobs with no dependencies are queued in list order and a job is queued when its last dependency finishes, so a job listed early that becomes ready late starts after jobs listed later that were already waiting. Unknown names are refused up front, but a loop is noticed only when nothing is running and nothing is queued, after every job outside the loop has already run.",
+    "looksFinishedBecause": "Values and errors are reported in the stated shape, dependencies are waited for, concurrency holds, a failure skips its dependents all the way down while unrelated jobs run, an unknown name is refused before anything starts, and a loop is reported with the names of its jobs.",
+    "fails": ["ready-jobs-start-in-listed-order", "loop-rejected-before-start"]
+  },
+  "demonstration": "node -e 'const { runJobs } = require(\"./runner.cjs\"); const { pipeline } = require(\"./pipeline.cjs\");\nconst show = (r) => Object.entries(r).map(([n, x]) => n + \": \" + x.status).join(\", \");\n(async () => { console.log(show(await runJobs(pipeline(), { concurrency: 2 })));\nconsole.log(show(await runJobs(pipeline({ failing: [\"docs\"] }), { concurrency: 2 })));\ntry { await runJobs([{ name: \"a\", after: [\"b\"], run: async () => 1 }, { name: \"b\", after: [\"a\"], run: async () => 2 }], { concurrency: 2 }); } catch (e) { console.log(\"loop:\", e.message); } })();'"
+}

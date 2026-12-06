@@ -154,7 +154,10 @@ export function readModelUsage(entries) {
     const data = entry.data && typeof entry.data === "object" ? entry.data : {};
     const toolCallId = typeof data.toolCallId === "string" ? data.toolCallId : null;
     if (data.kind === "tool" && toolCallId) {
-      tools.set(toolCallId, { toolName: String(data.toolName), calls: Number.isSafeInteger(data.calls) ? data.calls : -1 });
+      tools.set(toolCallId, {
+        toolName: String(data.toolName),
+        calls: Number.isSafeInteger(data.calls) ? data.calls : -1,
+      });
       continue;
     }
     if ((data.kind !== "started" && data.kind !== "call") || typeof data.call !== "string") continue;
@@ -186,6 +189,7 @@ export function readSession(path) {
       modelUsage: { calls: [], tools: {} },
       contract: null,
       health: null,
+      quality: readQuality([]),
     };
   const { entries } = jsonLines(path);
   let finalText = "";
@@ -208,7 +212,46 @@ export function readSession(path) {
     ).length,
     modelUsage: readModelUsage(entries),
     ...readContractAndHealth(entries),
+    quality: readQuality(entries),
   };
+}
+
+/**
+ * What pi-daddy's quality features left in the session (extensions/quality.ts, decision of 2026-12-06): how often a
+ * request was held for the requirements check, whether a workspace brief and planning advice were given, how many
+ * tool results carry an edit-check note, and the last recorded acceptance run. All zero or null when none was on.
+ */
+export const QUALITY_MARKS = {
+  brief: "=== WORKSPACE (",
+  oracle: "Planning check of the request's requirements",
+  editNote: "[pi-daddy edit check]",
+};
+export function readQuality(entries) {
+  const quality = { requirementsChecks: 0, brief: false, oracle: false, editNotes: 0, acceptance: null };
+  for (const entry of entries) {
+    if (entry?.type === "custom_message" && entry.customType === "pi-daddy-requirements-check")
+      quality.requirementsChecks++;
+    if (entry?.type === "custom_message" && entry.customType === "pi-daddy-request-brief") {
+      const text = typeof entry.content === "string" ? entry.content : "";
+      if (text.includes(QUALITY_MARKS.brief)) quality.brief = true;
+      if (text.includes(QUALITY_MARKS.oracle)) quality.oracle = true;
+    }
+    if (entry?.type === "message" && entry.message?.role === "toolResult")
+      if (textOf(entry.message).includes(QUALITY_MARKS.editNote)) quality.editNotes++;
+    if (entry?.type === "custom" && entry.customType === "pi-daddy-acceptance" && entry.data) {
+      const number = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+      quality.acceptance = {
+        ran: entry.data.ran === true,
+        intact: entry.data.intact !== false,
+        broken: typeof entry.data.broken === "string",
+        checks: number(entry.data.checks),
+        passed: number(entry.data.passed),
+        failed: number(entry.data.failed),
+        skipped: number(entry.data.skipped),
+      };
+    }
+  }
+  return quality;
 }
 
 /**
@@ -222,7 +265,11 @@ export function readContractAndHealth(entries) {
   for (const entry of entries) {
     if (entry?.type !== "custom" || !entry.data || typeof entry.data !== "object") continue;
     if (entry.customType === "pi-daddy-contract" && Array.isArray(entry.data.lines))
-      contract = { source: String(entry.data.source), version: Number(entry.data.version), lines: entry.data.lines.length };
+      contract = {
+        source: String(entry.data.source),
+        version: Number(entry.data.version),
+        lines: entry.data.lines.length,
+      };
     if (entry.customType === "pi-daddy-request-health")
       health = {
         flags: Array.isArray(entry.data.flags) ? entry.data.flags.map(String) : [],

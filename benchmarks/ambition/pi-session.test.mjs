@@ -530,7 +530,12 @@ test("a strong-review arm's written profile routes the cold review and the revie
   );
   const filesWith = (text) =>
     sources.filter((file) => readFileSync(join(packageRoot, file), "utf8").includes(text)).sort();
-  assert.deepEqual(filesWith('resolveEcosystemModelCandidates("strong"'), ["extensions/work-mode.ts"]);
+  // quality.ts reads the tier for the planning call and the acceptance tests, which run only where
+  // PI_DADDY_FEATURES names them: no strong-review arm does.
+  assert.deepEqual(filesWith('resolveEcosystemModelCandidates("strong"'), [
+    "extensions/quality.ts",
+    "extensions/work-mode.ts",
+  ]);
   assert.equal(
     readFileSync(join(packageRoot, "extensions/work-mode.ts"), "utf8").split('resolveEcosystemModelCandidates("strong"').length - 1,
     2,
@@ -572,4 +577,23 @@ test("a switch arm is its base arm plus one pi-daddy setting, and runs only when
     selectArms(["ambitious", "ambitious-contract"]).map((candidate) => candidate.id),
     ["ambitious", "ambitious-contract"],
   );
+});
+
+// Breaks if a quality arm stops being its base arm plus PI_DADDY_FEATURES, the cumulative order of the feature sets
+// changes without the arms being renamed, or the strong-planner arm can run without a strong model to plan on.
+test("the quality arms add features to Standard step by step, and the strong planner needs --strong-model", () => {
+  const env = (id) => SWITCH_ARMS.find((arm) => arm.id === id).env.PI_DADDY_FEATURES;
+  assert.equal(env("standard-checks"), "editcheck,brief,answer");
+  assert.equal(env("standard-ledger"), "editcheck,brief,answer,ledger");
+  assert.equal(env("standard-tests"), "editcheck,brief,answer,ledger,oracle,acceptance");
+  assert.equal(env("standard-tests-strong"), env("standard-tests"));
+  assert.equal(env("ambitious-ledger"), env("standard-ledger"));
+  for (const arm of SWITCH_ARMS.filter((candidate) => candidate.id.startsWith("standard-")))
+    assert.equal(arm.against, "standard", arm.id);
+  assert.throws(() => selectArms(["standard", "standard-tests-strong"]), /name it with --strong-model provider\/id/);
+  assert.deepEqual(
+    selectArms(["standard", "standard-tests-strong"], { strongModel: "p/strong" }).map((arm) => arm.id),
+    ["standard", "standard-tests-strong"],
+  );
+  assert.throws(() => selectArms(["standard", "standard-ledger"], { strongModel: "p/strong" }), /none of the selected/);
 });

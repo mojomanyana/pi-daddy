@@ -368,16 +368,27 @@ test("a run with a strong model reports where the independent checks ran and wha
     { kind: "review-child", model },
   ];
   const sessions = [
-    withUsage(session("t1", "standard", 1, { failed: ["a"] }), cheap(1000, 0.01), [{ kind: "review-child", model: "p/cheap" }]),
+    withUsage(session("t1", "standard", 1, { failed: ["a"] }), cheap(1000, 0.01), [
+      { kind: "review-child", model: "p/cheap" },
+    ]),
     withUsage(session("t1", "standard", 2), cheap(3000, 0.03), []),
-    withUsage(session("t1", "standard-strong-review", 1), { ...cheap(1000, 0.01), ...strong(400, 0.2) }, reviewed("p/strong")),
+    withUsage(
+      session("t1", "standard-strong-review", 1),
+      { ...cheap(1000, 0.01), ...strong(400, 0.2) },
+      reviewed("p/strong"),
+    ),
     // No record on the strong model at all in this session, and one review that fell back to the session's model.
-    withUsage(session("t1", "standard-strong-review", 2), cheap(5000, 0.05), [{ kind: "review-child", model: "p/cheap" }]),
+    withUsage(session("t1", "standard-strong-review", 2), cheap(5000, 0.05), [
+      { kind: "review-child", model: "p/cheap" },
+    ]),
     withUsage(session("t1", "ambitious", 1), cheap(2000, 0.02), reviewed("p/cheap")),
     withUsage(session("t1", "ambitious", 2), cheap(2000, 0.02), []),
   ];
   const strongManifest = {
-    ...manifest([task("t1", "working")], ["standard", "ambitious", "standard-strong-review", "ambitious-strong-review"]),
+    ...manifest(
+      [task("t1", "working")],
+      ["standard", "ambitious", "standard-strong-review", "ambitious-strong-review"],
+    ),
     model: "p/cheap",
     strongModel: "p/strong",
     strongReviewArms: [
@@ -406,12 +417,19 @@ test("a run with a strong model reports where the independent checks ran and wha
   const versus = report.sets.working.strongReviewComparisons;
   assert.deepEqual(Object.keys(versus), ["standard-strong-review"]);
   assert.deepEqual(
-    [versus["standard-strong-review"].against, versus["standard-strong-review"].gained, versus["standard-strong-review"].pairs],
+    [
+      versus["standard-strong-review"].against,
+      versus["standard-strong-review"].gained,
+      versus["standard-strong-review"].pairs,
+    ],
     ["standard", 1, 2],
   );
 
   const markdown = renderMarkdown(report);
-  assert.match(markdown, /^Strong model: `p\/strong`\. In `standard-strong-review` pi-daddy's reviews .* stay on `p\/cheap`\.$/m);
+  assert.match(
+    markdown,
+    /^Strong model: `p\/strong`\. In `standard-strong-review` pi-daddy's reviews .* stay on `p\/cheap`\.$/m,
+  );
   assert.match(markdown, /\| `standard-strong-review` \| `p\/strong` x1 \| `p\/cheap` x1, `p\/strong` x1 \|/);
   assert.match(markdown, /\| `ambitious` \| `p\/cheap` x1 \| `p\/cheap` x1 \|/);
   assert.match(markdown, /\| arm \| `p\/cheap` \| `p\/strong` \|/);
@@ -424,7 +442,12 @@ test("a run with a strong model reports where the independent checks ran and wha
   // A results directory from before: no strong model in the manifest, no per-model records on the sessions.
   const older = buildReport({
     manifest: manifest([task("t1", "working")], ["standard", "ambitious"]),
-    sessions: [session("t1", "standard", 1), session("t1", "standard", 2), session("t1", "ambitious", 1), session("t1", "ambitious", 2)],
+    sessions: [
+      session("t1", "standard", 1),
+      session("t1", "standard", 2),
+      session("t1", "ambitious", 1),
+      session("t1", "ambitious", 2),
+    ],
   });
   assert.equal(older.run.strongModel, null);
   assert.deepEqual(older.sets.working.arms.standard.independentChecks.reviewChildren, {});
@@ -494,7 +517,79 @@ test("a switch arm is paired with its base arm, and the contract and health line
   assert.equal(set.arms["plain-pi"].health.recorded, 0);
   const markdown = renderMarkdown(report);
   assert.match(markdown, /\| `ambitious-no-contract` \| `PI_DADDY_CONTRACT=0` \| `ambitious` \| 0 \| 1 \| 1 \| 2 \|/);
-  assert.match(markdown, /\| `ambitious` \| 2 \/ 2 \| 4\.5 \| 3 \/ 5 \| 1 \/ 2 \| N contract line not met \(1\); the delivery/);
+  assert.match(
+    markdown,
+    /\| `ambitious` \| 2 \/ 2 \| 4\.5 \| 3 \/ 5 \| 1 \/ 2 \| N contract line not met \(1\); the delivery/,
+  );
   assert.match(markdown, /\| `ambitious-no-contract` \| 0 \/ 0 \| unknown \| 0 \/ 0 \| 1 \/ 2 \| N calls refused/);
   assert.match(markdown, /By task, passed \/ scored:\n\n\| arm \| `t1` \| `t2` \|/);
+});
+
+// Breaks if the quality features (pi-daddy's decision of 2026-12-06) stop being summarised per arm: a run of the
+// acceptance tests counted when the file was changed or did not finish, the tests no longer set against the
+// verifier's verdict, or an arm that used no feature given a row.
+test("the quality features are summarised per arm and the acceptance tests are set against the verifier", () => {
+  const tasks = [task("t1", "working"), task("t2", "working"), task("t3", "working")];
+  const none = { requirementsChecks: 0, brief: false, oracle: false, editNotes: 0, acceptance: null };
+  const ran = (passed, failed, extra = {}) => ({
+    ran: true,
+    intact: true,
+    broken: false,
+    checks: passed + failed,
+    passed,
+    failed,
+    skipped: 0,
+    ...extra,
+  });
+  const withQuality = (s, quality) => {
+    s.telemetry.quality = { ...none, ...quality };
+    return s;
+  };
+  const sessions = [
+    withQuality(session("t1", "standard", 1), {}),
+    withQuality(session("t2", "standard", 1), {}),
+    withQuality(session("t3", "standard", 1), {}),
+    // All tests passed and the verifier failed: the tests were too weak.
+    withQuality(session("t1", "standard-tests", 1, { failed: ["a"] }), {
+      requirementsChecks: 1,
+      brief: true,
+      oracle: true,
+      editNotes: 2,
+      acceptance: ran(4, 0),
+    }),
+    // A test failed and the verifier passed: to be read by hand.
+    withQuality(session("t2", "standard-tests", 1), { requirementsChecks: 3, oracle: true, acceptance: ran(3, 2) }),
+    // The file was changed: written, not counted as a run.
+    withQuality(session("t3", "standard-tests", 1), {
+      requirementsChecks: 1,
+      acceptance: ran(5, 0, { intact: false }),
+    }),
+  ];
+  const report = buildReport({
+    manifest: {
+      ...manifest(tasks, ["standard", "standard-tests"], 1),
+      baseline: "standard",
+      switchArms: [{ id: "standard-tests", against: "standard", env: { PI_DADDY_FEATURES: "acceptance" } }],
+    },
+    sessions,
+  });
+  assert.deepEqual(report.sets.working.arms["standard-tests"].quality, {
+    sessions: 3,
+    held: 3,
+    briefed: 1,
+    advised: 2,
+    editNotes: 2,
+    testsWritten: 3,
+    testsRan: 2,
+    checksPassed: 7,
+    checksRun: 9,
+    testsGreen: { pass: 0, fail: 1 },
+    testsRed: { pass: 1, fail: 0 },
+  });
+  const markdown = renderMarkdown(report);
+  assert.match(markdown, /\| `standard-tests` \| 3 \/ 3 \| 1 \| 2 \| 2 \| 2 \/ 3 \| 7 \/ 9 \| 0, 1 \| 1, 0 \|/);
+  assert.doesNotMatch(markdown, /\| `standard` \| 0 \/ 3 \| 0 \| 0 \| 0 \|/);
+  // A results directory from before the features has no quality record, and no table.
+  const older = buildReport({ manifest: manifest(tasks, ["standard"], 1), sessions: [session("t1", "standard", 1)] });
+  assert.doesNotMatch(renderMarkdown(older), /quality features/);
 });

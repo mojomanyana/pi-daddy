@@ -56,6 +56,42 @@ export function sessionRow(session) {
     // pi-daddy's records of 2026-12-05: the request's contract and health line. Null when not recorded.
     contract: telemetry.contract ?? null,
     health: telemetry.health ?? null,
+    // pi-daddy's quality features of 2026-12-06, as observe.mjs read them from the session. Null when not recorded.
+    quality: telemetry.quality ?? null,
+  };
+}
+
+/**
+ * The quality features over an arm's sessions. The acceptance tests are set against the verifier: a session whose
+ * tests all passed and whose delivery the verifier failed had tests too weak to catch it; one whose tests failed and
+ * whose delivery the verifier passed had a wrong test or a requirement the verifier does not check, and is to be
+ * read by hand. A run counts when the worker ran the unchanged file and it reached its summary line.
+ */
+function qualitySummary(rows) {
+  const recorded = rows.filter((row) => row.quality);
+  const written = recorded.filter((row) => row.quality.acceptance);
+  const ran = written.filter(
+    ({ quality: { acceptance } }) => acceptance.ran && acceptance.intact && !acceptance.broken,
+  );
+  const green = ran.filter((row) => row.quality.acceptance.failed === 0);
+  const red = ran.filter((row) => row.quality.acceptance.failed > 0);
+  const against = (list) => ({
+    pass: list.filter((row) => row.status === "pass").length,
+    fail: list.filter((row) => row.status === "fail").length,
+  });
+  const sum = (list, field) => list.reduce((total, row) => total + row.quality.acceptance[field], 0);
+  return {
+    sessions: recorded.length,
+    held: recorded.filter((row) => row.quality.requirementsChecks > 0).length,
+    briefed: recorded.filter((row) => row.quality.brief).length,
+    advised: recorded.filter((row) => row.quality.oracle).length,
+    editNotes: recorded.reduce((total, row) => total + row.quality.editNotes, 0),
+    testsWritten: written.length,
+    testsRan: ran.length,
+    checksPassed: sum(ran, "passed"),
+    checksRun: sum(ran, "passed") + sum(ran, "failed"),
+    testsGreen: against(green),
+    testsRed: against(red),
   };
 }
 
@@ -113,7 +149,8 @@ function measured(rows, field) {
 function checksByModel(rows, kinds) {
   const counts = {};
   for (const row of rows)
-    for (const review of row.reviews) if (kinds.includes(review.kind)) counts[review.model] = (counts[review.model] ?? 0) + 1;
+    for (const review of row.reviews)
+      if (kinds.includes(review.kind)) counts[review.model] = (counts[review.model] ?? 0) + 1;
   return counts;
 }
 
@@ -195,6 +232,7 @@ export function summariseArm(rows, tasks, reps) {
     usageByModel: usageByModel(scored),
     contract: contractSummary(rows),
     health: healthSummary(rows),
+    quality: qualitySummary(rows),
   };
 }
 
@@ -538,6 +576,23 @@ export function renderMarkdown(report) {
             .map(([flag, n]) => `${flag} (${n})`)
             .join("; ");
           return `| \`${arm}\` | ${contract.present} / ${contract.owed} | ${count(contract.medianLines)} | ${contract.linesMet} / ${contract.linesJudged} | ${health.flagged} / ${health.recorded} | ${flags || "none"} |`;
+        }),
+        "",
+      );
+    }
+    const used = (arm) => {
+      const quality = set.arms[arm].quality;
+      return quality && quality.held + quality.briefed + quality.advised + quality.editNotes + quality.testsWritten > 0;
+    };
+    if (report.arms.some(used)) {
+      lines.push(
+        "pi-daddy's quality features, as the sessions recorded them (arms that used none are left out). Held: sessions held once for the requirements check. Tests: sessions with an acceptance record, and those where the worker ran the unchanged file to its summary line. The last two columns set those runs against the verifier: all tests passing and the verifier failing means the tests were too weak; a failing test and the verifier passing means a wrong test, or a requirement the verifier does not check, and is to be read by hand.",
+        "",
+        "| arm | held / sessions | briefed | planning advice | edit-check notes | tests ran / written | checks passed / run | tests all passed: verifier pass, fail | a test failed: verifier pass, fail |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ...report.arms.filter(used).map((arm) => {
+          const quality = set.arms[arm].quality;
+          return `| \`${arm}\` | ${quality.held} / ${quality.sessions} | ${quality.briefed} | ${quality.advised} | ${quality.editNotes} | ${quality.testsRan} / ${quality.testsWritten} | ${quality.checksPassed} / ${quality.checksRun} | ${quality.testsGreen.pass}, ${quality.testsGreen.fail} | ${quality.testsRed.pass}, ${quality.testsRed.fail} |`;
         }),
         "",
       );

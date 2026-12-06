@@ -1,0 +1,7 @@
+{
+  "name": "deploy-tool",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

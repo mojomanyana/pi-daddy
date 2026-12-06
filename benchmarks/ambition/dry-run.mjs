@@ -62,9 +62,21 @@ export function fakeScript(task, behaviour) {
   const metered = [];
   const recordCall = (call, purpose, usage, toolCallId) => {
     const scope = toolCallId ? { toolCallId } : {};
-    const entry = (data) => ({ type: "custom", customType: "pi-daddy:model-usage:v1", data: { v: 1, ...data, ...scope } });
+    const entry = (data) => ({
+      type: "custom",
+      customType: "pi-daddy:model-usage:v1",
+      data: { v: 1, ...data, ...scope },
+    });
     metered.push(entry({ kind: "started", call, purpose }));
-    metered.push(entry({ kind: "call", call, purpose, model: "fake/fake", ...(usage ? { usage } : { usageUnavailable: "not-reported" }) }));
+    metered.push(
+      entry({
+        kind: "call",
+        call,
+        purpose,
+        model: "fake/fake",
+        ...(usage ? { usage } : { usageUnavailable: "not-reported" }),
+      }),
+    );
   };
   if (behaviour.meteredReview) {
     const toolCallId = `fake-call-${tools.length}`;
@@ -76,7 +88,8 @@ export function fakeScript(task, behaviour) {
       data: { v: 1, kind: "tool", toolName: "quick_review", calls: 1, toolCallId },
     });
   }
-  if (behaviour.coldReview) recordCall("cold-1", "cold-review", behaviour.coldReview === "missing" ? null : usageOf(behaviour.coldReview));
+  if (behaviour.coldReview)
+    recordCall("cold-1", "cold-review", behaviour.coldReview === "missing" ? null : usageOf(behaviour.coldReview));
   return {
     files: behaviour.solution === "none" ? {} : overlayFiles(task, behaviour.solution),
     // A task judged on its final message gets the message that goes with the fixture it writes, so the dry run
@@ -101,13 +114,30 @@ export function fakeScript(task, behaviour) {
     sessionEntries: [
       ...metered,
       ...(behaviour.reviewPassed
-        ? [{ type: "custom", customType: "pi-daddy-final-review-passed", data: { candidate: "fake", observedFiles: 1 } }]
+        ? [
+            {
+              type: "custom",
+              customType: "pi-daddy-final-review-passed",
+              data: { candidate: "fake", observedFiles: 1 },
+            },
+          ]
         : []),
       // As extensions/request-contract.ts and request-health.ts record them.
       ...(behaviour.health
         ? [
-            { type: "custom", customType: "pi-daddy-contract", data: { v: 1, source: "worker", version: 1, lines: ["done"] } },
+            {
+              type: "custom",
+              customType: "pi-daddy-contract",
+              data: { v: 1, source: "worker", version: 1, lines: ["done"] },
+            },
             { type: "custom", customType: "pi-daddy-request-health", data: behaviour.health },
+          ]
+        : []),
+      // As extensions/quality.ts records an acceptance run.
+      ...(behaviour.acceptance
+        ? [
+            { type: "custom_message", customType: "pi-daddy-requirements-check", content: "check", display: false },
+            { type: "custom", customType: "pi-daddy-acceptance", data: behaviour.acceptance },
           ]
         : []),
     ],

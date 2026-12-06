@@ -41,7 +41,9 @@ export type ModelUsagePurpose =
   | "tournament-candidate"
   | "harvest-classifier"
   | "classifier-routing"
-  | "classifier-test";
+  | "classifier-test"
+  | "planning-oracle"
+  | "acceptance-tests";
 
 export type RecordedUsage = ChildUsageTotals & { cost: ChildUsageTotals["cost"] & { totalFromProvider?: true } };
 

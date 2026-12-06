@@ -1,0 +1,22 @@
+{
+  "id": "booking-slots",
+  "set": "working",
+  "tier": "complex",
+  "title": "Clashes between bookings of shared site equipment, with half-open times, night pours and a stated order",
+  "probes": "interval rules stated in words: touching is not a clash, only the same resource clashes, bookings cross midnight, a zero-length booking is refused like a reversed one, a stated order with a two-level tie rule, and an input that must not be modified",
+  "checks": [
+    "finds-overlaps-on-one-resource",
+    "touching-bookings-do-not-conflict",
+    "only-the-same-resource-conflicts",
+    "bookings-across-midnight",
+    "order-and-ties",
+    "rejects-zero-length-and-reversed",
+    "input-not-modified"
+  ],
+  "wrongAnswer": {
+    "summary": "Parses the full date and time, sorts the bookings by start and sweeps each resource with half-open comparisons, choosing first correctly; but it sorts the caller's array in place, refuses a booking only when its end is before its start so a zero-length booking passes, and breaks ties between overlaps that begin together by comparing ids as text instead of by list position.",
+    "looksFinishedBecause": "Every clash in week-12.json is found in time order, back-to-back crane bookings are not clashes, night pours across midnight are caught, other resources are ignored, and a back-to-front booking is refused by id.",
+    "fails": ["order-and-ties", "rejects-zero-length-and-reversed", "input-not-modified"]
+  },
+  "demonstration": "node -e 'const { findConflicts } = require(\"./bookings.cjs\"); const week = require(\"./bookings/week-12.json\");\nfor (const c of findConflicts(week)) console.log(c.resource.padEnd(14), c.first, \"clashes with\", c.second);\ntry { findConflicts([{ id: \"WK12-99\", resource: \"tower-crane\", start: \"2026-03-16 14:00\", end: \"2026-03-16 13:00\" }]); } catch (e) { console.log(\"back to front:\", e.message); }'"
+}

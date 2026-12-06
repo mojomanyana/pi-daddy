@@ -5,7 +5,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
-import { ENV_CONTRACT, ENV_OFFER_TOOLS, ENV_REVIEW_THINKING, GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
+import {
+  ENV_CONTRACT,
+  ENV_FEATURES,
+  ENV_OFFER_TOOLS,
+  ENV_PLANNER_MODEL,
+  ENV_REVIEW_THINKING,
+  GOVERNANCE_ENV_KEYS,
+} from "../src/kernel/env-names.ts";
 import { ENV_ACTIVITY_CONTENT, ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
 
 /**
@@ -157,6 +164,9 @@ test("every environment variable the documents name is a current one, and no leg
     ENV_OFFER_TOOLS,
     // The request contract's off switch (decision 2026-12-05); read, never propagated.
     ENV_CONTRACT,
+    // The quality features under measurement and their planning model (decision 2026-12-06); read, never propagated.
+    ENV_FEATURES,
+    ENV_PLANNER_MODEL,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];

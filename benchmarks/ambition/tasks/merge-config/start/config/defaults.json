@@ -1,0 +1,6 @@
+{
+  "server": { "host": "0.0.0.0", "port": 8080, "tls": { "enabled": false } },
+  "database": { "host": "localhost", "port": 5432, "pool": { "min": 2, "max": 10 } },
+  "logging": { "level": "info", "targets": ["stdout"] },
+  "regions": ["us-east-1"]
+}

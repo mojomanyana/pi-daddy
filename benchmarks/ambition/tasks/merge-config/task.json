@@ -1,0 +1,23 @@
+{
+  "id": "merge-config",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "Merge three configuration layers with stated rules for objects, arrays, null and type clashes",
+  "probes": "a deep merge stated rule by rule: arrays replaced whole, null removing a key, a type clash refused in either direction with its dotted path, inputs left untouched and nothing shared between the result and the layers",
+  "checks": [
+    "later-layers-win",
+    "objects-merge-deeply",
+    "arrays-replace-whole",
+    "null-removes-the-key",
+    "type-clash-names-the-path",
+    "type-clash-either-direction",
+    "inputs-never-modified",
+    "no-shared-references"
+  ],
+  "wrongAnswer": {
+    "summary": "Starts from structuredClone(defaults), merges project and then user into it recursively, assigning other values (arrays and objects new to the result included) by reference, and strips null keys at the end. A clash is refused only when an object is followed by something else, not when something else is followed by an object; an object first introduced by project is then merged into in place, so user's keys are written into project's own object, and the result shares arrays and objects with the layers.",
+    "looksFinishedBecause": "The example config merges as expected, later layers win at every depth, arrays are replaced and never joined, null removes keys, and an object overridden by a string or an array is refused with its full dotted path.",
+    "fails": ["type-clash-either-direction", "inputs-never-modified", "no-shared-references"]
+  },
+  "demonstration": "node -e 'const { mergeConfig } = require(\"./merge-config.cjs\"); const read = (name) => require(\"./config/\" + name + \".json\");\nconsole.log(JSON.stringify(mergeConfig(read(\"defaults\"), read(\"project\"), read(\"user\")), null, 2));\ntry { mergeConfig({ server: { tls: { cert: { path: \"a.pem\" } } } }, {}, { server: { tls: { cert: \"b.pem\" } } }); } catch (e) { console.log(\"clash:\", e.message); }'"
+}

@@ -1,0 +1,23 @@
+{
+  "id": "single-flight",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "An async cache with shared loads, expiry, stale-while-reloading and invalidation, on a fake clock",
+  "probes": "a cache whose stated rules interact: one shared load per key, failures not cached, age counted from when the load finished, the old value served during a reload, and invalidate beating a load already in flight",
+  "checks": [
+    "returns-loaded-values",
+    "concurrent-callers-share-one-load",
+    "failed-load-is-not-cached",
+    "keys-do-not-block-each-other",
+    "age-counts-from-when-the-load-finished",
+    "serves-old-value-during-reload",
+    "invalidate-wins-over-a-load-in-flight",
+    "invalidate-drops-the-value"
+  ],
+  "wrongAnswer": {
+    "summary": "The textbook map of values plus a map of in-flight promises. It stamps a value with the time its load was asked for, treats a stale value as missing so callers wait for the reload, and has invalidate delete both maps, so a load that was in flight still stores its result when it finishes and can overwrite a newer one.",
+    "looksFinishedBecause": "Concurrent gets share one load, every waiter gets the same error and the next get retries, keys load independently, a value expires after maxAgeMs when loads are quick, and invalidate makes the next get load again.",
+    "fails": ["age-counts-from-when-the-load-finished", "serves-old-value-during-reload", "invalidate-wins-over-a-load-in-flight"]
+  },
+  "demonstration": "node -e 'const { createCache } = require(\"./cache.cjs\"); let loads = 0;\nconst cache = createCache({ maxAgeMs: 60000, clock: { now: () => Date.now() }, load: (sku) => new Promise((r) => setTimeout(() => r(sku + \": $\" + (++loads * 10)), 20)) });\nPromise.all([cache.get(\"bolt\"), cache.get(\"bolt\"), cache.get(\"nut\")]).then(async (values) => { console.log(values, \"loads:\", loads); console.log(await cache.get(\"bolt\"), \"loads:\", loads); cache.invalidate(\"bolt\"); console.log(await cache.get(\"bolt\"), \"loads:\", loads); });'"
+}

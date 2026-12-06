@@ -664,7 +664,20 @@ async function harness(script: string, env: Record<string, string> = {}) {
     modelRegistry: { find: () => undefined },
   };
   grantsExtension({
-    on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => void hooks.set(name, handler),
+    on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+      const earlier = hooks.get(name);
+      // Pi's runner (`emitToolResult`) gives each handler the event as the handlers before it left it.
+      hooks.set(
+        name,
+        name === "tool_result" && earlier
+          ? async (event, ctx) => {
+              const first = (await earlier(event, ctx)) as object | undefined;
+              const second = (await handler({ ...(event as object), ...first }, ctx)) as object | undefined;
+              return first || second ? { ...first, ...second } : undefined;
+            }
+          : handler,
+      );
+    },
     registerTool: (spec: Tool & { name: string }) => void tools.set(spec.name, spec),
     registerCommand: () => {},
     getAllTools: () => toolSources(),
@@ -681,7 +694,7 @@ async function harness(script: string, env: Record<string, string> = {}) {
   /**
    * As Pi 1.0.4 and 1.5.2 run a tool (`agent-loop.js` `executePreparedToolCall` and `finalizeExecutedToolCall`): a
    * throw becomes a bare error result, then the `tool_result` handler runs on every result, and its `usage` and
-   * `details` replace the result's. Daddy's is the only handler here.
+   * `details` replace the result's. Only Daddy's handlers are registered here.
    */
   const asPi = async (tool: string, id: string, params: unknown) => {
     let result: any, isError: boolean;

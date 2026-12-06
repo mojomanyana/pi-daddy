@@ -1,0 +1,13 @@
+[
+  { "category": "Concrete", "description": "4in slab, cy", "quantity": 18.5, "unitCents": 16500 },
+  { "category": "Framing", "description": "2x6 studs", "quantity": 120, "unitCents": 689 },
+  { "category": "Framing", "description": "LVL header", "quantity": 3, "unitCents": 14250 },
+  { "category": "Electrical", "description": "200A panel", "quantity": 1, "unitCents": 128900 },
+  { "category": "Concrete", "description": "#4 rebar, lf", "quantity": 640, "unitCents": 89 },
+  { "category": "Roofing", "description": "architectural shingles, sq", "quantity": 6.33, "unitCents": 15800 },
+  { "category": "Framing", "description": "7/16 OSB sheathing", "quantity": 46, "unitCents": 2399 },
+  { "category": "Drywall", "description": "1/2in board", "quantity": 62, "unitCents": 1449 },
+  { "category": "Electrical", "description": "branch circuits", "quantity": 14, "unitCents": 18500 },
+  { "category": "Drywall", "description": "tape and finish, hr", "quantity": 7.3, "unitCents": 1849 },
+  { "category": "Framing", "description": "returned studs (credit)", "quantity": -10, "unitCents": 689 }
+]

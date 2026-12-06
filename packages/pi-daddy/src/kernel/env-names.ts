@@ -50,6 +50,13 @@ export const ENV_OFFER_TOOLS = "PI_DADDY_OFFER_TOOLS";
  * `Done when:` list; unset keeps the user's own list only.
  */
 export const ENV_CONTRACT = "PI_DADDY_CONTRACT";
+/**
+ * Comma list of quality features under measurement, each off unless named (extensions/features.ts, 2026-12-06):
+ * `editcheck`, `brief`, `answer`, `ledger`, `oracle`, `acceptance`; `all` turns every one on.
+ */
+export const ENV_FEATURES = "PI_DADDY_FEATURES";
+/** `provider/model` for the planning check and the acceptance tests; unset: the strong tier, then the session's model. */
+export const ENV_PLANNER_MODEL = "PI_DADDY_PLANNER_MODEL";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";

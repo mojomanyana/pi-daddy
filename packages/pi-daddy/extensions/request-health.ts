@@ -24,6 +24,8 @@ import {
   REVIEW_UNAVAILABLE_ENTRY,
 } from "./review-records.ts";
 
+/** Custom entry: the acceptance tests' recorded result for the request (written by extensions/quality.ts). */
+export const ACCEPTANCE_ENTRY = "pi-daddy-acceptance";
 /** Custom entry, every request of the owning parent: the health record. Not sent to the model. */
 export const REQUEST_HEALTH_ENTRY = "pi-daddy-request-health";
 /** Custom message, shown when the request settles with something off. */
@@ -60,6 +62,8 @@ export interface RequestHealth {
   toolErrors: number;
   /** The request's `Done when:` lines and the sign-off's judgement of them (request-contract.ts, 2026-12-05). */
   contract?: ContractSummary;
+  /** The acceptance tests' last recorded run (extensions/quality.ts, 2026-12-06). */
+  tests?: { ran: boolean; passed: number; failed: number; skipped: number };
   flags: string[];
 }
 
@@ -150,6 +154,15 @@ export function requestHealth(
       }
     } else if (entry?.type === "custom" && entry.customType === REVIEW_UNAVAILABLE_ENTRY) {
       health.reviews.unavailable++;
+    } else if (entry?.type === "custom" && entry.customType === ACCEPTANCE_ENTRY) {
+      const data = entry.data ?? {};
+      const number = (value: unknown) => (typeof value === "number" && value >= 0 ? value : 0);
+      health.tests = {
+        ran: data.ran === true,
+        passed: number(data.passed),
+        failed: number(data.failed),
+        skipped: number(data.skipped),
+      };
     } else if (entry?.type === "custom" && entry.customType === FINAL_REVIEW_PASSED_ENTRY) {
       health.outcome = "passed";
     } else if (entry?.type === "custom_message") {
@@ -171,6 +184,8 @@ export function requestHealth(
   if (health.sentOn) flags.push("the request was sent on after only announcing a plan");
   if (health.verifyNudges >= VERIFY_NUDGES_FLAGGED) flags.push(`${health.verifyNudges} reminders to verify the work`);
   if (health.toolErrors >= TOOL_ERRORS_FLAGGED) flags.push(`${health.toolErrors} tool calls failed`);
+  if (health.tests && !health.tests.ran) flags.push("the acceptance tests were not run");
+  if (health.tests?.failed) flags.push(`${plural(health.tests.failed, "acceptance test")} failing`);
   if (contract && "notMet" in contract && contract.notMet)
     flags.push(`${plural(contract.notMet, "contract line")} not met`);
   return health;
@@ -215,6 +230,13 @@ export function healthLine(health: RequestHealth): string {
     ...(health.delegations ? [plural(health.delegations, "delegation")] : []),
     `reviews: ${reviews.length ? reviews.join(", ") : "none"}`,
     ...terms,
+    ...(health.tests
+      ? [
+          health.tests.ran
+            ? `tests ${health.tests.passed}/${health.tests.passed + health.tests.failed} passed`
+            : "tests: not run",
+        ]
+      : []),
     ...end,
   ].join(" · ");
 }

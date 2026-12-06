@@ -9,7 +9,7 @@ import { createGrantsSession, type GrantsSession } from "../../extensions/sessio
 import { GRANT_ENV_KEYS } from "../../src/kernel/propagation.ts";
 import { closeSessionAutoMode } from "../../extensions/session-auto-mode.ts";
 import { PLAN_NOT_STARTED_MESSAGE, workModeSnapshot } from "../../extensions/work-mode.ts";
-import { textStep } from "./scripted-provider.ts";
+import { textStep, toolStep } from "./scripted-provider.ts";
 
 test("native command and request hooks keep Standard unchanged, consume one-shot guidance and restore the base prompt", async () => {
   const keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR", "PI_DADDY_ACTIVITY_TIMELINE"];
@@ -150,6 +150,57 @@ test("with the contract asked for, an Ambitious reply's Done when list is record
             judged: false,
           });
           assert.match(health?.line, / · contract: 2 lines, not judged$/);
+        }
+        assert.deepEqual(fixture.errors, []);
+      } finally {
+        if (current) await closeSessionAutoMode(current);
+        await fixture.close();
+      }
+    }
+  } finally {
+    for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
+  }
+});
+
+// Breaks if the requirements check (feature `ledger`, decision 2026-12-06) stops holding a real Pi request that
+// changed a file once before it ends, shows the request's own sentences, or fires without the feature named.
+test("with the ledger named, a request that changed a file is held once for the requirements check", async () => {
+  const keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR", "PI_DADDY_ACTIVITY_TIMELINE", "PI_DADDY_FEATURES"];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  const prompt = "Write note.txt with the word ready. It must end with a line break. Show me what you ran.";
+  try {
+    for (const features of ["ledger,answer", undefined]) {
+      for (const key of keys) delete process.env[key];
+      process.env.PI_DADDY_ACTIVITY_TIMELINE = "off";
+      process.env.PI_DADDY_GRANT = "tool:read,tool:write";
+      if (features) process.env.PI_DADDY_FEATURES = features;
+      let current: GrantsSession | undefined;
+      const fixture = await createFixture({
+        prepare: async (root) => {
+          process.env.PI_CODING_AGENT_DIR = join(root, "agent");
+        },
+        extension: () => (pi) => {
+          current = createGrantsSession(undefined);
+          grants(pi, current);
+        },
+        next: (_request, index) =>
+          index === 0 ? toolStep("write", { path: "note.txt", content: "ready\n" }, "w1") : textStep("Wrote note.txt."),
+      });
+      try {
+        await fixture.session.prompt(prompt);
+        const said = (index: number) => JSON.stringify(fixture.requests[index]?.context.messages ?? []);
+        if (features) {
+          assert.equal(fixture.requests.length, 3, "the write, the reply, and the reply after the check");
+          assert.match(said(2), /REQUIREMENTS CHECK \(once, before this request ends\)/);
+          assert.match(said(2), /2\. It must end with a line break\./);
+          assert.doesNotMatch(said(1), /REQUIREMENTS CHECK/);
+          assert.match(
+            getCurrentSystemPrompt(fixture.requests[0].context.messages),
+            /Final answer\. When a request changed files/,
+          );
+        } else {
+          assert.equal(fixture.requests.length, 2);
+          assert.doesNotMatch(said(1), /REQUIREMENTS CHECK/);
         }
         assert.deepEqual(fixture.errors, []);
       } finally {

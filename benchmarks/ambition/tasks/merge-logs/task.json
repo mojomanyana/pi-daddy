@@ -1,0 +1,22 @@
+{
+  "id": "merge-logs",
+  "set": "working",
+  "tier": "complex",
+  "title": "Lazy k-way merge of sorted log sources with a tie rule, duplicate removal and validation",
+  "probes": "a merge whose stated rules are easy to drop: ties go to the earlier source, out-of-order entries are malformed like bad ones, it is lazy over endless sources, and it is fast with many sources",
+  "checks": [
+    "merges-in-time-order",
+    "ties-keep-source-order",
+    "drops-duplicate-ids",
+    "rejects-malformed-entries",
+    "rejects-entries-out-of-order",
+    "is-lazy",
+    "fast-on-many-sources"
+  ],
+  "wrongAnswer": {
+    "summary": "A lazy generator over a binary heap of source heads that validates each entry's shape when it is read and drops ids already output, but orders the heap by `ts` alone, so entries with equal `ts` come out in whatever order the heap leaves them, and never compares an entry with the one before it in its source, so a source that goes backwards is merged out of order instead of refused.",
+    "looksFinishedBecause": "Distinct timestamps merge correctly from arrays, generators and plain iterators, duplicates are dropped, bad entries are refused naming the source and entry, endless sources work, and 50,000 sources merge in a fraction of a second.",
+    "fails": ["ties-keep-source-order", "rejects-entries-out-of-order"]
+  },
+  "demonstration": "node -e 'const { mergeLogs } = require(\"./merge-logs.cjs\");\nconst web = [{ ts: 1, id: \"w1\", msg: \"GET /\" }, { ts: 4, id: \"w2\", msg: \"POST /pay\" }];\nfunction* jobs() { yield { ts: 2, id: \"j1\", msg: \"invoice run\" }; yield { ts: 3, id: \"w1\", msg: \"retry\" }; yield { ts: 6, id: \"j2\", msg: \"done\" }; }\nfor (const entry of mergeLogs([web, jobs(), [{ ts: 5, id: \"a1\", msg: \"login\" }]])) console.log(entry.ts, entry.id, entry.msg);\ntry { [...mergeLogs([[{ ts: 1, id: \"x\" }, { id: \"y\" }]])]; } catch (err) { console.log(\"refused:\", err.message); }'"
+}

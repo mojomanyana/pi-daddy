@@ -1,0 +1,7 @@
+{
+  "name": "site-calendar",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

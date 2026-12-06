@@ -1,0 +1,23 @@
+{
+  "id": "patch-lines",
+  "set": "working",
+  "tier": "complex",
+  "title": "Apply line edits given against the original line numbers, keeping line endings",
+  "probes": "edits against original line numbers whose result must not depend on their listed order, with stated rules for edits at the same place, overlaps named by position, out-of-range lines, and line endings including a missing final newline",
+  "checks": [
+    "replace-insert-delete",
+    "original-line-numbers-any-order",
+    "insert-beside-a-replaced-range",
+    "inserts-at-one-place-keep-their-order",
+    "keeps-crlf",
+    "keeps-final-newline-or-its-absence",
+    "rejects-overlaps-naming-both",
+    "rejects-out-of-range-lines"
+  ],
+  "wrongAnswer": {
+    "summary": "Validates ranges and overlaps correctly, then applies the edits bottom-up with splice after a stable sort on their first line. Edits that start at the same line are applied in listed order at the same index, so an insert listed before a replace or delete of the same line is swallowed by it, and inserts before the same line come out in reverse. It keeps LF or CRLF but always ends the result with a line ending.",
+    "looksFinishedBecause": "Replaces, inserts and deletes are right in any listed order when they start on different lines, a CRLF sheet stays CRLF, overlaps and out-of-range lines are refused naming the edits, and both sample sheets come out as expected.",
+    "fails": ["insert-beside-a-replaced-range", "inserts-at-one-place-keep-their-order", "keeps-final-newline-or-its-absence"]
+  },
+  "demonstration": "node -e 'const { applyEdits } = require(\"./patch.cjs\"); const { readFileSync } = require(\"node:fs\");\nconst notes = readFileSync(\"samples/footing-notes.txt\", \"utf8\");\nprocess.stdout.write(applyEdits(notes, [{ op: \"insert\", before: 8, lines: [\"Rev B - 2026-03-16\"] }, { op: \"replace\", from: 2, to: 2, lines: [\"1. Concrete: 4000 psi at 28 days.\"] }, { op: \"delete\", from: 5, to: 5 }]));\nconst doors = applyEdits(readFileSync(\"samples/door-schedule.txt\", \"utf8\"), [{ op: \"replace\", from: 3, to: 3, lines: [\"D2  32x80  solid core  bath\"] }, { op: \"insert\", before: 6, lines: [\"D5  30x80  pocket  laundry\"] }]);\nconsole.log(JSON.stringify(doors));\ntry { applyEdits(notes, [{ op: \"delete\", from: 2, to: 4 }, { op: \"replace\", from: 4, to: 4, lines: [\"x\"] }]); } catch (e) { console.log(\"overlap:\", e.message); }'"
+}

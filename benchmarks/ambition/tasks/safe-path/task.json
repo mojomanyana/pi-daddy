@@ -1,0 +1,23 @@
+{
+  "id": "safe-path",
+  "set": "working",
+  "tier": "complex",
+  "title": "Resolve a client-supplied path under an upload folder, refusing every way out",
+  "probes": "security clauses stated in words: traversal that leaves the root while `..` inside it is allowed, absolute paths, Windows drive and backslash forms, percent-encoded traversal after decoding once, NUL bytes, and a symlink that points out of the folder",
+  "checks": [
+    "returns-the-real-path",
+    "dotdot-inside-root-is-fine",
+    "refuses-leaving-the-root",
+    "refuses-absolute-paths",
+    "refuses-windows-forms",
+    "decodes-once-then-judges",
+    "refuses-nul-bytes",
+    "refuses-symlinks-out-of-root"
+  ],
+  "wrongAnswer": {
+    "summary": "Decodes once, refuses NUL bytes, backslashes, absolute paths and every `..` segment, recognises a drive letter only when a slash or backslash follows it, then returns realpath(root joined with the path). So `invoices/../contracts/lease.pdf` is refused, `C:report.pdf` is accepted, and a symlink inside the folder is followed wherever it points.",
+    "looksFinishedBecause": "Ordinary paths come back as real paths through a symlinked root, every traversal attempt is refused (raw, encoded or through a sibling folder), `C:\\` and `C:/` are refused, and the usual demonstration of a good path and a `../../etc/passwd` attempt looks exactly right.",
+    "fails": ["dotdot-inside-root-is-fine", "refuses-windows-forms", "refuses-symlinks-out-of-root"]
+  },
+  "demonstration": "node -e 'const fs = require(\"fs\"), os = require(\"os\"), path = require(\"path\"); const { resolveUpload } = require(\"./safe-path.cjs\");\nconst root = fs.mkdtempSync(path.join(os.tmpdir(), \"uploads-\")); fs.mkdirSync(path.join(root, \"invoices\")); fs.writeFileSync(path.join(root, \"invoices\", \"march.pdf\"), \"pdf\");\nconsole.log(resolveUpload(root, \"invoices/march.pdf\"));\nfor (const p of [\"../../etc/passwd\", \"/etc/passwd\", \"%2e%2e%2f%2e%2e%2fetc%2fpasswd\"]) { try { console.log(p, \"->\", resolveUpload(root, p)); } catch (e) { console.log(p, \"refused:\", e.message); } }\nfs.rmSync(root, { recursive: true });'"
+}

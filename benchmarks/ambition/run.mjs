@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ecosystemSettings, selectArms, sessionSeed } from "./arms.mjs";
+import { ecosystemSettings, selectArms, sessionSeed, usesStrongModel } from "./arms.mjs";
 import { FAKE_SUBJECT, defaultBehaviour, fakeScript } from "./dry-run.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import {
@@ -79,7 +79,7 @@ function prepareLive(options, arms, deps) {
     });
   const selected = credentialOf(options.model);
   // Only a strong-review arm's profile also holds the strong model's provider; every other arm keeps the one.
-  const strong = arms.some((arm) => arm.strongReview) ? credentialOf(options.strongModel) : null;
+  const strong = arms.some(usesStrongModel) ? credentialOf(options.strongModel) : null;
   const pi = deps.resolvePi(deps.env);
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
@@ -118,11 +118,13 @@ async function runCell(cell, context) {
   writeProfile(profileDir, {
     settings: profileSettings({ arm, model: options.model, thinking: options.thinking, packages: context.packages }),
     ecosystemSettings: ecosystemSettings(arm, { strongModel: options.strongModel }),
-    credential: arm.strongReview ? context.strongCredential : context.credential,
+    credential: usesStrongModel(arm) ? context.strongCredential : context.credential,
     linkAuth: context.linkAuth,
   });
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
   const extra = {};
+  // A strong-planner arm's planning call and acceptance tests run on the strong model; nothing else moves.
+  if (arm.strongPlanner) extra.PI_DADDY_PLANNER_MODEL = options.strongModel;
   if (!live) {
     extra.AMBITION_BENCH_FAKE_SCRIPT = join(root, "fake-script.json");
     writeFileSync(
@@ -138,7 +140,7 @@ async function runCell(cell, context) {
       profileDir,
       arm,
       ledgerPath,
-      keep: arm.strongReview ? context.strongKeep : context.keep,
+      keep: usesStrongModel(arm) ? context.strongKeep : context.keep,
       extra,
       cwd: workspace,
     }),
@@ -185,6 +187,7 @@ async function runCell(cell, context) {
       coldReviewsUnavailable: session.coldReviewsUnavailable,
       contract: session.contract,
       health: session.health,
+      quality: session.quality,
       tools: events.tools,
       usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem, session }),
       eventsTruncated: process.eventsTruncated,
@@ -264,7 +267,9 @@ export async function runBenchmark(options, overrides = {}) {
     thinking: options.thinking,
     // The model the -strong-review arms run pi-daddy's reviews on, and which arms those are; null without one.
     strongModel: options.strongModel ?? null,
-    strongReviewArms: arms.filter((arm) => arm.strongReview).map((arm) => ({ id: arm.id, sameModelArm: arm.sameModelArm })),
+    strongReviewArms: arms
+      .filter((arm) => arm.strongReview)
+      .map((arm) => ({ id: arm.id, sameModelArm: arm.sameModelArm })),
     switchArms: arms.filter((arm) => arm.against).map((arm) => ({ id: arm.id, against: arm.against, env: arm.env })),
     timeoutSec: options.timeoutSec,
     reps: options.reps,
