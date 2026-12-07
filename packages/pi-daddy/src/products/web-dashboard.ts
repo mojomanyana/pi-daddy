@@ -74,12 +74,18 @@ export interface WebDashboardState {
   readonly classifier?: { model: string; threshold: number; mode: string; shadow: boolean };
   readonly harvest?: WebDashboardHarvestInfo;
   readonly requestHealth?: readonly WebDashboardHealthLine[];
+  /** pi-daddy's switchable features and who decided them: the environment, the saved settings, or the default. */
+  readonly features?: {
+    readonly source: string;
+    readonly items: readonly { readonly name: string; readonly on: boolean; readonly note: string }[];
+  };
 }
 
 export interface WebDashboardConfigUpdate {
   readonly thinking?: string;
   readonly modelTiers?: Partial<WebDashboardModelTiers>;
   readonly toggleTool?: { readonly name: string; readonly enabled: boolean };
+  readonly toggleFeature?: { readonly name: string; readonly enabled: boolean };
 }
 
 export interface WebDashboardHandle {
@@ -236,6 +242,13 @@ function renderHtml(token: string): string {
   ${preferencePanel}
   ${classifierPanel}
   <div class="card">
+    <h2>Quality features</h2>
+    <div class="row" style="color:var(--mut);font-size:11px" id="features-source">-</div>
+    <div id="features"></div>
+    <div class="bar"><button data-feature="all" data-on="">Turn all on (except profile)</button><button data-feature="all" data-on="1">Turn all off</button></div>
+    <div class="row" id="features-msg"></div>
+  </div>
+  <div class="card">
     <h2>Tools & Workspace</h2>
     <div class="row" style="color:var(--mut);font-size:11px" id="cwd">-</div>
     <div id="tools" class="bar"></div>
@@ -300,8 +313,18 @@ function render(s) {
   document.getElementById('tools').innerHTML = (s.activeTools || []).map(x => '<span class="pill on">' + x + '</span>').join('');
   document.getElementById('opt-tools').innerHTML = (s.optionalTools || []).map(name => {
     const on = active.has(name);
-    return '<button onclick="toggleTool(' + JSON.stringify(name) + ',' + (!on) + ')">' + (on ? 'Disable ' : 'Enable ') + name + '</button>';
+    return '<button data-tool="' + esc(name) + '" data-on="' + (on ? '1' : '') + '">' + (on ? 'Disable ' : 'Enable ') + esc(name) + '</button>';
   }).join('');
+  const features = s.features || { source: 'default', items: [] };
+  const fixed = features.source === 'environment';
+  document.getElementById('features-source').textContent = fixed
+    ? 'Set by PI_DADDY_FEATURES in the environment of this session. Unset it to change them here.'
+    : 'Saved for every session of this profile. A change applies from the next request.' +
+      (features.source === 'default' ? ' Nothing is saved yet: these are the defaults.' : '');
+  document.getElementById('features').innerHTML = features.items.map(f =>
+    '<div class="ev"><button data-feature="' + esc(f.name) + '" data-on="' + (f.on ? '1' : '') + '"' + (fixed ? ' disabled' : '') + '>' +
+    (f.on ? 'Turn off' : 'Turn on') + '</button> <strong>' + esc(f.name) + '</strong> ' +
+    (f.on ? '<span class="pill on">on</span> ' : '') + esc(f.note) + '</div>').join('');
   const feed = document.getElementById('feed');
   const rows = (s.recentEvents || []).slice().reverse();
   feed.innerHTML = rows.length
@@ -346,6 +369,19 @@ async function saveTiers() {
   document.getElementById('cfg-msg').textContent = r.ok ? 'Model tiers saved.' : (r.data.error || 'Failed');
 }
 async function toggleTool(name, enabled) { await post('/api/config', { toggleTool: { name, enabled } }); }
+async function toggleFeature(name, enabled) {
+  const r = await post('/api/config', { toggleFeature: { name, enabled } });
+  document.getElementById('features-msg').textContent = r.ok ? '' : (r.data.error || 'Failed');
+}
+document.addEventListener('click', (ev) => {
+  const button = ev.target.closest('button[data-feature]');
+  if (button) toggleFeature(button.dataset.feature, !button.dataset.on);
+});
+// A name inside an inline onclick ended the attribute at its first quote, so these buttons did nothing (2026-12-06).
+document.getElementById('opt-tools').addEventListener('click', (ev) => {
+  const button = ev.target.closest('button[data-tool]');
+  if (button) toggleTool(button.dataset.tool, !button.dataset.on);
+});
 const es = new EventSource('/events?token=' + encodeURIComponent(TOKEN));
 es.onmessage = (ev) => { try { render(JSON.parse(ev.data)); } catch {} };
 </script>

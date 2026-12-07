@@ -154,7 +154,10 @@ export function readModelUsage(entries) {
     const data = entry.data && typeof entry.data === "object" ? entry.data : {};
     const toolCallId = typeof data.toolCallId === "string" ? data.toolCallId : null;
     if (data.kind === "tool" && toolCallId) {
-      tools.set(toolCallId, { toolName: String(data.toolName), calls: Number.isSafeInteger(data.calls) ? data.calls : -1 });
+      tools.set(toolCallId, {
+        toolName: String(data.toolName),
+        calls: Number.isSafeInteger(data.calls) ? data.calls : -1,
+      });
       continue;
     }
     if ((data.kind !== "started" && data.kind !== "call") || typeof data.call !== "string") continue;
@@ -186,6 +189,9 @@ export function readSession(path) {
       modelUsage: { calls: [], tools: {} },
       contract: null,
       health: null,
+      quality: readQuality([]),
+      profile: null,
+      signoff: null,
     };
   const { entries } = jsonLines(path);
   let finalText = "";
@@ -208,7 +214,125 @@ export function readSession(path) {
     ).length,
     modelUsage: readModelUsage(entries),
     ...readContractAndHealth(entries),
+    quality: readQuality(entries),
+    profile: readProfile(entries),
+    signoff: readSignoffFollowUp(entries),
   };
+}
+
+/**
+ * What the worker did with its sign-off reviews, from the transcript: each verdict a `delegate` result opened with,
+ * in order, and whether any `edit` or `write` call followed the first FAIL. Null when no result carried a verdict.
+ * A worker that changes nothing after a FAIL has not acted on the blockers (the quality smoke run of 2026-12-06:
+ * 4 of 4 Standard sessions; pi-daddy's `fixfirst` feature is aimed at it).
+ */
+export function readSignoffFollowUp(entries) {
+  const verdicts = [];
+  let firstFail = -1;
+  let changedAfterFirstFail = false;
+  for (const entry of entries) {
+    const message = entry?.type === "message" ? entry.message : null;
+    if (!message || !Array.isArray(message.content)) continue;
+    if (message.role === "toolResult" && message.toolName === "delegate") {
+      const verdict = /^\s*VERDICT:\s*(PASS|FAIL|UNVERIFIED)\b/.exec(textOf(message))?.[1];
+      if (!verdict) continue;
+      if (verdict === "FAIL" && firstFail < 0) firstFail = verdicts.length;
+      verdicts.push(verdict);
+    } else if (message.role === "assistant" && firstFail >= 0) {
+      if (message.content.some((part) => part?.type === "toolCall" && (part.name === "edit" || part.name === "write")))
+        changedAfterFirstFail = true;
+    }
+  }
+  if (!verdicts.length) return null;
+  return { verdicts, changedAfterFirstFail: firstFail < 0 ? null : changedAfterFirstFail };
+}
+
+/**
+ * The decision model's reading of the request, as pi-daddy's `profile` feature records it beside what the harness
+ * did (one `pi-daddy-request-profile` entry per request; the last one is kept). It steers nothing. Anything
+ * malformed becomes null, an empty list or zero; an unknown harness action reads as "settled". Null when the
+ * session has no such entry.
+ */
+const PROFILE_KINDS = ["change", "answer", "review", "plan", "abstain"];
+const PROFILE_SIZES = ["small", "medium", "large", "abstain"];
+const PROFILE_REPLIES = ["finished", "partial", "question", "announcement", "abstain"];
+const PROFILE_HARNESS = ["sent-on", "continued", "settled"];
+export function readProfile(entries) {
+  let data = null;
+  for (const entry of entries)
+    if (
+      entry?.type === "custom" &&
+      entry.customType === "pi-daddy-request-profile" &&
+      entry.data &&
+      typeof entry.data === "object"
+    )
+      data = entry.data;
+  if (!data) return null;
+  const probability = (value) => (finite(value) && value >= 0 && value <= 1 ? value : null);
+  const oneOf = (list, value) => (list.includes(value) ? value : null);
+  const natural = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+  const milliseconds = (value) => (finite(value) && value >= 0 ? value : null);
+  const facts = data.facts && typeof data.facts === "object" ? data.facts : {};
+  const ms = data.ms && typeof data.ms === "object" ? data.ms : {};
+  return {
+    v: 1,
+    model: typeof data.model === "string" && data.model ? data.model : null,
+    threshold: probability(data.threshold),
+    kind: oneOf(PROFILE_KINDS, data.kind),
+    size: oneOf(PROFILE_SIZES, data.size),
+    clauses: Array.isArray(data.clauses) ? data.clauses.map(probability) : [],
+    boundaries: (Array.isArray(data.boundaries) ? data.boundaries : []).map((boundary) => ({
+      reply: oneOf(PROFILE_REPLIES, boundary?.reply),
+      review: probability(boundary?.review),
+      harness: PROFILE_HARNESS.includes(boundary?.harness) ? boundary.harness : "settled",
+    })),
+    facts: {
+      edits: natural(facts.edits),
+      runs: natural(facts.runs),
+      statedSize: oneOf(["small", "medium", "large"], facts.statedSize),
+      clauseCount: natural(facts.clauseCount),
+    },
+    unavailable: Array.isArray(data.unavailable) ? data.unavailable.filter((name) => typeof name === "string") : [],
+    ms: { opening: milliseconds(ms.opening), clauses: milliseconds(ms.clauses), boundary: milliseconds(ms.boundary) },
+  };
+}
+
+/**
+ * What pi-daddy's quality features left in the session (extensions/quality.ts, decision of 2026-12-06): how often a
+ * request was held for the requirements check, whether a workspace brief and planning advice were given, how many
+ * tool results carry an edit-check note, and the last recorded acceptance run. All zero or null when none was on.
+ */
+export const QUALITY_MARKS = {
+  brief: "=== WORKSPACE (",
+  oracle: "Planning check of the request's requirements",
+  editNote: "[pi-daddy edit check]",
+};
+export function readQuality(entries) {
+  const quality = { requirementsChecks: 0, brief: false, oracle: false, editNotes: 0, acceptance: null };
+  for (const entry of entries) {
+    if (entry?.type === "custom_message" && entry.customType === "pi-daddy-requirements-check")
+      quality.requirementsChecks++;
+    if (entry?.type === "custom_message" && entry.customType === "pi-daddy-request-brief") {
+      const text = typeof entry.content === "string" ? entry.content : "";
+      if (text.includes(QUALITY_MARKS.brief)) quality.brief = true;
+      if (text.includes(QUALITY_MARKS.oracle)) quality.oracle = true;
+    }
+    if (entry?.type === "message" && entry.message?.role === "toolResult")
+      if (textOf(entry.message).includes(QUALITY_MARKS.editNote)) quality.editNotes++;
+    if (entry?.type === "custom" && entry.customType === "pi-daddy-acceptance" && entry.data) {
+      const number = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+      quality.acceptance = {
+        ran: entry.data.ran === true,
+        intact: entry.data.intact !== false,
+        broken: typeof entry.data.broken === "string",
+        checks: number(entry.data.checks),
+        passed: number(entry.data.passed),
+        failed: number(entry.data.failed),
+        skipped: number(entry.data.skipped),
+      };
+    }
+  }
+  return quality;
 }
 
 /**
@@ -222,7 +346,11 @@ export function readContractAndHealth(entries) {
   for (const entry of entries) {
     if (entry?.type !== "custom" || !entry.data || typeof entry.data !== "object") continue;
     if (entry.customType === "pi-daddy-contract" && Array.isArray(entry.data.lines))
-      contract = { source: String(entry.data.source), version: Number(entry.data.version), lines: entry.data.lines.length };
+      contract = {
+        source: String(entry.data.source),
+        version: Number(entry.data.version),
+        lines: entry.data.lines.length,
+      };
     if (entry.customType === "pi-daddy-request-health")
       health = {
         flags: Array.isArray(entry.data.flags) ? entry.data.flags.map(String) : [],

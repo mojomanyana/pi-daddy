@@ -78,6 +78,8 @@ export interface EcosystemConfig {
   modelFallbacks?: EcosystemModelFallbacks;
   delegation?: EcosystemDelegationConfig;
   dashboard?: { autoStart?: boolean; autoSplit?: boolean };
+  /** Features turned on in the dashboard's settings (extensions/features.ts); PI_DADDY_FEATURES overrides it. */
+  features?: string[];
   escalation?: { auto?: boolean };
   harvest?: EcosystemHarvestConfig;
   scout?: { directUrls?: boolean; model?: string; thinking?: string };
@@ -136,6 +138,8 @@ export function readEcosystemConfig(env: NodeJS.ProcessEnv = process.env): Ecosy
   }
   if (record(parsed.bookie) && "autoSyncReviews" in parsed.bookie && typeof parsed.bookie.autoSyncReviews !== "boolean")
     throw Error(`Expected a boolean for bookie.autoSyncReviews in ${file}.`);
+  if ("features" in parsed && !(Array.isArray(parsed.features) && parsed.features.every((f) => typeof f === "string")))
+    throw Error(`Expected a list of feature names for features in ${file}.`);
   if ("autoOnStartup" in parsed && typeof parsed.autoOnStartup !== "boolean")
     throw Error(`Expected a boolean for autoOnStartup in ${file}.`);
   if (record(parsed.bookie) && "workspaceMemory" in parsed.bookie && typeof parsed.bookie.workspaceMemory !== "boolean")

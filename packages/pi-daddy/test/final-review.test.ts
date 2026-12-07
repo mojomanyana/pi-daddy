@@ -24,7 +24,7 @@ import {
   signoffPassed,
   startIndependentReview,
 } from "../extensions/final-review.ts";
-import { signoffCallInstruction } from "../extensions/review-records.ts";
+import { SIGNOFF_BLOCKERS_SHOWN, signoffCallInstruction, signoffFixFirst } from "../extensions/review-records.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import type { DelegationOutcome } from "../extensions/execute-child.ts";
 import { reviewCandidateBase } from "../extensions/review-candidate.ts";
@@ -579,6 +579,45 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
     assert.match(content, /delegate with agent "review" and a task, and no other argument\. Do not pass tools,/);
     assert.doesNotMatch(content, /read-only tools|including "read"|workspace override/);
   }
+});
+
+// Breaks if the fix-first wording (feature `fixfirst`, decision 2026-12-06) stops telling the worker to fix a reported
+// blocker before the review is called again, drops the reviewer's own words from the hold, tells it to make the
+// call "now" after a FAIL, keeps "instead of fixing" where a small model read it as "fix nothing", or changes any
+// hold while the feature is not named. In the smoke run of 2026-12-06 all four Standard sessions with a FAIL
+// sign-off changed nothing and settled BLOCKED: "Per your instruction, I did not change the code".
+test("with fixfirst named, a FAIL sign-off is answered by a hold that says to fix the blockers first", async (t) => {
+  const saved = process.env.PI_DADDY_FEATURES;
+  t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
+  const verdict = "VERDICT: FAIL\n\nBLOCKERS\n- `app:9` accepts a ring that touches itself";
+  const holds = async (features: string | undefined) => {
+    process.env.PI_DADDY_FEATURES = features ?? "";
+    const request = await heldRequest();
+    const first = contentOf(settleReviewedRequest(request.session, boundary));
+    await request.call("c1", { paths: ["app", "lib"], verdict });
+    return { first, fix: contentOf(settleReviewedRequest(request.session, boundary)) };
+  };
+  const off = await holds(undefined);
+  assert.match(off.fix, /blockers\. Make this call now, once: delegate/);
+  assert.match(off.fix, /instead of fixing the notes/);
+  assert.doesNotMatch(off.first + off.fix, /Fix each blocker|do not stop there/);
+
+  const on = await holds("fixfirst");
+  assert.match(
+    on.fix,
+    /reported blockers\. The review said:\nVERDICT: FAIL\n\nBLOCKERS\n- `app:9` accepts a ring that touches itself\nFix each blocker in the code now and run the command that shows it fixed; do not call the review again before you have\./,
+  );
+  assert.match(on.fix, /contest once instead of fixing it\. Then make this call, once: delegate with agent "review"/);
+  assert.doesNotMatch(on.fix, /Make this call now/);
+  assert.match(on.first, /Make this call now, once: delegate/, "the first review is still called at once");
+  assert.match(on.first, /VERDICT: PASS\. If the review answers VERDICT: FAIL, do not stop there/);
+  for (const content of [on.first, on.fix]) {
+    assert.match(content, /Blockers are to be fixed; notes are not: report the reviews' notes/);
+    assert.doesNotMatch(content, /instead of fixing the notes/);
+  }
+  // A long review is cut, and the budget is unchanged: the hold only words what the worker does before the check.
+  assert.ok(signoffFixFirst("x".repeat(5000)).length < SIGNOFF_BLOCKERS_SHOWN + 400);
+  assert.match(on.fix, /At most 2 sign-off reviews run in this request/);
 });
 
 // Breaks if a complete UNVERIFIED goes back to counting as no verdict, if the round it asks for stops adding a sign-off

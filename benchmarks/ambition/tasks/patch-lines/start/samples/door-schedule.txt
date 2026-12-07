@@ -1,0 +1,5 @@
+DOOR SCHEDULE
+D1  36x80  solid core  entry
+D2  32x80  hollow core  bath
+D3  30x80  hollow core  closet
+D4  72x80  slider  patio

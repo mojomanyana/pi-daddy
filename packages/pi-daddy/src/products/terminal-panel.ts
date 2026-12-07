@@ -259,6 +259,12 @@ export function renderTerminalPanel(
       heading("Optional tools"),
       "[o] Choose a tool to toggle",
       ...state.optionalTools.map((name) => `  ${state.activeTools.includes(name) ? "[x]" : "[ ]"} ${name}`),
+      "",
+      heading("Quality features"),
+      state.features?.source === "environment"
+        ? "Set by PI_DADDY_FEATURES for this session"
+        : "[u] Choose a feature to toggle (next request)",
+      ...(state.features?.items ?? []).map((f) => `  ${f.on ? "[x]" : "[ ]"} ${f.name}  ${f.note}`),
     );
   }
   const footer = [
@@ -318,6 +324,7 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
       "[c] Decision classifier   [e] Model tiers",
       "[m] Work mode   [a] Automatic approvals",
       "[t] Agent thinking   [o] Optional tools",
+      "[u] Quality features",
       "[?] or Esc  Return   [q] Quit",
     ];
     const screen = showHelp
@@ -517,6 +524,22 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
               return;
             }
             await post("/api/config", { toggleTool: { name, enabled: !state.activeTools.includes(name) } });
+          });
+        } else if (key === "u" && state?.features?.items.length) {
+          const options = [...state.features.items];
+          void askLine(
+            options.map((f, i) => `${i + 1}. ${f.name} (${f.on ? "on" : "off"})  ${f.note}`).join("\n") +
+              "\nChoose a feature number, a for all on (except profile), n for all off; Enter cancels",
+          ).then(async (answer) => {
+            const feature = options[Number(answer) - 1];
+            if (answer === "a" || answer === "n")
+              return post("/api/config", { toggleFeature: { name: "all", enabled: answer === "a" } });
+            if (!/^\d+$/.test(answer) || !feature) {
+              notice = answer ? "Choose a listed feature number, a or n." : "Cancelled.";
+              draw();
+              return;
+            }
+            await post("/api/config", { toggleFeature: { name: feature.name, enabled: !feature.on } });
           });
         } else if (key === "e" && state) {
           editingClassifier = true;

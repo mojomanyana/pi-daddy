@@ -17,7 +17,7 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   credential is read. Its numbers are synthetic.
 
   --live                 run real Pi sessions (spends tokens; reads your Pi credentials for the provider of --model,
-                         and of --strong-model when given)
+                         of --strong-model and of --decision-model when given)
   --plan                 print what would run and stop, starting nothing and reading nothing
   --tasks a,b            only these tasks (default: all)
   --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (default: all; combines with --tasks)
@@ -31,6 +31,9 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --thinking LEVEL       default $PI_BENCH_THINKING or ${DEFAULT_THINKING}
   --strong-model PROVIDER/ID  the model pi-daddy's reviews run on in the -strong-review arms (the automatic cold
                          review and the governed review child); the session and everything else stay on --model
+  --decision-model PROVIDER/ID  the decision model pi-daddy's request profile asks in the -profile arm (it reads each
+                         request and each reply; its reading is recorded and steers nothing); the session stays on
+                         --model. openrouter-direct/... reads OPENROUTER_API_KEY from the environment
   --timeout-sec N        time limit for one session, the same for every arm (default ${DEFAULT_TIMEOUT_SEC})
   --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
@@ -64,6 +67,7 @@ export function parseArguments(argv, env = {}) {
     model: env.PI_BENCH_MODEL || DEFAULT_MODEL,
     thinking: env.PI_BENCH_THINKING || DEFAULT_THINKING,
     strongModel: null,
+    decisionModel: null,
     timeoutSec: DEFAULT_TIMEOUT_SEC,
     ecosystem: "checkout",
     allowOauthCopy: false,
@@ -92,6 +96,7 @@ export function parseArguments(argv, env = {}) {
     "--model": (v) => (options.model = v),
     "--thinking": (v) => (options.thinking = v),
     "--strong-model": (v) => (options.strongModel = v),
+    "--decision-model": (v) => (options.decisionModel = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
@@ -112,6 +117,7 @@ export function parseArguments(argv, env = {}) {
     if (options.strongModel === options.model)
       throw new Error("--strong-model must name a different model than --model");
   }
+  if (options.decisionModel !== null) splitModel(options.decisionModel, "--decision-model");
   if (!THINKING_LEVELS.includes(options.thinking))
     throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(", ")}`);
   if (!["checkout", "released"].includes(options.ecosystem))

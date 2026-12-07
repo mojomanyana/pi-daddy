@@ -6,9 +6,13 @@ import { test } from "node:test";
 import {
   createEventReader,
   MODEL_USAGE_ENTRY,
+  QUALITY_MARKS,
   readLedger,
   readContractAndHealth,
+  readProfile,
+  readQuality,
   readSession,
+  readSignoffFollowUp,
   readUsage,
   sessionOutcome,
   sessionUsage,
@@ -258,7 +262,14 @@ test("automatic reviews that gave no verdict are counted from the session file",
 test("model calls pi-daddy makes itself are added, and only fully recorded ones make a known total", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ambition-observe-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const usage = (tokens, cost) => ({ input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: tokens, cost: { total: cost } });
+  const usage = (tokens, cost) => ({
+    input: tokens,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: tokens,
+    cost: { total: cost },
+  });
   const entry = (data) => ({ type: "custom", customType: MODEL_USAGE_ENTRY, id: "x", data: { v: 1, ...data } });
   const write = (name, entries) => {
     writeFileSync(join(dir, name), entries.map((e) => JSON.stringify(e) + "\n").join(""));
@@ -293,7 +304,13 @@ test("model calls pi-daddy makes itself are added, and only fully recorded ones 
   assert.deepEqual(older.unmetered, ["quick_review"], "no tool entry: an older pi-daddy");
   assert.deepEqual(older.total, { tokens: "unknown", costUsd: "unknown" });
 
-  const unclosed = usageOf(write("unclosed.jsonl", complete.filter((e) => e.data.kind !== "tool")), [review]);
+  const unclosed = usageOf(
+    write(
+      "unclosed.jsonl",
+      complete.filter((e) => e.data.kind !== "tool"),
+    ),
+    [review],
+  );
   assert.deepEqual(unclosed.unmetered, ["quick_review"], "the tool did not finish");
 
   const open = usageOf(write("open.jsonl", complete.slice(0, 4)), [review]);
@@ -313,11 +330,14 @@ test("model calls pi-daddy makes itself are added, and only fully recorded ones 
   assert.deepEqual(partial.total, { tokens: "unknown", costUsd: "unknown" });
   assert.deepEqual(partial.seen, { tokens: 1500, costUsd: 1.5 }, "a stopped candidate's usage is a lower bound");
 
-  const miscounted = [...stopped.slice(0, 2), entry({ kind: "tool", toolName: "delegate_tournament", toolCallId: "t2", calls: 2 })];
+  const miscounted = [
+    ...stopped.slice(0, 2),
+    entry({ kind: "tool", toolName: "delegate_tournament", toolCallId: "t2", calls: 2 }),
+  ];
   assert.ok(
-    usageOf(write("miscounted.jsonl", miscounted), [{ toolName: "delegate_tournament", toolCallId: "t2" }]).unmetered.includes(
-      "delegate_tournament",
-    ),
+    usageOf(write("miscounted.jsonl", miscounted), [
+      { toolName: "delegate_tournament", toolCallId: "t2" },
+    ]).unmetered.includes("delegate_tournament"),
     "the tool made a call that is not recorded",
   );
 });
@@ -329,7 +349,14 @@ test("model calls pi-daddy makes itself are added, and only fully recorded ones 
 test("a session on two models is costed record by record, and each independent check keeps its model", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ambition-two-models-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const usage = (tokens, cost) => ({ input: tokens, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: tokens, cost: { total: cost } });
+  const usage = (tokens, cost) => ({
+    input: tokens,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: tokens,
+    cost: { total: cost },
+  });
   const reader = createEventReader();
   // The session's own turns on the cheap model: 1,000 tokens for 2^-10 dollars each (binary fractions add exactly).
   for (let turn = 0; turn < 3; turn++) {
@@ -348,7 +375,13 @@ test("a session on two models is costed record by record, and each independent c
   const child = (executionId, agent, modelId, used) =>
     body({ event: "capability_decision", executionId, agentType: agent }) +
     body({ event: "child_lifecycle", executionId, state: "running" }) +
-    body({ event: "child_lifecycle", executionId, state: "completed", resolvedModel: { provider: "p", modelId }, usage: used });
+    body({
+      event: "child_lifecycle",
+      executionId,
+      state: "completed",
+      resolvedModel: { provider: "p", modelId },
+      usage: used,
+    });
   const ledgerOf = (name, strongChildUsage) => {
     // The sign-off review on the strong model (the same 1,000 tokens cost 64 times as much there), and a builder
     // that stayed on the cheap one.
@@ -419,7 +452,11 @@ test("a session on two models is costed record by record, and each independent c
 test("the request's contract and health line are read from the session file, the last of each", () => {
   const entries = [
     { type: "custom", customType: "pi-daddy-contract", data: { v: 1, source: "worker", version: 1, lines: ["a"] } },
-    { type: "custom", customType: "pi-daddy-contract", data: { v: 1, source: "worker", version: 2, lines: ["a", "b"] } },
+    {
+      type: "custom",
+      customType: "pi-daddy-contract",
+      data: { v: 1, source: "worker", version: 2, lines: ["a", "b"] },
+    },
     {
       type: "custom",
       customType: "pi-daddy-request-health",
@@ -431,4 +468,164 @@ test("the request's contract and health line are read from the session file, the
     health: { flags: ["the delivery settled BLOCKED"], contract: { lines: 2, judged: false }, line: "3 model calls" },
   });
   assert.deepEqual(readContractAndHealth([]), { contract: null, health: null });
+});
+
+// Breaks if a quality feature's trace in the session (pi-daddy's decision of 2026-12-06) stops being read: the hold
+// for the requirements check, the brief and the planning advice in the opening message, an edit-check note in a
+// tool result, or the last acceptance record. Also if pi-daddy rewords a text this reader looks for.
+test("the quality features' traces are read from the session file", () => {
+  const custom = (customType, content) => ({ type: "custom_message", customType, content, display: false });
+  const acceptance = (data) => ({ type: "custom", customType: "pi-daddy-acceptance", data });
+  const entries = [
+    custom(
+      "pi-daddy-request-brief",
+      `${QUALITY_MARKS.brief}as found) ===\nFiles (2): a, b\n\n${QUALITY_MARKS.oracle} (advice):`,
+    ),
+    {
+      type: "message",
+      message: {
+        role: "toolResult",
+        content: [{ type: "text", text: `ok\n${QUALITY_MARKS.editNote} \`node --check a.js\` failed` }],
+      },
+    },
+    { type: "message", message: { role: "assistant", content: [{ type: "text", text: QUALITY_MARKS.editNote }] } },
+    custom("pi-daddy-requirements-check", "REQUIREMENTS CHECK"),
+    acceptance({ v: 1, ran: true, intact: true, checks: 6, passed: 2, failed: 4, skipped: 0 }),
+    custom("pi-daddy-requirements-check", "The acceptance tests failed 1 check(s):"),
+    acceptance({ v: 1, ran: true, intact: true, broken: "no summary", checks: 6, passed: 5, failed: 1, skipped: -1 }),
+  ];
+  assert.deepEqual(readQuality(entries), {
+    requirementsChecks: 2,
+    brief: true,
+    oracle: true,
+    editNotes: 1,
+    acceptance: { ran: true, intact: true, broken: true, checks: 6, passed: 5, failed: 1, skipped: 0 },
+  });
+  assert.deepEqual(readQuality([custom("pi-daddy-request-brief", "nothing known")]), {
+    requirementsChecks: 0,
+    brief: false,
+    oracle: false,
+    editNotes: 0,
+    acceptance: null,
+  });
+  const source = (file) => readFileSync(join(REPOSITORY_ROOT, "packages/pi-daddy", file), "utf8");
+  assert.ok(source("extensions/workspace-brief.ts").includes(`"${QUALITY_MARKS.brief}`));
+  assert.ok(source("src/kernel/oracle.ts").includes(`"${QUALITY_MARKS.oracle}`));
+  assert.ok(source("extensions/edit-check.ts").includes(`\`${QUALITY_MARKS.editNote}`));
+  for (const name of ["pi-daddy-request-brief", "pi-daddy-requirements-check"])
+    assert.ok(source("extensions/quality.ts").includes(`"${name}"`), name);
+  assert.ok(source("extensions/request-health.ts").includes('"pi-daddy-acceptance"'));
+  // The request profile's entry (readProfile) is named the same in pi-daddy.
+  assert.ok(source("extensions/request-profile.ts").includes('"pi-daddy-request-profile"'));
+});
+
+// Breaks if readProfile stops keeping the last request's profile (a session has one entry per request), lets a
+// malformed field through (a probability outside 0..1 would skew the report's medians), reads an unknown harness
+// action as anything but "settled", keeps fields pi-daddy did not define, or returns a record for a session
+// without one (readSession must say null, not an empty profile).
+test("the request profile keeps the last entry and normalises what is malformed", () => {
+  const entry = (data) => ({ type: "custom", customType: "pi-daddy-request-profile", data });
+  assert.equal(readProfile([]), null);
+  assert.equal(readProfile([{ type: "custom", customType: "pi-daddy-request-health", data: {} }]), null);
+  const good = {
+    v: 1,
+    model: "openrouter-direct/typesafe/jev-1.14",
+    threshold: 0.6,
+    kind: "change",
+    size: "medium",
+    clauses: [0.9, null, 0.1],
+    boundaries: [{ reply: "finished", review: 0.7, harness: "sent-on" }],
+    facts: { edits: 3, runs: 2, statedSize: "small", clauseCount: 3 },
+    unavailable: ["boundary"],
+    ms: { opening: 120, clauses: 80, boundary: null },
+  };
+  assert.deepEqual(readProfile([entry({ ...good, kind: "answer" }), entry(good)]), good);
+  assert.deepEqual(
+    readProfile([
+      entry({
+        model: "",
+        threshold: 2,
+        kind: "poem",
+        size: "huge",
+        clauses: [0.5, 1.5, "x", -0.1, 0],
+        boundaries: [
+          { reply: "chatting", review: Number.NaN, harness: "gave-up", extra: true },
+          { reply: "partial", review: 1, harness: "continued" },
+          null,
+        ],
+        facts: { edits: -1, runs: 1.5, statedSize: "huge", clauseCount: "3" },
+        unavailable: ["opening", 7],
+        ms: { opening: -5, clauses: "fast" },
+        surprise: true,
+      }),
+    ]),
+    {
+      v: 1,
+      model: null,
+      threshold: null,
+      kind: null,
+      size: null,
+      clauses: [0.5, null, null, null, 0],
+      boundaries: [
+        { reply: null, review: null, harness: "settled" },
+        { reply: "partial", review: 1, harness: "continued" },
+        { reply: null, review: null, harness: "settled" },
+      ],
+      facts: { edits: 0, runs: 0, statedSize: null, clauseCount: 0 },
+      unavailable: ["opening"],
+      ms: { opening: null, clauses: null, boundary: null },
+    },
+  );
+  assert.deepEqual(readProfile([entry("not an object")]), null);
+  assert.deepEqual(readProfile([entry({})]).boundaries, []);
+  const dir = mkdtempSync(join(tmpdir(), "ambition-profile-"));
+  try {
+    const path = join(dir, "session.jsonl");
+    writeFileSync(path, [{ type: "session" }, entry(good)].map((line) => JSON.stringify(line) + "\n").join(""));
+    assert.deepEqual(readSession(path).profile, good);
+    writeFileSync(path, JSON.stringify({ type: "session" }) + "\n");
+    assert.equal(readSession(path).profile, null);
+    assert.equal(readSession(join(dir, "missing.jsonl")).profile, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Breaks if the transcript stops being read for what the worker did after a FAIL sign-off: a verdict taken from a
+// tool other than delegate or from the middle of a result, an edit before the first FAIL counted as acting on it,
+// or a session with no verdict reported as having one. The quality smoke run of 2026-12-06 had four sessions
+// that changed nothing after a FAIL; the report's table of that comes from here.
+test("the sign-off verdicts and whether a file changed after the first FAIL are read from the transcript", () => {
+  const calls = (...names) => ({
+    type: "message",
+    message: { role: "assistant", content: names.map((name) => ({ type: "toolCall", name, arguments: {} })) },
+  });
+  const result = (toolName, text) => ({
+    type: "message",
+    message: { role: "toolResult", toolName, content: [{ type: "text", text }] },
+  });
+  const fail = result("delegate", "VERDICT: FAIL\n\nBLOCKERS\n- app:9 touches itself");
+  assert.deepEqual(readSignoffFollowUp([calls("write", "bash"), calls("delegate"), fail, calls("delegate"), fail]), {
+    verdicts: ["FAIL", "FAIL"],
+    changedAfterFirstFail: false,
+  });
+  assert.deepEqual(
+    readSignoffFollowUp([
+      calls("write"),
+      fail,
+      calls("bash", "edit"),
+      result("delegate", " VERDICT: PASS\nNOTES: none"),
+    ]),
+    { verdicts: ["FAIL", "PASS"], changedAfterFirstFail: true },
+  );
+  assert.deepEqual(readSignoffFollowUp([calls("edit"), result("delegate", "VERDICT: UNVERIFIED"), calls("write")]), {
+    verdicts: ["UNVERIFIED"],
+    changedAfterFirstFail: null,
+  });
+  // Not a sign-off: another tool's text, a delegate result that only mentions a verdict, and no review at all.
+  assert.equal(
+    readSignoffFollowUp([result("bash", "VERDICT: FAIL"), result("delegate", "The child said VERDICT: FAIL")]),
+    null,
+  );
+  assert.equal(readSignoffFollowUp([]), null);
 });

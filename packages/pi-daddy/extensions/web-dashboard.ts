@@ -19,7 +19,13 @@ import {
   type WebDashboardTask,
 } from "../src/products/web-dashboard.ts";
 import { PanelServerLifecycle } from "../src/products/panel-server-lifecycle.ts";
-import { formatPanelCommand, openInBrowser, openTerminalSplit } from "../src/products/terminal-split.ts";
+import { featureStates, setFeature } from "./features.ts";
+import {
+  openInBrowser,
+  openTerminalSplit,
+  panelFallbackText,
+  splitOpenedText,
+} from "../src/products/terminal-split.ts";
 import {
   classifyHarvestCandidate,
   createTurnHarvestTracker,
@@ -132,6 +138,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       autoEnabled: effectiveAuto,
       activeTools,
       optionalTools: OPTIONAL_TOOLS,
+      features: featureStates(),
       modelTiers: {
         fast: tierLabel("fast"),
         work: tierLabel("work"),
@@ -205,6 +212,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       throw new Error("Unsupported thinking level");
     if (patch.toggleTool && !(OPTIONAL_TOOLS as readonly string[]).includes(patch.toggleTool.name))
       throw new Error("Unknown toggleable tool");
+    // Saved for every session of this profile; it applies from the next request (extensions/features.ts).
+    if (patch.toggleFeature) record("config", setFeature(patch.toggleFeature.name, patch.toggleFeature.enabled));
     if (patch.modelTiers) {
       const cfg = readEcosystemConfig() ?? {};
       const models = { ...cfg.models };
@@ -640,19 +649,12 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       else if (sub === "split" || sub === "tui") {
         const split = await openTerminalSplit(started.url);
         if (split.ok) {
-          ctx.ui.notify(`Opened terminal side panel (${started.url}).`, "info");
+          ctx.ui.notify(splitOpenedText(split, started.url), "info");
           return;
         }
         splitError = split.error;
       }
-      const shell = process.platform === "win32" ? "PowerShell" : "shell";
-      ctx.ui.notify(
-        `${splitError ? `Terminal auto-split unavailable (${splitError}).\n` : ""}` +
-          `Pi Daddy Side Panel:\n` +
-          `  Browser: ${started.url}\n` +
-          `  Another ${shell}: ${formatPanelCommand(started.url)}`,
-        "info",
-      );
+      ctx.ui.notify(panelFallbackText(started.url, splitError), "info");
     },
   });
 }

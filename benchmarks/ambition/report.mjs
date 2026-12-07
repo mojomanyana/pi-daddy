@@ -56,6 +56,151 @@ export function sessionRow(session) {
     // pi-daddy's records of 2026-12-05: the request's contract and health line. Null when not recorded.
     contract: telemetry.contract ?? null,
     health: telemetry.health ?? null,
+    // pi-daddy's quality features of 2026-12-06, as observe.mjs read them from the session. Null when not recorded.
+    quality: telemetry.quality ?? null,
+    // The decision model's recorded reading of the request (pi-daddy's `profile` feature). Null when not recorded.
+    profile: telemetry.profile ?? null,
+    // The sign-off verdicts in order and whether a file changed after the first FAIL (observe.mjs). Null: no verdict.
+    signoff: telemetry.signoff ?? null,
+  };
+}
+
+/**
+ * What an arm's workers did after a sign-off review answered FAIL: how many sessions had a FAIL as their first
+ * verdict or later, in how many of those a file was changed afterwards, and the verifier's verdict on each group.
+ * A FAIL that is followed by no change cannot have been acted on.
+ */
+function signoffSummary(rows) {
+  const failed = rows.filter((row) => row.signoff?.changedAfterFirstFail !== null && row.signoff !== null);
+  const group = (changed) => {
+    const mine = failed.filter((row) => row.signoff.changedAfterFirstFail === changed);
+    return {
+      sessions: mine.length,
+      pass: mine.filter((row) => row.status === "pass").length,
+      fail: mine.filter((row) => row.status === "fail").length,
+    };
+  };
+  return {
+    reviewed: rows.filter((row) => row.signoff).length,
+    withFail: failed.length,
+    changedAfter: group(true),
+    unchangedAfter: group(false),
+  };
+}
+
+/**
+ * The quality features over an arm's sessions. The acceptance tests are set against the verifier: a session whose
+ * tests all passed and whose delivery the verifier failed had tests too weak to catch it; one whose tests failed and
+ * whose delivery the verifier passed had a wrong test or a requirement the verifier does not check, and is to be
+ * read by hand. A run counts when the worker ran the unchanged file and it reached its summary line.
+ */
+function qualitySummary(rows) {
+  const recorded = rows.filter((row) => row.quality);
+  const written = recorded.filter((row) => row.quality.acceptance);
+  const ran = written.filter(
+    ({ quality: { acceptance } }) => acceptance.ran && acceptance.intact && !acceptance.broken,
+  );
+  const green = ran.filter((row) => row.quality.acceptance.failed === 0);
+  const red = ran.filter((row) => row.quality.acceptance.failed > 0);
+  const against = (list) => ({
+    pass: list.filter((row) => row.status === "pass").length,
+    fail: list.filter((row) => row.status === "fail").length,
+  });
+  const sum = (list, field) => list.reduce((total, row) => total + row.quality.acceptance[field], 0);
+  return {
+    sessions: recorded.length,
+    held: recorded.filter((row) => row.quality.requirementsChecks > 0).length,
+    briefed: recorded.filter((row) => row.quality.brief).length,
+    advised: recorded.filter((row) => row.quality.oracle).length,
+    editNotes: recorded.reduce((total, row) => total + row.quality.editNotes, 0),
+    testsWritten: written.length,
+    testsRan: ran.length,
+    checksPassed: sum(ran, "passed"),
+    checksRun: sum(ran, "passed") + sum(ran, "failed"),
+    testsGreen: against(green),
+    testsRed: against(red),
+  };
+}
+
+/**
+ * The decision model's recorded reading over an arm's sessions (observe.mjs, readProfile). It steered nothing, so
+ * this describes what it said, set against what the harness did and against the verifier.
+ *   kind, sizeByTier   counts of what it predicted; sizeByTier by the tier of the session's task
+ *   boundaries         its reading of each reply against what the harness did after it
+ *   reviewNeeded       the last boundary with a review probability of each session, split by verifier status:
+ *                      how many, the median probability, and how many reached the session's threshold (0.5 if none)
+ *   clauses            probabilities judged, and those below the threshold (background, not a requirement)
+ */
+const PROFILE_KINDS = ["change", "answer", "review", "plan", "abstain"];
+const PROFILE_SIZES = ["small", "medium", "large", "abstain"];
+const PROFILE_REPLIES = ["finished", "partial", "question", "announcement", "abstain"];
+const PROFILE_HARNESS = ["sent-on", "continued", "settled"];
+export function profileSummary(rows, tasks = []) {
+  const profiled = rows.filter((row) => row.profile);
+  const tally = (names, values) => {
+    const counts = Object.fromEntries([...names, "none"].map((name) => [name, 0]));
+    for (const value of values) counts[value ?? "none"]++;
+    return counts;
+  };
+  const unavailable = {};
+  for (const row of profiled)
+    for (const name of row.profile.unavailable) unavailable[name] = (unavailable[name] ?? 0) + 1;
+  const tierOf = Object.fromEntries(tasks.map((task) => [task.id, task.tier]));
+  const sizeByTier = {};
+  for (const tier of TASK_TIERS) {
+    const inTier = profiled.filter((row) => tierOf[row.task] === tier);
+    if (inTier.length)
+      sizeByTier[tier] = tally(
+        PROFILE_SIZES,
+        inTier.map((row) => row.profile.size),
+      );
+  }
+  const sized = profiled.filter(
+    (row) => PROFILE_SIZES.slice(0, 3).includes(row.profile.size) && row.profile.facts.statedSize,
+  );
+  const boundaries = {};
+  for (const reply of [...PROFILE_REPLIES, "none"])
+    boundaries[reply] = Object.fromEntries(PROFILE_HARNESS.map((action) => [action, 0]));
+  for (const row of profiled)
+    for (const boundary of row.profile.boundaries) boundaries[boundary.reply ?? "none"][boundary.harness]++;
+  const review = (status) => {
+    const last = profiled
+      .filter((row) => row.status === status)
+      .flatMap((row) => {
+        const asked = row.profile.boundaries.filter((boundary) => boundary.review !== null).at(-1);
+        return asked ? [{ review: asked.review, threshold: row.profile.threshold ?? 0.5 }] : [];
+      });
+    return {
+      n: last.length,
+      median: median(last.map((entry) => entry.review)),
+      flagged: last.filter((entry) => entry.review >= entry.threshold).length,
+    };
+  };
+  const judged = profiled.flatMap((row) =>
+    row.profile.clauses.filter((value) => value !== null).map((value) => value < (row.profile.threshold ?? 0.5)),
+  );
+  const times = (field) =>
+    median(profiled.flatMap((row) => (row.profile.ms[field] === null ? [] : [row.profile.ms[field]])));
+  return {
+    sessions: profiled.length,
+    answered: profiled.filter((row) => row.profile.model !== null && row.profile.unavailable.length === 0).length,
+    unavailable: {
+      sessions: profiled.filter((row) => row.profile.unavailable.length > 0).length,
+      byName: unavailable,
+    },
+    kind: tally(
+      PROFILE_KINDS,
+      profiled.map((row) => row.profile.kind),
+    ),
+    sizeByTier,
+    sizeAgreesWithStated: {
+      same: sized.filter((row) => row.profile.size === row.profile.facts.statedSize).length,
+      different: sized.filter((row) => row.profile.size !== row.profile.facts.statedSize).length,
+    },
+    boundaries,
+    reviewNeeded: { pass: review("pass"), fail: review("fail") },
+    clauses: { judged: judged.length, background: judged.filter(Boolean).length },
+    medianMs: { opening: times("opening"), clauses: times("clauses"), boundary: times("boundary") },
   };
 }
 
@@ -113,7 +258,8 @@ function measured(rows, field) {
 function checksByModel(rows, kinds) {
   const counts = {};
   for (const row of rows)
-    for (const review of row.reviews) if (kinds.includes(review.kind)) counts[review.model] = (counts[review.model] ?? 0) + 1;
+    for (const review of row.reviews)
+      if (kinds.includes(review.kind)) counts[review.model] = (counts[review.model] ?? 0) + 1;
   return counts;
 }
 
@@ -195,6 +341,9 @@ export function summariseArm(rows, tasks, reps) {
     usageByModel: usageByModel(scored),
     contract: contractSummary(rows),
     health: healthSummary(rows),
+    quality: qualitySummary(rows),
+    profile: profileSummary(rows, tasks),
+    signoff: signoffSummary(rows),
   };
 }
 
@@ -321,6 +470,7 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
       model: manifest.model,
       thinking: manifest.thinking,
       strongModel: manifest.strongModel ?? null,
+      decisionModel: manifest.decisionModel ?? null,
       strongReviewArms: (manifest.strongReviewArms ?? []).filter((arm) => arms.includes(arm.id)),
       switchArms: (manifest.switchArms ?? []).filter((arm) => arms.includes(arm.id)),
       timeoutSec: manifest.timeoutSec,
@@ -395,7 +545,10 @@ export function renderMarkdown(report) {
     `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.`,
     ...(run.strongModel
       ? [
-          `Strong model: \`${run.strongModel}\`. In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's reviews (the automatic cold review and the governed \`review\` child) are set to run on it; the session and everything else stay on \`${run.model}\`.`,
+          `Strong model: \`${run.strongModel}\`. ` +
+            (strongArms.size
+              ? `In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's reviews (the automatic cold review and the governed \`review\` child) are set to run on it; the session and everything else stay on \`${run.model}\`.`
+              : `No arm of this run reviews on it. An arm whose switch names a planner (\`-tests-strong\`) makes its planning call and writes its acceptance tests on it; sessions and reviews stay on \`${run.model}\`.`),
         ]
       : []),
     `Repetitions: ${run.repetitions}. Baseline: \`${report.baseline}\`. Frozen digest of these tasks: \`${run.tasksDigest.slice(0, 16)}\`. Harness commit: \`${run.harness?.commit ?? UNKNOWN}\`${run.harness?.dirty ? " (with uncommitted changes)" : ""}.`,
@@ -538,6 +691,95 @@ export function renderMarkdown(report) {
             .map(([flag, n]) => `${flag} (${n})`)
             .join("; ");
           return `| \`${arm}\` | ${contract.present} / ${contract.owed} | ${count(contract.medianLines)} | ${contract.linesMet} / ${contract.linesJudged} | ${health.flagged} / ${health.recorded} | ${flags || "none"} |`;
+        }),
+        "",
+      );
+    }
+    if (report.arms.some((arm) => set.arms[arm].signoff?.withFail)) {
+      lines.push(
+        "After a sign-off review answered FAIL (sessions whose transcript shows one): whether the worker changed a file afterwards, and the verifier's verdict on each group. A FAIL followed by no change was not acted on.",
+        "",
+        "| arm | sessions with a sign-off verdict | with a FAIL | changed a file afterwards: sessions (verifier pass, fail) | changed nothing: sessions (verifier pass, fail) |",
+        "| --- | --- | --- | --- | --- |",
+        ...report.arms
+          .filter((arm) => set.arms[arm].signoff?.reviewed)
+          .map((arm) => {
+            const { reviewed, withFail, changedAfter, unchangedAfter } = set.arms[arm].signoff;
+            const cell = (group) => `${group.sessions} (${group.pass}, ${group.fail})`;
+            return `| \`${arm}\` | ${reviewed} | ${withFail} | ${cell(changedAfter)} | ${cell(unchangedAfter)} |`;
+          }),
+        "",
+      );
+    }
+    const used = (arm) => {
+      const quality = set.arms[arm].quality;
+      return quality && quality.held + quality.briefed + quality.advised + quality.editNotes + quality.testsWritten > 0;
+    };
+    if (report.arms.some(used)) {
+      lines.push(
+        "pi-daddy's quality features, as the sessions recorded them (arms that used none are left out). Held: sessions held once for the requirements check. Tests: sessions with an acceptance record, and those where the worker ran the unchanged file to its summary line. The last two columns set those runs against the verifier: all tests passing and the verifier failing means the tests were too weak; a failing test and the verifier passing means a wrong test, or a requirement the verifier does not check, and is to be read by hand.",
+        "",
+        "| arm | held / sessions | briefed | planning advice | edit-check notes | tests ran / written | checks passed / run | tests all passed: verifier pass, fail | a test failed: verifier pass, fail |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ...report.arms.filter(used).map((arm) => {
+          const quality = set.arms[arm].quality;
+          return `| \`${arm}\` | ${quality.held} / ${quality.sessions} | ${quality.briefed} | ${quality.advised} | ${quality.editNotes} | ${quality.testsRan} / ${quality.testsWritten} | ${quality.checksPassed} / ${quality.checksRun} | ${quality.testsGreen.pass}, ${quality.testsGreen.fail} | ${quality.testsRed.pass}, ${quality.testsRed.fail} |`;
+        }),
+        "",
+      );
+    }
+    const profiled = report.arms.filter((arm) => set.arms[arm].profile?.sessions > 0);
+    if (profiled.length) {
+      const profileOf = (arm) => set.arms[arm].profile;
+      const tiers = TASK_TIERS.filter((tier) => profiled.some((arm) => profileOf(arm).sizeByTier[tier]));
+      const sizes = [...PROFILE_SIZES, "none"];
+      const replies = [...PROFILE_REPLIES, "none"];
+      const reviewCell = ({ n, median: middle, flagged }) =>
+        n === 0 ? "none" : `${n}, ${middle.toFixed(2)}, ${flagged}`;
+      lines.push(
+        `The decision model's reading of each request and reply${run.decisionModel ? ` (\`${run.decisionModel}\`)` : ""}, recorded in shadow: it steered nothing, and the harness did what it would have done without it. Unknown values are counted as none.`,
+        "",
+        "| arm | profiled / sessions | answered | sessions with a call unavailable | kind | median ms: opening, clauses, boundary |",
+        "| --- | --- | --- | --- | --- | --- |",
+        ...profiled.map((arm) => {
+          const profile = profileOf(arm);
+          const unavailable = Object.entries(profile.unavailable.byName)
+            .map(([name, n]) => `${name} ${n}`)
+            .join(", ");
+          const kinds = Object.entries(profile.kind)
+            .filter(([, n]) => n > 0)
+            .map(([name, n]) => `${name} ${n}`)
+            .join(", ");
+          return `| \`${arm}\` | ${profile.sessions} / ${set.arms[arm].sessions} | ${profile.answered} | ${profile.unavailable.sessions}${unavailable ? ` (${unavailable})` : ""} | ${kinds || "none"} | ${count(profile.medianMs.opening)}, ${count(profile.medianMs.clauses)}, ${count(profile.medianMs.boundary)} |`;
+        }),
+        "",
+        "Predicted size by the tier of the task (small / medium / large / abstain / none):",
+        "",
+        `| arm | ${tiers.join(" | ")} |`,
+        `| --- | ${tiers.map(() => "---").join(" | ")} |`,
+        ...profiled.map(
+          (arm) =>
+            `| \`${arm}\` | ${tiers.map((tier) => (profileOf(arm).sizeByTier[tier] ? sizes.map((size) => profileOf(arm).sizeByTier[tier][size]).join(" / ") : "")).join(" | ")} |`,
+        ),
+        "",
+        "Predicted reply, then what the harness did after it (sent on / continued / settled):",
+        "",
+        `| arm | ${replies.join(" | ")} |`,
+        `| --- | ${replies.map(() => "---").join(" | ")} |`,
+        ...profiled.map(
+          (arm) =>
+            `| \`${arm}\` | ${replies
+              .map((reply) => PROFILE_HARNESS.map((action) => profileOf(arm).boundaries[reply][action]).join(" / "))
+              .join(" | ")} |`,
+        ),
+        "",
+        "Review needed, as the last reading of each session, against the verifier (sessions, median probability, flagged at or above the threshold); clauses judged, and how many it took for background; and its size against the size the worker stated:",
+        "",
+        "| arm | verifier pass | verifier fail | clauses judged / background | size same / different |",
+        "| --- | --- | --- | --- | --- |",
+        ...profiled.map((arm) => {
+          const profile = profileOf(arm);
+          return `| \`${arm}\` | ${reviewCell(profile.reviewNeeded.pass)} | ${reviewCell(profile.reviewNeeded.fail)} | ${profile.clauses.judged} / ${profile.clauses.background} | ${profile.sizeAgreesWithStated.same} / ${profile.sizeAgreesWithStated.different} |`;
         }),
         "",
       );

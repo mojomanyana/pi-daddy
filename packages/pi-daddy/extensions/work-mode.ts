@@ -7,6 +7,7 @@ import {
   signoffReviewsRun,
 } from "./final-review.ts";
 import { recordRequestHealth, requestHealth } from "./request-health.ts";
+import { qualityGate } from "./quality.ts";
 import {
   beginContract,
   contractAsked,
@@ -643,7 +644,10 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     let decision =
-      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+      sendOnUnstartedPlan(event) ??
+      (await qualityGate(pi, session, event)) ??
+      (await assessBeforeSettle(event, ctx)) ??
+      settleReviewedRequest(session, event);
     // A passing cold review's notes reach the user when the request settles, not while it continues (also when an
     // earlier extension's settle hook continued it).
     if (pendingRemarks && !(decision?.continue ?? event?.continue)) {

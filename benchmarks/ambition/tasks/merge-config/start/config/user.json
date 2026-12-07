@@ -1,0 +1,5 @@
+{
+  "database": { "pool": { "min": 1 } },
+  "logging": { "level": "debug", "targets": ["stdout", "file"] },
+  "features": { "reports": true, "beta": null }
+}

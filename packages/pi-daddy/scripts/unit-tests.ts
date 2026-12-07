@@ -20,6 +20,9 @@ export function runUnitTests(directory = process.cwd()) {
   let failed = false;
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  // Features come from the environment alone in tests, so the developer's own saved settings (the dashboard's
+  // Quality features) cannot turn one on underneath a suite. A test that wants one names it itself.
+  env.PI_DADDY_FEATURES ??= "";
   for (const batch of batches) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) {

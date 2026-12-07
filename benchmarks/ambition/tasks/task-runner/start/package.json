@@ -1,0 +1,7 @@
+{
+  "name": "build-pipeline",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

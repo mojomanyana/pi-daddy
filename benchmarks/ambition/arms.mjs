@@ -43,14 +43,86 @@ export const STRONG_REVIEW_ARMS = [strongReview("standard"), strongReview("ambit
  * arm in the same run (paired by task and repetition in the report). They run only when named in --arms.
  *   ambitious-contract  PI_DADDY_CONTRACT=ask: the worker is asked for a `Done when:` list that both reviews judge.
  *                       Off by default since the 2026-12-05 run (pi-daddy's AGENTS.md); this arm measures it again.
+ *   standard-fix           PI_DADDY_FEATURES=fixfirst: the sign-off hold says to fix the blockers a review
+ *                          reported before the review is called again (pi-daddy's decision of 2026-12-06, after
+ *                          the smoke run in which no Standard session changed anything after a FAIL sign-off).
+ *                          The quality arms below all include it and are measured against this arm, so each
+ *                          shows what its own features add. `ambitious-fix` is the same in balanced Ambitious.
+ *   standard-checks        the same and `editcheck,brief,answer`: a syntax check after each edit, the
+ *                          workspace brief, and the standard final answer (pi-daddy's decision of 2026-12-06).
+ *   standard-ledger        the same and `ledger`: the request's own sentences, checked once before the request
+ *                          ends and judged line by line by the reviews.
+ *   standard-tests         the same and `oracle,acceptance`: one planning call and tests written before the
+ *                          implementation, both on the session's model.
+ *   standard-tests-strong  the same, with the planning call and the tests on the run's `--strong-model`
+ *                          (PI_DADDY_PLANNER_MODEL); the session and the reviews stay on `--model`.
+ *   ambitious-ledger       `standard-ledger`'s features in balanced Ambitious.
+ *   standard-profile       PI_DADDY_FEATURES=profile: a decision model (the run's `--decision-model`,
+ *                          PI_DADDY_PROFILE_MODEL) reads each request and each reply, and its reading is recorded
+ *                          beside what the harness did. It steers nothing.
  */
-const switched = (baseId, suffix, label, env) => {
+const switched = (baseId, suffix, label, env, against = baseId) => {
   const base = ARMS.find((arm) => arm.id === baseId);
-  return { ...base, id: `${base.id}-${suffix}`, label: `${base.label}; ${label}`, env, against: base.id };
+  return { ...base, id: `${base.id}-${suffix}`, label: `${base.label}; ${label}`, env, against };
 };
+const FIX = "fixfirst";
+const FIX_LABEL = "the sign-off hold says to fix reported blockers first";
+const CHECKS = `${FIX},editcheck,brief,answer`;
+const LEDGER = `${CHECKS},ledger`;
+const TESTS = `${LEDGER},oracle,acceptance`;
 export const SWITCH_ARMS = [
   switched("ambitious", "contract", "the worker asked for a Done when list", { PI_DADDY_CONTRACT: "ask" }),
+  switched("standard", "fix", FIX_LABEL, { PI_DADDY_FEATURES: FIX }),
+  switched(
+    "standard",
+    "checks",
+    "fix first, edit check, workspace brief, standard final answer",
+    { PI_DADDY_FEATURES: CHECKS },
+    "standard-fix",
+  ),
+  switched(
+    "standard",
+    "ledger",
+    "the checks and the requirements check",
+    { PI_DADDY_FEATURES: LEDGER },
+    "standard-fix",
+  ),
+  switched(
+    "standard",
+    "tests",
+    "the ledger, a planning call and acceptance tests",
+    { PI_DADDY_FEATURES: TESTS },
+    "standard-fix",
+  ),
+  {
+    ...switched(
+      "standard",
+      "tests-strong",
+      "the same, planned and tested by the strong model",
+      { PI_DADDY_FEATURES: TESTS },
+      "standard-fix",
+    ),
+    strongPlanner: true,
+  },
+  switched("ambitious", "fix", FIX_LABEL, { PI_DADDY_FEATURES: FIX }),
+  switched(
+    "ambitious",
+    "ledger",
+    "the checks and the requirements check",
+    { PI_DADDY_FEATURES: LEDGER },
+    "ambitious-fix",
+  ),
+  {
+    ...switched("standard", "profile", "a decision model's reading of each request and reply, recorded only", {
+      PI_DADDY_FEATURES: "profile",
+    }),
+    decisionModel: true,
+  },
 ];
+/** Whether an arm needs the run's `--strong-model`: for its reviews, or for its planning call and tests. */
+export const usesStrongModel = (arm) => Boolean(arm.strongReview || arm.strongPlanner);
+/** Whether an arm needs the run's `--decision-model`: the model its request profile asks. */
+export const usesDecisionModel = (arm) => Boolean(arm.decisionModel);
 /** Every arm a run could name, with or without a strong model. */
 export const ALL_ARMS = [...ARMS, ...STRONG_REVIEW_ARMS, ...SWITCH_ARMS];
 
@@ -128,7 +200,11 @@ export function ecosystemSettings(arm, { strongModel } = {}) {
  * ledger outside the workspace so child usage can be read afterwards.
  */
 export function armEnvironment(arm, { ledgerPath }) {
-  return arm.ecosystem ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: ledgerPath, ...(arm.env ?? {}) } : {};
+  // PI_DADDY_FEATURES is always set, empty for an arm that names none: pi-daddy then takes its features from the
+  // environment alone, so a base arm stays a base arm whatever pi-daddy's defaults or saved settings become.
+  return arm.ecosystem
+    ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: ledgerPath, PI_DADDY_FEATURES: "", ...(arm.env ?? {}) }
+    : {};
 }
 
 /**
@@ -136,22 +212,37 @@ export function armEnvironment(arm, { ledgerPath }) {
  * a strong model was named. Naming one without a strong model, or naming a strong model that no selected arm
  * would use, is refused: either would run something other than what was asked for.
  */
-export function selectArms(ids, { strongModel = null } = {}) {
-  const available = strongModel ? ALL_ARMS : ARMS;
+export function selectArms(ids, { strongModel = null, decisionModel = null } = {}) {
+  const available = (strongModel ? ALL_ARMS : ARMS).filter((arm) => !usesDecisionModel(arm) || decisionModel);
   if (!ids) return [...available];
   const unknown = ids.filter((id) => !ALL_ARMS.some((arm) => arm.id === id));
   if (unknown.length)
     throw new Error(`Unknown arm: ${unknown.join(", ")}. Arms: ${ALL_ARMS.map((arm) => arm.id).join(", ")}`);
   const selected = ALL_ARMS.filter((arm) => ids.includes(arm.id));
-  const needsStrong = selected.filter((arm) => arm.strongReview);
+  const needsStrong = selected.filter(usesStrongModel);
   if (needsStrong.length && !strongModel) {
     throw new Error(
       `${needsStrong.map((arm) => arm.id).join(", ")} run${needsStrong.length === 1 ? "s" : ""} pi-daddy's reviews on a second model: name it with --strong-model provider/id`,
     );
   }
-  if (strongModel && !needsStrong.length) {
+  const needsDecision = selected.filter(usesDecisionModel);
+  if (needsDecision.length && !decisionModel) {
     throw new Error(
-      `--strong-model is given but none of the selected arms uses it. Add ${STRONG_REVIEW_ARMS.map((arm) => arm.id).join(" or ")} to --arms, or drop --strong-model.`,
+      `${needsDecision.map((arm) => arm.id).join(", ")} record${needsDecision.length === 1 ? "s" : ""} a decision model's reading of each request: name the model with --decision-model provider/id`,
+    );
+  }
+  // A switch arm is read against its base arm; without that arm in the run its comparison would be silently absent.
+  const alone = selected.filter((arm) => arm.against && !ids.includes(arm.against));
+  if (alone.length) {
+    throw new Error(
+      alone.map((arm) => `${arm.id} is measured against ${arm.against}`).join("; ") +
+        `: add ${[...new Set(alone.map((arm) => arm.against))].join(", ")} to --arms`,
+    );
+  }
+  if (strongModel && !needsStrong.length) {
+    const users = [...STRONG_REVIEW_ARMS, ...SWITCH_ARMS.filter(usesStrongModel)].map((arm) => arm.id);
+    throw new Error(
+      `--strong-model is given but none of the selected arms uses it. Add ${users.join(" or ")} to --arms, or drop --strong-model.`,
     );
   }
   return selected;

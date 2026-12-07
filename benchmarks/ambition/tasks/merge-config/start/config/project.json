@@ -1,0 +1,6 @@
+{
+  "server": { "port": 9000, "tls": { "enabled": true, "cert": "/etc/ssl/site.pem" } },
+  "database": { "host": "db.internal", "pool": { "max": 40 } },
+  "regions": ["us-east-1", "eu-west-1"],
+  "features": { "uploads": true, "reports": false }
+}

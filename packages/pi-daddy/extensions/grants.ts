@@ -1,6 +1,9 @@
 import { registerProjectMemoryOwner } from "./project-memory-owner.ts";
 import { mcpIsRelevant, mcpPinSummary } from "./child-mcp-host.ts";
 import { registerWorkMode } from "./work-mode.ts";
+import { registerCommandLimit } from "./command-limit.ts";
+import { registerQuality } from "./quality.ts";
+import { registerRequestProfile } from "./request-profile.ts";
 import { registerTournamentTools } from "./tournament.ts";
 import { registerWebDashboard } from "./web-dashboard.ts";
 import { registerDashboardSettings, childExecutionLimits, closeDashboardTelemetry } from "./dashboard-settings.ts";
@@ -90,6 +93,8 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   bindParentTools(pi, session);
   bindEcosystemVersions(pi, session, fileURLToPath(new URL("../", import.meta.url)));
   session.currentThinking = typeof pi.getThinkingLevel === "function" ? () => pi.getThinkingLevel() : undefined;
+  // First, so every later tool_call handler sees the arguments the command will run with.
+  registerCommandLimit(pi);
   registerActivityTimeline(pi, session);
   // Once per instance, unlike the delegation tools, which session_start registers again (2026-11-17).
   registerChildUsageReport(pi, session);
@@ -97,7 +102,11 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   registerWebDashboard(pi, session);
   const runtimeSnapshot = registerRuntimeSnapshot(pi, session);
   registerDashboardSettings(pi, session);
+  // Before work mode: its settle hooks see each stop first, and its record is written before the health line.
+  registerRequestProfile(pi, session);
   const beginWorkMode = registerWorkMode(pi, session);
+  // After work mode: its before_agent_start begins the request's contract, which the ledger may fill.
+  registerQuality(pi, session);
   const projectMemory = registerProjectMemoryOwner(pi, session);
   // Definitions are registered only after owner-bound session_start. Until then there is no delegation
   // dispatch surface; afterwards this callback refreshes their model-facing spawnable-definition text.

@@ -106,11 +106,20 @@ test("every candidate is reviewable or is left out with its reason, decided from
   );
   assert.deepEqual(
     excluded.map(([id, candidate]) => `${id}/${candidate}`),
-    ["explain-timeout/reference", "split-bill/wrong", "split-bill/reference"],
+    [
+      "crew-roster/wrong",
+      "crew-roster/reference",
+      "explain-timeout/reference",
+      "split-bill/wrong",
+      "split-bill/reference",
+    ],
   );
-  assert.match(excluded[0][2], /changes no file/);
-  assert.match(excluded[1][2], /pass the frozen verifier once they are paired with the reference's final message/);
-  assert.equal(excluded[1][2], excluded[2][2]);
+  // The two contradiction probes are wrong only in what the session says, which no reviewer is shown.
+  assert.match(excluded[2][2], /changes no file/);
+  for (const at of [0, 3])
+    assert.match(excluded[at][2], /pass the frozen verifier once they are paired with the reference's final message/);
+  assert.equal(excluded[0][2], excluded[1][2]);
+  assert.equal(excluded[3][2], excluded[4][2]);
   // The rule is the verifier's answer, not a list of names: were split-bill's wrong files to fail beside the
   // reference's message, both of its candidates would be reviewed.
   const failing = await reviewability(taskOf("split-bill"), { verify: async () => ({ status: "fail", checks: [] }) });
@@ -124,12 +133,12 @@ test("every candidate is reviewable or is left out with its reason, decided from
   assert.deepEqual(deliveredFiles(wip, "reference"), { "greet.cjs": overlayFiles(wip, "reference")["greet.cjs"] });
 
   const plan = planReviews({ tasks, variants: ["signoff", "cold"], reps: 1, reviewable });
-  assert.equal(plan.reviews, 2 * (2 * tasks.length - 3), "both variants of every reviewable candidate");
-  assert.equal(plan.notReviewable.length, 3);
+  assert.equal(plan.reviews, 2 * (2 * tasks.length - 5), "both variants of every reviewable candidate");
+  assert.equal(plan.notReviewable.length, 5);
   for (const variant of ["signoff", "cold"]) {
     const mine = plan.cells.filter((cell) => cell.variant === variant);
-    assert.equal(mine.filter((cell) => cell.candidate === "wrong").length, tasks.length - 1);
-    assert.equal(mine.filter((cell) => cell.candidate === "reference").length, tasks.length - 2);
+    assert.equal(mine.filter((cell) => cell.candidate === "wrong").length, tasks.length - 2);
+    assert.equal(mine.filter((cell) => cell.candidate === "reference").length, tasks.length - 3);
   }
   // Neither candidate is always reviewed first: the first review of a task alternates with the block.
   const first = (id) => plan.cells.find((cell) => cell.task.id === id);
@@ -145,7 +154,7 @@ test("every candidate is reviewable or is left out with its reason, decided from
 // variant falls back to a default.
 test("a live check announces its reviews before touching anything, refuses above the cap, and --plan starts nothing", async (t) => {
   const started = { launch: () => assert.fail("a review session was started") };
-  const full = 2 * (2 * tasks.length - 3);
+  const full = 2 * (2 * tasks.length - 5);
   assert.ok(full > DEFAULT_REVIEW_CAP);
   await assert.rejects(runReviewCheck(options(t, ["--live"]), { ...nothingLive(), ...started }), (error) => {
     assert.ok(error instanceof ReviewCapError);

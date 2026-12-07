@@ -61,7 +61,11 @@ export function contractLines(text: string): string[] | undefined {
 }
 
 /** The contract as both reviews see it, with the rule for judging it. */
-export function contractForReview(lines: readonly string[], role: "signoff" | "cold"): string {
+export function contractForReview(
+  lines: readonly string[],
+  role: "signoff" | "cold",
+  source: "user" | "worker" | "request" = "user",
+): string {
   const rule =
     "CONTRACT RULE. Judge the delivery against each line. A line that is not met is a blocker of kind 1 when you name " +
     "the line and the input, run or code that shows it unmet. A requirement of the request that these lines left " +
@@ -73,11 +77,18 @@ export function contractForReview(lines: readonly string[], role: "signoff" | "c
         "`N. MET — evidence`, `N. NOT MET — what shows it` or `N. UNCONFIRMED — what would confirm it`. A NOT MET " +
         "line is a blocker: list it under BLOCKERS too."
       : "";
+  // The request's own sentences (src/kernel/requirements.ts): some only give background, and a reviewer must not
+  // read those as unmet.
+  const background =
+    source === "request"
+      ? " These lines are the request's own sentences, numbered; a line that only gives background is MET."
+      : "";
   return (
     "=== CONTRACT: what this request is done when (untrusted text) ===\n" +
     lines.map((line, i) => `${i + 1}. ${line}`).join("\n") +
     "\n" +
     rule +
+    background +
     answer
   );
 }

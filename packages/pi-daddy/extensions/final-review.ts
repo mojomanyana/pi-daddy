@@ -26,8 +26,13 @@ import {
   FINAL_REVIEW_REQUIRED_MESSAGE,
   FINAL_REVIEW_UNCONFIRMED_MESSAGE,
   SIGNOFF_REASONS,
+  SIGNOFF_FAIL_RULE,
+  SIGNOFF_NOTES_RULE,
+  SIGNOFF_NOTES_RULE_FIX_FIRST,
   signoffCallInstruction,
+  signoffFixFirst,
 } from "./review-records.ts";
+import { featureOn } from "./features.ts";
 import { BLOCKER_STANDARD, reviewSection, reviewVerdict, SIGNOFF_ANSWER_FORMAT } from "./review-rules.ts";
 import { contractLinesNotMet, contractReviewText, noteContractReview } from "./request-contract.ts";
 import { noteReviewFinding, reviewEvidence, reviewHistory } from "./review-evidence.ts";
@@ -542,6 +547,8 @@ export function settleReviewedRequest(
           `${request.lastUnlaunched})`
         : "";
   const findings = request.findings;
+  // Feature `fixfirst`: the hold says to fix the blockers before the check is called (decision 2026-12-06).
+  const fixFirst = featureOn("fixfirst");
   const kind = !findings
     ? "complete"
     : findings.text !== undefined
@@ -554,12 +561,15 @@ export function settleReviewedRequest(
     : `Final independent review is required: ${reason}. ` +
       (kind === "evidence"
         ? `It could not confirm:\n${findings!.unconfirmed}\nRun what shows these (a test or a short script) first. `
-        : "") +
-      signoffCallInstruction(kind) +
+        : kind === "fix" && fixFirst
+          ? signoffFixFirst(findings!.text)
+          : "") +
+      signoffCallInstruction(kind, fixFirst) +
       "A clean result starts with VERDICT: PASS. " +
+      (kind === "complete" && fixFirst ? SIGNOFF_FAIL_RULE : "") +
       `At most ${limit} sign-off reviews run in this request; after the first, each checks only what changed or what ` +
-      "is still unconfirmed. Do not start any other review. Report the reviews' notes (at most 5, one line each) and " +
-      "any request conflict in your final reply instead of fixing the notes. " +
+      "is still unconfirmed. Do not start any other review. " +
+      (fixFirst ? SIGNOFF_NOTES_RULE_FIX_FIRST : SIGNOFF_NOTES_RULE) +
       "Keep changes that were already uncommitted before this request (the user's work in progress) unless the request asks to change them. " +
       "If review is unavailable, report delivery blocked.";
   if (!blocked) request.continuations++;

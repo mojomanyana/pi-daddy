@@ -175,12 +175,16 @@ for (const task of tasks) {
 }
 
 // Breaks when any request, starting file, verifier, task.json, the shared verifier kit or the README verifier
-// changes. Re-pinned 2026-12-05 when the kit began reading typographic quotes as plain ones (plainQuotes). That is the point: results taken before and after such a change are not comparable, so the change has
+// changes. Re-pinned 2026-12-05 when the kit began reading typographic quotes as plain ones (plainQuotes), and 2026-12-06
+// when ten tasks were added (nine complex, one probe); the earlier tasks' own digests did not change. That is the point: results taken before and after such a change are not comparable, so the change has
 // to be made on purpose here, with the new digest, and reports from the two sides must not be pooled.
 test("the frozen task set has the pinned digest", () => {
   assert.deepEqual(Object.fromEntries(tasks.map((task) => [task.id, taskDigest(task).slice(0, 16)])), {
     "add-months": "f2526854aa03ec76",
+    "booking-slots": "0cc1e86971898115",
+    "cost-rollup": "7d980a04d948af95",
     "count-json": "864f55622e5e749c",
+    "crew-roster": "4891ab4780c0a9f0",
     "critical-path": "bb230257c3a2c053",
     "csv-parse": "41699199580d038a",
     "csv-row": "890381807aaa80c1",
@@ -194,17 +198,24 @@ test("the frozen task set has the pinned digest", () => {
     "keep-wip": "f6d20551f6b9ba59",
     "lru-ttl": "41490f12332426e5",
     "median-scope": "dc18d9bd700d2d4b",
+    "merge-config": "20ab269990fe612b",
+    "merge-logs": "aa19066914c20c5d",
     "order-total": "7c6d9254966ea660",
     paginate: "cfcddf61b012693d",
+    "patch-lines": "db2763167b151fef",
     "public-notice": "2343c9c6eb9ef51c",
+    "render-template": "386b941d78932266",
     retry: "811383eed7bedeb1",
+    "safe-path": "084cfec81588f835",
     "semver-compare": "1a9efc94e9b104d2",
+    "single-flight": "27bbfeff3f8627db",
     slugify: "9d0108ca417f8634",
     "split-bill": "77246ee2fe82c0be",
+    "task-runner": "7efd1ebf478eb49d",
     "user-lookup": "b941eafb15cdfcbc",
     "wall-area": "28d518a3b8daa32f",
   });
-  assert.equal(tasksDigest(tasks), "a2a4ede417ffc68b3d1b49d591c84703a1e51e7bc9c7df75cb85037f608a4aca");
+  assert.equal(tasksDigest(tasks), "1cbc7dd6a52800ccaae77a23eb65190481d53a776c73db65949117f8dc3f0d1d");
 });
 
 // Breaks if loadTasks stops refusing a task that would leak the harness into the workspace or that has no

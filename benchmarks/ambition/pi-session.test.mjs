@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -13,6 +22,7 @@ import {
   SWITCH_ARMS,
   WORK_MODE_ENTRY,
   armEnvironment,
+  usesDecisionModel,
   ecosystemSettings,
   selectArms,
   sessionSeed,
@@ -29,7 +39,7 @@ import {
   writeProfile,
 } from "./pi-session.mjs";
 import { REPOSITORY_ROOT, loadTasks } from "./tasks.mjs";
-import { parseArguments } from "./plan.mjs";
+import { USAGE, parseArguments } from "./plan.mjs";
 import { parseWorkMode, WORK_MODE_EMPHASES } from "../../packages/pi-daddy/src/kernel/work-mode.ts";
 
 const LIVE_BENCHMARK = join(REPOSITORY_ROOT, "packages/pi-daddy/scripts/benchmark-live-comparison.mjs");
@@ -258,10 +268,13 @@ test("a session's environment carries the profile and the arm, and no credential
   };
   const given = { baseEnv: base, profileDir: "/profile", ledgerPath: "/scratch/ledger/grants.jsonl", cwd: "/w" };
   assert.deepEqual(sessionEnvironment({ ...given, arm: plain }), common);
+  // An ecosystem arm always names its features, an empty list for a base arm: pi-daddy's defaults and the
+  // operator's saved settings then cannot turn a base arm into something else.
   assert.deepEqual(sessionEnvironment({ ...given, arm: standard }), {
     ...common,
     PI_DADDY_AUTO_MODE: "1",
     PI_DADDY_LEDGER: "/scratch/ledger/grants.jsonl",
+    PI_DADDY_FEATURES: "",
   });
   assert.deepEqual(sessionEnvironment({ ...given, arm: plain, keep: ["GEMINI_API_KEY"] }), {
     ...common,
@@ -270,7 +283,7 @@ test("a session's environment carries the profile and the arm, and no credential
   for (const arm of ARMS)
     assert.deepEqual(
       armEnvironment(arm, { ledgerPath: "/l" }),
-      arm.ecosystem ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: "/l" } : {},
+      arm.ecosystem ? { PI_DADDY_AUTO_MODE: "1", PI_DADDY_LEDGER: "/l", PI_DADDY_FEATURES: "" } : {},
     );
 });
 
@@ -413,20 +426,35 @@ test("a strong-review arm is its same-model arm plus the strong-model settings, 
     const { models, delegation, ...rest } = ecosystemSettings(arm, { strongModel });
     const { models: baseModels, ...baseRest } = ecosystemSettings(base, { strongModel });
     assert.deepEqual(rest, baseRest, `${arm.id}: nothing else in ecosystem.json differs`);
-    assert.deepEqual([baseModels, models, delegation], [{}, { strong: strongModel }, { roleTiers: { review: "strong" } }]);
+    assert.deepEqual(
+      [baseModels, models, delegation],
+      [{}, { strong: strongModel }, { roleTiers: { review: "strong" } }],
+    );
     assert.throws(() => ecosystemSettings(arm, {}), /needs --strong-model/);
   }
   assert.equal(ecosystemSettings(ARMS[0], { strongModel }), undefined, "plain Pi has no ecosystem settings");
   for (const arm of ARMS.filter((candidate) => candidate.ecosystem))
-    assert.equal(ecosystemSettings(arm, { strongModel }), ECOSYSTEM_SETTINGS, `${arm.id}: no tier with a strong model in the run`);
+    assert.equal(
+      ecosystemSettings(arm, { strongModel }),
+      ECOSYSTEM_SETTINGS,
+      `${arm.id}: no tier with a strong model in the run`,
+    );
 
   assert.deepEqual(selectArms(null), ARMS, "without a strong model the default is the arms every run has");
-  assert.deepEqual(selectArms(null, { strongModel }), ALL_ARMS);
+  assert.deepEqual(
+    selectArms(null, { strongModel }),
+    ALL_ARMS.filter((arm) => !usesDecisionModel(arm)),
+    "the profile arm joins only with a decision model",
+  );
+  assert.deepEqual(selectArms(null, { strongModel, decisionModel: "d/model" }), ALL_ARMS);
   assert.deepEqual(
     selectArms(["standard-strong-review", "standard"], { strongModel }).map((arm) => arm.id),
     ["standard", "standard-strong-review"],
   );
-  assert.throws(() => selectArms(["standard", "ambitious-strong-review"]), /ambitious-strong-review runs .* --strong-model provider\/id/);
+  assert.throws(
+    () => selectArms(["standard", "ambitious-strong-review"]),
+    /ambitious-strong-review runs .* --strong-model provider\/id/,
+  );
   assert.throws(() => selectArms(["standard", "ambitious"], { strongModel }), /none of the selected arms uses it/);
   assert.throws(() => selectArms(["standard-strong"], { strongModel }), /Unknown arm: standard-strong\./);
 
@@ -456,7 +484,10 @@ test("a strong-review arm's written profile routes the cold review and the revie
   const sessionModel = { provider: "cheap", id: "small" };
   const registry = { find: (provider, id) => ({ provider, id }), hasConfiguredAuth: () => true };
   // A registry in which the strong model cannot be used: Pi does not know it, or holds no credential for it.
-  const without = { find: (provider, id) => (provider === "strong" ? undefined : { provider, id }), hasConfiguredAuth: () => true };
+  const without = {
+    find: (provider, id) => (provider === "strong" ? undefined : { provider, id }),
+    hasConfiguredAuth: () => true,
+  };
   const saved = { ...process.env };
   t.after(() => {
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
@@ -474,13 +505,22 @@ test("a strong-review arm's written profile routes the cold review and the revie
     const env = { PI_CODING_AGENT_DIR: profile };
     return {
       // extensions/work-mode.ts, assessBeforeSettle: the model the automatic cold review is sent to.
-      coldReview: config.selectRegistryModel(models, config.resolveEcosystemModelCandidates("strong", env), sessionModel).label,
+      coldReview: config.selectRegistryModel(
+        models,
+        config.resolveEcosystemModelCandidates("strong", env),
+        sessionModel,
+      ).label,
       // extensions/run-delegation.ts: the model a `delegate` to this role gets when the call names none.
       review: resolveEcosystemRoleModel("review", models, sessionModel),
       otherRoles: roles.filter((role) => resolveEcosystemRoleModel(role, models, sessionModel) !== undefined),
-      otherTiers: [...config.resolveEcosystemModelCandidates("work", env), ...config.resolveEcosystemModelCandidates("fast", env)],
+      otherTiers: [
+        ...config.resolveEcosystemModelCandidates("work", env),
+        ...config.resolveEcosystemModelCandidates("fast", env),
+      ],
       // The strong tier's other readers: quick_review in its review and architect roles, and a tournament's judge.
-      quickReview: ["review", "architect", "investigate"].map((role) => resolveTierModel(models, role, sessionModel, undefined, env).label),
+      quickReview: ["review", "architect", "investigate"].map(
+        (role) => resolveTierModel(models, role, sessionModel, undefined, env).label,
+      ),
     };
   };
 
@@ -491,7 +531,11 @@ test("a strong-review arm's written profile routes the cold review and the revie
       settings: profileSettings({ arm, model: "cheap/small", thinking: "low", packages: [] }),
       ecosystemSettings: written,
     });
-    assert.deepEqual(config.readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }), written, "pi-daddy's reader accepts the file");
+    assert.deepEqual(
+      config.readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }),
+      written,
+      "pi-daddy's reader accepts the file",
+    );
     assert.deepEqual(routed(profile), {
       coldReview: strongModel,
       review: strongModel,
@@ -530,14 +574,23 @@ test("a strong-review arm's written profile routes the cold review and the revie
   );
   const filesWith = (text) =>
     sources.filter((file) => readFileSync(join(packageRoot, file), "utf8").includes(text)).sort();
-  assert.deepEqual(filesWith('resolveEcosystemModelCandidates("strong"'), ["extensions/work-mode.ts"]);
+  // quality.ts reads the tier for the planning call and the acceptance tests, which run only where
+  // PI_DADDY_FEATURES names them: no strong-review arm does.
+  assert.deepEqual(filesWith('resolveEcosystemModelCandidates("strong"'), [
+    "extensions/quality.ts",
+    "extensions/work-mode.ts",
+  ]);
   assert.equal(
-    readFileSync(join(packageRoot, "extensions/work-mode.ts"), "utf8").split('resolveEcosystemModelCandidates("strong"').length - 1,
+    readFileSync(join(packageRoot, "extensions/work-mode.ts"), "utf8").split('resolveEcosystemModelCandidates("strong"')
+      .length - 1,
     2,
     "the automatic cold review and the escalation review",
   );
   assert.deepEqual(filesWith("resolveTierModel("), ["extensions/tournament.ts", "src/executors/inprocess-readonly.ts"]);
-  assert.deepEqual(filesWith("resolveEcosystemRoleModel("), ["extensions/run-delegation.ts", "extensions/specialist-helpers.ts"]);
+  assert.deepEqual(filesWith("resolveEcosystemRoleModel("), [
+    "extensions/run-delegation.ts",
+    "extensions/specialist-helpers.ts",
+  ]);
   assert.deepEqual(filesWith("roleTiers"), ["extensions/specialist-helpers.ts", "src/kernel/ecosystem-config.ts"]);
 });
 
@@ -546,11 +599,22 @@ test("a strong-review arm's written profile routes the cold review and the revie
 // review on that model whatever its profile says, and a same-model arm would no longer be one.
 test("model tiers set in the operator's environment do not reach a session", async () => {
   const { resolveEcosystemModelCandidates } = await import("../../packages/pi-daddy/src/kernel/ecosystem-config.ts");
-  const base = { PATH: "/bin", PI_ECO_MODEL_STRONG: "other/strong", PI_ECO_MODEL_FAST: "other/fast", PI_ECO_AUTO_ESCALATE: "1" };
-  assert.deepEqual(resolveEcosystemModelCandidates("strong", { ...base, PI_CODING_AGENT_DIR: "/nowhere" }), ["other/strong"]);
+  const base = {
+    PATH: "/bin",
+    PI_ECO_MODEL_STRONG: "other/strong",
+    PI_ECO_MODEL_FAST: "other/fast",
+    PI_ECO_AUTO_ESCALATE: "1",
+  };
+  assert.deepEqual(resolveEcosystemModelCandidates("strong", { ...base, PI_CODING_AGENT_DIR: "/nowhere" }), [
+    "other/strong",
+  ]);
   for (const arm of ALL_ARMS) {
     const env = sessionEnvironment({ baseEnv: base, profileDir: "/nowhere", arm, ledgerPath: "/l", cwd: "/w" });
-    assert.deepEqual(Object.keys(env).filter((key) => key.startsWith("PI_ECO_")), [], arm.id);
+    assert.deepEqual(
+      Object.keys(env).filter((key) => key.startsWith("PI_ECO_")),
+      [],
+      arm.id,
+    );
     assert.deepEqual(resolveEcosystemModelCandidates("strong", env), [], arm.id);
   }
 });
@@ -572,4 +636,94 @@ test("a switch arm is its base arm plus one pi-daddy setting, and runs only when
     selectArms(["ambitious", "ambitious-contract"]).map((candidate) => candidate.id),
     ["ambitious", "ambitious-contract"],
   );
+});
+
+// Breaks if a quality arm stops being its base arm plus PI_DADDY_FEATURES, the cumulative order of the feature sets
+// changes without the arms being renamed, a quality arm is no longer read against the fix-first arm (so the gain
+// of fixing a reported blocker would be credited to its own features), a switch arm can run without the arm it
+// is measured against, or the strong-planner arm can run without a strong model to plan on.
+test("the quality arms add features to the fix-first arm step by step, and each needs the arm it is measured against", () => {
+  const arm = (id) => SWITCH_ARMS.find((candidate) => candidate.id === id);
+  const env = (id) => arm(id).env.PI_DADDY_FEATURES;
+  assert.equal(env("standard-fix"), "fixfirst");
+  assert.equal(env("standard-checks"), "fixfirst,editcheck,brief,answer");
+  assert.equal(env("standard-ledger"), "fixfirst,editcheck,brief,answer,ledger");
+  assert.equal(env("standard-tests"), "fixfirst,editcheck,brief,answer,ledger,oracle,acceptance");
+  assert.equal(env("standard-tests-strong"), env("standard-tests"));
+  assert.equal(env("ambitious-fix"), env("standard-fix"));
+  assert.equal(env("ambitious-ledger"), env("standard-ledger"));
+  assert.deepEqual(
+    ["standard-fix", "standard-checks", "standard-ledger", "standard-tests", "standard-tests-strong"].map(
+      (id) => arm(id).against,
+    ),
+    ["standard", "standard-fix", "standard-fix", "standard-fix", "standard-fix"],
+  );
+  assert.deepEqual([arm("ambitious-fix").against, arm("ambitious-ledger").against], ["ambitious", "ambitious-fix"]);
+  assert.equal(arm("standard-ledger").selection.mode, "standard");
+  assert.equal(arm("ambitious-ledger").selection.mode, "ambitious");
+  assert.throws(
+    () => selectArms(["standard", "standard-ledger", "standard-tests"]),
+    /standard-ledger is measured against standard-fix; standard-tests is measured against standard-fix: add standard-fix to --arms/,
+  );
+  assert.throws(
+    () => selectArms(["standard-fix", "standard-ledger"]),
+    /standard-fix is measured against standard: add standard/,
+  );
+  const quality = ["standard", "standard-fix", "standard-tests-strong"];
+  assert.throws(() => selectArms(quality), /name it with --strong-model provider\/id/);
+  assert.deepEqual(
+    selectArms(quality, { strongModel: "p/strong" }).map((candidate) => candidate.id),
+    quality,
+  );
+  assert.throws(
+    () => selectArms(["standard", "standard-fix", "standard-ledger"], { strongModel: "p/strong" }),
+    /none of the selected/,
+  );
+});
+
+// Breaks if the profile arm stops being Standard plus PI_DADDY_FEATURES=profile, is no longer paired against
+// Standard, can run without a decision model to ask (it would record nothing and look like a working arm), or
+// joins a run that did not name it.
+test("standard-profile is Standard plus the profile feature, paired with Standard, and needs --decision-model", () => {
+  const arm = SWITCH_ARMS.find((candidate) => candidate.id === "standard-profile");
+  const base = ARMS.find((candidate) => candidate.id === "standard");
+  assert.equal(arm.against, "standard");
+  assert.equal(arm.selection, base.selection);
+  assert.equal(arm.env.PI_DADDY_FEATURES, "profile");
+  assert.deepEqual(armEnvironment(arm, { ledgerPath: "/l" }), {
+    ...armEnvironment(base, { ledgerPath: "/l" }),
+    PI_DADDY_FEATURES: "profile",
+  });
+  assert.deepEqual(SWITCH_ARMS.filter(usesDecisionModel), [arm]);
+  assert.equal(usesDecisionModel(base), false);
+  assert.throws(
+    () => selectArms(["standard", "standard-profile"]),
+    /name the model with --decision-model provider\/id/,
+  );
+  assert.throws(
+    () => selectArms(["standard-profile"], { strongModel: "p/strong" }),
+    /standard-profile records .* --decision-model provider\/id/,
+  );
+  assert.deepEqual(
+    selectArms(["standard", "standard-profile"], { decisionModel: "p/decide" }).map((candidate) => candidate.id),
+    ["standard", "standard-profile"],
+  );
+  assert.ok(!selectArms(null, { decisionModel: "p/decide" }).some((candidate) => candidate.id === arm.id));
+});
+
+// Breaks if --decision-model stops being parsed, defaults to something, or accepts a value that is not
+// provider/id (it would reach the session as a model name nobody can resolve).
+test("--decision-model is parsed and must be provider/id", () => {
+  assert.equal(parseArguments([], {}).decisionModel, null);
+  assert.equal(
+    parseArguments(["--decision-model", "openrouter-direct/typesafe/jev-1.14"], {}).decisionModel,
+    "openrouter-direct/typesafe/jev-1.14",
+  );
+  assert.equal(parseArguments(["--model", "p/m", "--decision-model", "p/other"], {}).decisionModel, "p/other");
+  assert.throws(
+    () => parseArguments(["--decision-model", "jev"], {}),
+    /--decision-model must be provider\/id, got jev/,
+  );
+  assert.throws(() => parseArguments(["--decision-model"], {}), /--decision-model needs a value/);
+  assert.match(USAGE, /--decision-model PROVIDER\/ID/);
 });

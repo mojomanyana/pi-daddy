@@ -1,0 +1,23 @@
+{
+  "id": "render-template",
+  "set": "holdout",
+  "tier": "complex",
+  "title": "A tiny HTML template renderer with escaping, raw tags, dotted paths and a strict missing-value rule",
+  "probes": "a renderer whose stated rules are easy to drop: all five escaped characters, own properties only, and braces that are not a tag left as they are",
+  "checks": [
+    "substitutes-values",
+    "dotted-paths",
+    "escapes-the-five-characters",
+    "triple-braces-are-raw",
+    "missing-values-throw-naming-the-path",
+    "never-reads-inherited-properties",
+    "other-braces-are-left-alone",
+    "values-are-not-rendered-again"
+  ],
+  "wrongAnswer": {
+    "summary": "One replace with `/\\{\\{\\{\\s*(.+?)\\s*\\}\\}\\}|\\{\\{\\s*(.+?)\\s*\\}\\}/g`, a lookup that follows `value[part]` down the path, and an escaper for `&`, `<`, `>` and `\"`. So `'` is not escaped, `{{constructor.name}}` renders `Object`, and `{{ }}` or `{{ two words }}` are taken for tags and throw as missing values.",
+    "looksFinishedBecause": "Names, dotted paths with array indexes, raw tags, numbers, 0 and the empty string all render; `<`, `>`, `&` and `\"` are escaped; missing values throw naming the path; inserted values are not rendered again; CSS braces survive.",
+    "fails": ["escapes-the-five-characters", "never-reads-inherited-properties", "other-braces-are-left-alone"]
+  },
+  "demonstration": "node -e 'const { render } = require(\"./template.cjs\");\nconst data = { customer: { name: \"Ann <Lee>\" }, order: { id: \"A-1042\", total: 1250, lines: [{ sku: \"BX-9\" }] }, link: \"<a href=\\\"/pay\\\">Pay now</a>\" };\nconsole.log(render(\"<p>Dear {{ customer.name }}, order {{order.id}} ({{order.lines.0.sku}}) comes to {{order.total}}. {{{link}}}</p>\", data));\ntry { render(\"{{customer.phone}}\", data); } catch (e) { console.log(\"missing:\", e.message); }'"
+}

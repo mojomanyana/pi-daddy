@@ -50,6 +50,21 @@ export const ENV_OFFER_TOOLS = "PI_DADDY_OFFER_TOOLS";
  * `Done when:` list; unset keeps the user's own list only.
  */
 export const ENV_CONTRACT = "PI_DADDY_CONTRACT";
+/**
+ * Comma list of features under measurement (extensions/features.ts, 2026-12-06): `editcheck`, `brief`, `answer`,
+ * `ledger`, `oracle`, `acceptance`, `fixfirst`; `all` turns those on; `profile` only by name. Set, even empty, it
+ * decides alone; unset, the `features` list saved in ecosystem.json does (the dashboard's Quality features).
+ */
+export const ENV_FEATURES = "PI_DADDY_FEATURES";
+/** `provider/model` for the planning check and the acceptance tests; unset: the strong tier, then the session's model. */
+export const ENV_PLANNER_MODEL = "PI_DADDY_PLANNER_MODEL";
+/**
+ * Seconds a `bash` or `powershell` command may run when it names no timeout of its own (extensions/command-limit.ts,
+ * 2026-12-07). Unset: 300. `0` or `off`: no limit.
+ */
+export const ENV_COMMAND_TIMEOUT = "PI_DADDY_COMMAND_TIMEOUT";
+/** `provider/model` of the decision model the request profile asks; unset: the classifier chosen in the dashboard. */
+export const ENV_PROFILE_MODEL = "PI_DADDY_PROFILE_MODEL";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";

@@ -219,6 +219,401 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-07 — The split was run on the owner's machine: one bridge removed, tmux told its pane
+
+The 2026-12-06 entry below said none of the Windows paths had run on Windows. They have now, on the owner's
+machine with Windows Terminal 1.25, through a check script that runs the built split code with a stand-in for the
+panel (`prepos/_pi-bench/split-check`, outside the repository). What it showed:
+
+- Node on native Windows starts the `wt` alias directly, with `WT_SESSION` set and with it removed (the inferred
+  window). From WSL the PowerShell bridge opens the pane in both cases, and so do `cmd.exe /c wt.exe` and `wt.exe`
+  started directly.
+- The PowerShell bridge started from Node on native Windows reported success and opened no pane. It was the
+  fallback for a machine where Node cannot start the alias. A fallback that says "opened" with nothing on screen
+  is worse than a stated failure, so native Windows now starts `wt` and nothing else, and a `wt` that cannot be
+  started is reported with the manual command. The bridge stays for WSL, where it was seen to work.
+- Windows Terminal cannot be told which tab to split. It splits the tab that is selected when the request
+  arrives. In the first run a pane asked for from the fourth tab landed in the first; that run was not
+  instrumented and the cause is not established. In the second run, which measured the caller's own width, five
+  of five launches from WSL landed in the caller's tab. The confirmation now says where the pane went ("in the
+  selected Windows Terminal tab") instead of reading as if it were beside Pi (`splitOpenedText`).
+- tmux can be told, and was not. `tmux split-window` without a target splits whatever pane is current in the
+  session, which is another window's when the operator is looking elsewhere or nobody is attached; reproduced
+  here with two windows. The plan now passes the pane tmux names for the caller in its environment.
+
+Not established: `/dashboard split` itself has not been run on the owner's machine with this code, only the split
+code with a stand-in pane. The owner's original report was for shells whose start was not recorded, so whether
+they lacked `WT_SESSION` is still an inference. On native Windows a process cannot read its own width reliably
+without writing to the console, so pi-daddy does not check that the pane is beside it. Kitty's launch is not
+targeted either and was not examined.
+
+Pinned by `test/terminal-split.test.ts`.
+
+### 2026-12-07 — A shell command that names no timeout gets one: 300 seconds
+
+Pi's `bash` and `powershell` tools take an optional `timeout` in seconds and have no default. In the holdout run of
+2026-12-06 four sessions, one in each pi-daddy arm, ran `npm test` on a test the worker had just written; the
+command never returned and each session sat until the benchmark's 900 second limit. A session outside a benchmark
+has no such limit.
+
+`extensions/command-limit.ts` gives a call without a `timeout` one before it runs, by changing `event.input` in
+Pi's `tool_call` hook, in every session pi-daddy is loaded in, children included. A call that names its own
+`timeout` is left alone whatever the value, so the limit is a default and never a ceiling. When a command is
+stopped at the default, a line is added to its result saying that the limit was Daddy's default, that a command
+which hung is to be fixed and not simply run again, and that a command which needs longer is to be called with its
+own `timeout`. `PI_DADDY_COMMAND_TIMEOUT` sets the seconds; `0` or `off` removes the limit, and a value that is no
+number of seconds leaves the default in place.
+
+Asked for by the owner before the release, and on by default without a measurement of its own: it is a limit of
+the same kind as the review budget, not a feature that changes what the worker is told to do, and its effect on a
+command that finishes in time is nothing. What it can cost: a real command that needs more than five minutes and
+names no timeout is stopped once, and the worker must then call it with one. 300 seconds is a first value, well
+under the benchmark's 900 second session limit; no other was tried.
+
+In the benchmark every pi-daddy arm now has it and plain Pi does not, so a hang costs an arm 300 seconds where it
+cost 900, and results on fair-limiter from before are not comparable with ones from after.
+
+Pinned by `test/command-limit.test.ts` and, with Pi's own `bash` tool in a real session,
+`test-integration/pi-sdk/command-limit.it.ts`.
+
+### 2026-12-07 — The holdout run: four features become defaults, the ledger stays off
+
+The holdout run of 2026-12-06 (Luna at medium, 180 sessions: the holdout set's 7 complex tasks and 2 probes, 5
+arms, 4 repetitions), read against the marks fixed before it (the entry below).
+
+| arm | passed of 36 | complex of 28 | probes of 8 | total cost | median wall | ended BLOCKED | failures approved |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `plain-pi` | 30 | 22 | 8 | $0.046 | 31 s | 0 | 3 of 6 |
+| `standard` | 30 | 22 | 8 | $0.127 | 45 s | 4 | 5 of 6 |
+| `standard-fix` | 33 | 25 | 8 | $0.143 | 67 s | 1 | 3 of 3 |
+| `standard-checks` | 33 | 25 | 8 | $0.143 | 38 s | 0 | 2 of 3 |
+| `standard-ledger` | 33 | 25 | 8 | $0.175 | 70 s | 0 | 0 of 3 |
+
+- `standard-fix` against `standard`: all four marks held. 7 of 7 sessions with a FAIL sign-off changed a file
+  afterwards (`standard`: 2 of 5); 33 passes against 30; 1 session ended BLOCKED on work the verifier passes against
+  3; median cost 0.0036 against 0.0027, 1.33 times.
+- `standard-checks` against `standard-fix`: both marks held. 33 against 33, and a median cost of 0.0023 against
+  0.0036.
+- `standard-ledger` against `standard-fix`: one mark missed. `standard-fix` failed 3 sessions, so the ledger arm
+  could fail at most 2, and it failed 3. The other three held: no failure approved against 3, the same median cost,
+  a mean wall time 1.27 times.
+
+Decision: `editcheck`, `brief`, `answer` and `fixfirst` are on by default (`DEFAULT_FEATURES` in
+`extensions/features.ts`). `ledger` stays off. An empty `PI_DADDY_FEATURES`, or an empty saved list, still turns
+everything off, and the dashboard still switches each one.
+
+Both runs together, 72 sessions an arm: plain Pi 59, `standard` 62, `standard-fix` 65, `standard-checks` 66,
+`standard-ledger` 67. On the complex tasks, 49 an arm: 41, 42, 45, 44, 46.
+
+What else the run shows:
+
+- Standard without these features did no better than plain Pi on the holdout set (30 against 30) at 2.8 times the
+  cost, and approved 5 of its 6 failures. With the four defaults it passes 33 at 3.1 times plain Pi's total cost.
+- The ledger arm approved none of its 5 failures over the two runs; `standard`, `standard-fix` and
+  `standard-checks` approved 18 of their 23. That is the ledger's one consistent effect, and it was not one of its marks. It passed one session more than
+  `standard-checks` over 72, for about a fifth more cost.
+- Four sessions ran into the 900 second limit, one in each pi-daddy arm, all on fair-limiter. In each the worker
+  ran `npm test` on a test it had written for the fake clock and the command never returned. Nothing limits how
+  long a command of the worker's may run. Plain Pi had no timeout.
+- merge-config passed 9 of its 20 sessions and no arm does better than 2 of 4. Its misses are stated rules (a null
+  inside an object that is new to the result, an object removed by one layer and set again by the next). No
+  review ran in the two ledger sessions that failed it, and the requirements check did not catch it.
+
+In the benchmark every ecosystem arm still names its features, so `standard` remains Standard with none of them and
+earlier results stay comparable; what ships by default is the `standard-checks` arm.
+
+Not established: these four on any model but Luna at medium, on real work, or in Ambitious, which no quality run
+has measured. The marks for the ledger were mine and one session decided the miss; it is off because the rule says
+so, not because it was shown to do harm.
+
+### 2026-12-06 — The first quality run: what held, what did not, and the marks for the holdout run
+
+The quality run of 2026-12-06 (Luna at medium, 252 sessions: the working set's 7 complex tasks and 5 probes, 7
+arms, 3 repetitions; every session completed and was scored).
+
+| arm | passed of 36 | complex of 21 | probes of 15 | total cost | mean wall | ended BLOCKED |
+| --- | --- | --- | --- | --- | --- | --- |
+| `plain-pi` | 29 | 19 | 10 | $0.048 | 30 s | 0 |
+| `standard` | 32 | 20 | 12 | $0.125 | 51 s | 3 |
+| `standard-fix` | 32 | 20 | 12 | $0.127 | 51 s | 0 |
+| `standard-checks` | 33 | 19 | 14 | $0.131 | 54 s | 0 |
+| `standard-ledger` | 34 | 21 | 13 | $0.152 | 70 s | 0 |
+| `standard-tests` | 34 | 20 | 14 | $0.211 | 81 s | 1 |
+| `standard-tests-strong` | 34 | 20 | 14 | over $3.02 | 145 s | 0 |
+
+The set was too easy to carry the marks written for it. Nine of the twelve tasks passed in every session of every
+arm, plain Pi included, so each arm's result rests on floor-area, crew-roster and split-bill, nine sessions an arm.
+`standard` already passed 20 of 21 complex sessions, which made "at least 2 more" and "at least 3 more complex
+passes" impossible before the run began. Those marks were set without a baseline for the new task set; that was the
+mistake, and they are recorded as missed, not reinterpreted.
+
+Against the marks:
+
+- `standard-fix` against `standard`: FAIL sign-offs acted on, 2 of 2, held; 2 more complex passes, missed (20
+  against 20); probes 12 against 12, held; at most 2 pairs that pass in `standard` and fail here, missed (3, with 3
+  gained: the per-task totals of the two arms are identical, and the pairs differ only in which repetition failed);
+  cost 0.0024 against 0.0026 at the median, held. What it shows beyond the marks: over the five arms that have
+  `fixfirst`, 17 of 20 sessions with a FAIL sign-off changed a file afterwards (15 of the 17 then passed the
+  verifier), against 1 of 5 in `standard`; and `standard` ended BLOCKED three times, each on work the verifier
+  passes, against once in the 180 sessions of those five arms.
+- `standard-checks` against `standard-fix`: 33 against 32 and a lower median cost. Both marks held. split-bill
+  passed 12 of 12 sessions in the four arms that have the standard final answer and 2 of 6 in the two Standard arms
+  without it (plain Pi 0 of 3): the answer shape asks for conflicts and the choice made, and that is what the probe
+  checks. crew-roster, the other conflict probe, did not move.
+- `standard-ledger` against `standard-fix`: 3 more complex passes, missed (21 of 21 against 20, the most the set
+  allowed); probes 13 against 12, held. It is the only arm that passed floor-area three times and the only one with
+  no incorrect approval among its failures. It costs about a fifth more than `standard-fix` and takes about 40
+  percent longer on average.
+- `standard-tests`: 20 of 21 complex, held (so did `standard`); wrong tests, missed: all 4 of its failing acceptance
+  checks were wrong tests when read by hand (an invented lower-case key, a floating-point sum compared with 100, an
+  expected list that contradicts the request, a fixture that never ends); median cost 0.0048 against a limit of
+  0.0039, missed. In each case the worker said the test was wrong and did not bend the code to it.
+- `standard-tests-strong`: 20 of 21 complex, held; its 2 failing checks both state split-bill's own impossible
+  requirement, so neither is a wrong test; cost missed by a factor of about forty. Sol at high thinking did not
+  deliver the tests within the 180 second limit in 8 of 27 sessions, and a delivered suite cost 0.144 dollars at the
+  median. Both test arms passed all their tests on a floor-area delivery the verifier failed.
+
+Decisions. `oracle` and `acceptance` stay off and are not measured further as they are: they added nothing over the
+ledger on this set, the small model's tests were wrong where they failed and blind where it mattered, and the
+strong model's cost and delay rule it out. `editcheck`, `brief` and `answer` held their marks and go to the holdout
+run, as the rule says. `fixfirst` and `ledger` missed marks that this set could not have met; they stay off, and
+are measured again in the same holdout run against marks that depend on the room there is.
+
+Marks for the holdout run, fixed before it (Luna at medium; the holdout set's 7 complex tasks and 2 probes, 4
+repetitions, 36 sessions an arm; arms `plain-pi`, `standard`, `standard-fix`, `standard-checks`,
+`standard-ledger`):
+
+- `standard-checks` against `standard-fix`: at most 1 pass fewer over 36, and a median cost at most 15 percent
+  higher. If both hold, `editcheck`, `brief` and `answer` become defaults.
+- `standard-fix` against `standard`: at least 3 in 4 sessions with a FAIL sign-off change a file afterwards; at
+  most 1 pass fewer over 36; no more sessions that end BLOCKED on work the verifier passes; a median cost at most
+  1.5 times. If all hold, `fixfirst` becomes a default.
+- `standard-ledger` against `standard-fix`: with F the sessions `standard-fix` fails, the ledger arm fails at most
+  F less a third of F rounded up (and none when F is 0); no more incorrect approvals; a median cost at most 1.5
+  times and a mean wall time at most twice. If all hold, `ledger` becomes a default.
+
+Not established by this run: anything about pass rates beyond three tasks; whether the gains hold on other models
+or on real work; and whether a fix made for a reviewer's wrong blocker ever breaks correct work (none was seen: no
+arm with `fixfirst` passed fewer sessions than `standard`).
+
+### 2026-12-06 — The features are settings too: the dashboard switches them, the environment still decides alone
+
+Asked for by the owner the day the features were built: switch them in the dashboard, and try them on by default.
+
+`extensions/features.ts` now reads a feature from three places, in this order. `PI_DADDY_FEATURES`, when the
+variable is set at all, decides alone: an empty value means none. Otherwise the `features` list saved in
+`ecosystem.json`. Otherwise `DEFAULT_FEATURES`, which is empty. The saved list is re-read when the file changes, so
+a toggle applies from the next request without a restart.
+
+The dashboard lists every feature with one line on what it does and costs: a card in the web view, and a section
+under Settings in the terminal panel with `[u]` to toggle one, all, or none. A toggle goes through `/api/config`
+(`toggleFeature`) to `setFeature`, which writes the list back and touches no other setting. It is refused while
+the variable is set (the screen says the environment decides), for an unknown name, and for `ledger` while `oracle`
+or `acceptance` needs it. "All on" leaves out `profile`, which sends requests to another provider.
+
+On by default: not shipped. The rule of the same day stands, that a feature becomes a default when its pass marks
+hold on a live run, and the smoke run gives two reasons to keep it: with Sol as the strong tier the planning call
+and the tests cost about 0.15 dollars a request, and tests written by a small model passed on a wrong delivery.
+The owner can have them on in every session of a profile from the dashboard, which is what trying them needs; the
+shipped default is one constant to change when the run is read.
+
+So that this cannot disturb a measurement, the benchmark sets `PI_DADDY_FEATURES` in every ecosystem arm's session,
+empty for an arm that names none, and `npm test` does the same for the unit suites.
+
+Found on the way and fixed: the web dashboard's Enable and Disable buttons for optional tools did nothing. The
+tool's name was written into an inline `onclick` inside double quotes, so its own quotes ended the attribute and
+the click raised a syntax error. Both sets of buttons now carry the name in a data attribute and one listener
+reads it; checked in Chromium.
+
+Pinned by `test/feature-settings.test.ts`.
+
+### 2026-12-06 — After a FAIL sign-off the hold says to fix the blockers first (feature `fixfirst`, off until measured)
+
+The quality smoke run of 2026-12-06 (Luna at medium, floor-area and order-total, five Standard arms) had four
+sessions whose sign-off review answered FAIL, each naming a concrete defect. In all four the worker changed no file
+afterwards, called the review again, got the same FAIL and settled BLOCKED, with replies such as "Per your
+instruction, I did not change the code" and "I left the implementation unchanged, as requested". The verifier
+failed all four; in two the reviewer's blocker concerned the check the verifier failed. In the full run of
+2026-12-05 (Ambitious arms) 10 of 23 sessions with a FAIL sign-off changed nothing afterwards.
+
+The cause is the hold's own wording (`settleReviewedRequest` in `extensions/final-review.ts`, texts in
+`extensions/review-records.ts`). It says "Make this call now, once" for the check that follows a FAIL, says to
+report the reviews' notes "instead of fixing the notes", and nowhere says to fix a blocker. A small model reads the
+first as "call the review again at once" and the second as "fix nothing". The automatic cold review's message
+says "Fix these blockers"; the sign-off hold did not.
+
+With `fixfirst` named in `PI_DADDY_FEATURES`: the hold after a FAIL shows the reviewer's answer again (up to 1,500
+characters), says to fix each blocker in the code and run what shows it fixed before the review is called, or to
+contest a blocker once, and only then gives the call ("Then make this call, once"); the first hold adds that a FAIL
+verdict is to be answered by a fix and not by another call; and the rule about notes reads "Blockers are to be
+fixed; notes are not". Budgets, verdict handling and what the reviewer is sent are unchanged.
+
+It is a switch and not the default because of the rule adopted the same day: a change becomes a default when its
+pass marks hold on a live run. The risk it carries is the worker "fixing" a blocker that was wrong: in the
+2026-12-05 run 9 of the 10 sessions that changed nothing after a FAIL had work the verifier passes.
+
+The benchmark's `standard-fix` arm measures it against `standard`, and every quality arm now includes it and is
+measured against `standard-fix`, so that a gain from fixing a reported blocker is not credited to the arm's own
+features. The report prints, per arm, the sessions with a FAIL sign-off, how many changed a file afterwards, and
+the verifier's verdict on each group (`readSignoffFollowUp` in `benchmarks/ambition/observe.mjs`).
+
+Pass marks, fixed before the run (the same 12 working-set tasks and 3 repetitions as the quality arms, so 36
+sessions an arm, `standard-fix` against `standard`): of the sessions with a FAIL sign-off, at least 3 in 4 change a
+file afterwards (the smoke run: 0 of 4); at least 2 more complex passes of 21; at most 1 fewer probe pass of 15; at
+most 2 sessions that pass in `standard` and fail here; median cost at most 1.5 times `standard`.
+
+Pinned by `test/final-review.test.ts` ("with fixfirst named, a FAIL sign-off is answered by a hold that says to
+fix the blockers first").
+
+### 2026-12-06 — A decision model reads each request and reply in shadow; nothing acts on it yet
+
+Feature `profile` in `PI_DADDY_FEATURES`, off by default and not part of `all`: it sends the request, its numbered
+sentences and each reply the worker stops on to the decision model's provider (secrets redacted as for the harvest
+classifier), so it is on only when named itself. The model is `PI_DADDY_PROFILE_MODEL`, else the classifier chosen in
+the dashboard (`harvest.classifier`); with neither, the record says `no-model` and nothing is sent.
+
+`extensions/request-profile.ts` asks, for the owning parent's requests only (questions in
+`src/products/request-profile.ts`, several per call through `askDecisions` in `src/products/decision-classifier.ts`):
+
+- as the request begins, without delaying it: what it asks for (`change`, `answer`, `review`, `plan`), its size by
+  the definitions the worker is given (`small`, `medium`, `large`), and for each numbered sentence
+  (`requirementClauses`) the probability that it is a requirement and not background;
+- at each stop (`agent_before_settle`, the first 6 of a request): what the reply is (`finished`, `partial`,
+  `question`, `announcement`) and the probability that the delivery needs an independent review.
+
+One `pi-daddy-request-profile` entry is written when the request has settled, before the health line so that line
+counts the calls (metered as `request-profile`). It sets each answer beside what the harness did at the same point:
+the worker's own `Size:` line, the edits and runs so far, and after each reply whether the harness sent it on as an
+unstarted plan (`pi-daddy-plan-not-started`), continued the request for another reason, or settled. A call that
+gave no answer is named in `unavailable`; an answer outside what was offered is recorded as none. The settle waits
+at most 8 seconds for answers still on their way; a call is given 12.
+
+Nothing reads the entry back. No rule, review, tool list or prompt changes because of it, and no hook of this
+module returns anything to Pi.
+
+What forces it: the harness makes these decisions with fixed rules over the model's own words. Whether a reply
+announced a plan is a list of patterns, added on 2026-12-04 and widened the next day;
+the size is whatever the worker states, and Luna sized split-bill small every time; which sentences of a request
+are requirements is left to whoever reads the list. A decision model may judge these better. Replacing a rule with
+a model that is wrong more often would be worse than the rule, so the model is measured against the rules first.
+
+Decided against, for now: a decision model choosing between variants of each tool, and a plan inside a plan. Both
+change what the worker sees on every call, and neither has a measurement that says where the current tools fail.
+
+Not established: everything. No decision model has been asked these questions on a live run; the question wording
+is a first draft; and agreement with the harness is not correctness, since the harness's rule may be the one that
+is wrong. The benchmark's `standard-profile` arm records it, and the report sets the answers against the task tier
+(size), the harness's action (reply), the verifier (review needed) and the worker's stated size. What would let an
+answer steer, to be fixed as pass marks once the first run shows the base rates: the reply question must agree with
+the verifier-checked outcome more often than `announcedPlanOnly` does, and "review needed" must be higher on
+deliveries the verifier failed than on ones it passed.
+
+Pinned by `test/request-profile.test.ts` and, against real Pi, `test-integration/pi-sdk/work-mode.it.ts`.
+
+### 2026-12-06 — Six quality features, each off until a live run shows its pass marks hold
+
+`PI_DADDY_FEATURES` is a comma list (`all` for these six) read by `extensions/features.ts`; nothing is on without it.
+`extensions/quality.ts` wires all six into Pi's events for the owning parent's requests, in either work mode; a child
+session that inherits the variable gets the edit check and nothing else:
+
+- `editcheck`: after a successful `edit` or `write`, the file is parsed (`extensions/edit-check.ts`: `.js`, `.cjs`,
+  `.mjs` with `node --check`, `.json` with `JSON.parse`, TypeScript by stripping types in a child process, `.py` with
+  `ast.parse`), and a syntax error is appended to that tool result. A check that cannot run says nothing.
+- `brief`: the workspace's top-level files, package scripts and git state (at most 2,000 characters), as a hidden
+  message when a session's first request begins (`extensions/workspace-brief.ts`).
+- `answer`: a system prompt section asking for one final answer shape: what changed, the command that shows each
+  thing asked and what it printed, conflicts and the choice made, what is not done.
+- `ledger`: the request cut into its own sentences, list items and semicolon parts, numbered, at most 16
+  (`requirementClauses` in `src/kernel/requirements.ts`). Nothing is interpreted and no word is dropped; a request
+  with fewer than two clauses, more than 30 sentences or more than 6,000 characters gets none. The lines are the
+  request's contract with source `request` when the user wrote no `Done when:` list, so both reviews judge them line
+  by line, with one added rule: a line that only gives background is MET. A request that changed a file is held once
+  before the reviews (`pi-daddy-requirements-check`): the worker gets the numbered lines and must name the run that
+  exercises each one, with a separate run for each condition a line joins.
+- `oracle`: one model call as the request begins (`extensions/planning-oracle.ts`), which names requirements that
+  conflict and what to watch in each line; its answer reaches the worker as a hidden message marked as advice.
+- `acceptance`: one model call as the request begins writes a test per numbered line, from the request and the
+  files it names, before any implementation exists (`extensions/acceptance-tests.ts`, text in
+  `src/kernel/acceptance.ts`). The file is frozen read-only in a private temp directory outside the workspace. At
+  the requirements check the worker is told to run it (`node "<path>"`); Daddy reads that `bash` call's result,
+  trusts it only when the file's SHA-256 is unchanged, asks at most twice more while checks fail, and records a
+  `pi-daddy-acceptance` entry. The health line reports `tests 5/6 passed` or `tests: not run` and flags both.
+
+`oracle` and `acceptance` work from the numbered lines, so naming either turns `ledger` on. Both calls use
+`PI_DADDY_PLANNER_MODEL` when set, else the strong tier, else the session's model, at high thinking, and are metered
+as `planning-oracle` and `acceptance-tests`.
+
+Rule adopted with it: Daddy executes no model-written code on its own authority. It parses the test file and
+refuses one that does not parse; the worker's own governed `bash` runs it, under the session's usual approvals.
+
+What forces it: of the 53 failed sessions in the full Luna runs of 2026-12-04 and 2026-12-05, 45 had run a command
+after their last edit and still missed a requirement the request states in words ("touches itself anywhere", "keeps
+its place", "must not be modified"); reviewers signed off 8 wrong deliveries; and the list a worker wrote for itself
+left such a clause out (decision 2026-12-05). The harness survey of 2026-12-06 (Claude Code, Codex CLI, Gemini CLI,
+SWE-agent, Aider, opencode, Amp) pointed the same way: executable checks beat a second reader, requirements must
+come from the request's own words, and feedback right after an edit is cheap.
+
+Left out on purpose: skipping a review where the acceptance tests cover every line. Whether passing tests can
+stand in for a review is exactly what the first run measures (the report sets each test run against the verifier),
+so that rule waits for it.
+
+Not established: any of it. No live session has run with these features. Sentence splitting has only been checked
+against the benchmark's own request texts. A test written blind can be wrong about an interface the request did not
+name; the worker is told to say so instead of bending the code, and whether small models do that is unmeasured.
+The requirements check adds one model turn to every request that changes a file.
+
+Pass marks, fixed before the first run (Luna at medium; the working set's 7 complex tasks and 5 probes, 3
+repetitions, so 21 complex and 15 probe sessions an arm). Changed on 2026-12-06 after the smoke run and before any
+measured run: every quality arm now includes `fixfirst` (the entry above) and is read against `standard-fix`, not
+`standard`; the numbers are as first written. `standard-checks` has at most 1 pass fewer over its 36 sessions and a
+median cost at most 15 percent higher; `standard-ledger` has at least 3 more complex passes and at most 1 fewer
+probe pass; `standard-tests` or `standard-tests-strong` passes at least 19 of the 21 complex sessions, at most 1 in
+10 of its failing acceptance checks is a wrong test when read by hand, and its median cost is at most 3 times plain
+Pi's. A feature that misses its mark stays off. One that holds is run on the holdout set at 4 repetitions before it
+becomes a default.
+
+What the smoke run already says about them (2 tasks, 1 repetition, so nothing about pass rates): every feature
+fired. Luna's own acceptance tests passed 12 of 12 on a floor-area delivery the verifier failed, so tests written
+by the session's model can be too weak to catch what it misses. Sol's tests were the only arm to pass floor-area,
+at a median of 0.149 dollars a session against 0.005 for `standard`: with Sol at high thinking the strong planner
+cannot meet the cost mark, and the run can only show what it buys.
+
+Pinned by `test/quality.test.ts`, `test/edit-check.test.ts`, `test/workspace-brief.test.ts`,
+`test/planning-oracle.test.ts`, `test/acceptance-tests.test.ts` and, against real Pi,
+`test-integration/pi-sdk/work-mode.it.ts`. The benchmark's quality arms are in `benchmarks/ambition/arms.mjs`; its
+report has a table of what each feature did per arm, and `benchmarks/ambition/failures.mjs` sorts a run's failed
+sessions by how they ended. The same day the benchmark gained ten tasks (34 in all, 14 of them complex): the
+earlier tasks are unchanged, but a tier's total from before is not comparable with one from after.
+### 2026-12-06 — Windows Terminal is split even when the shell does not carry WT_SESSION
+
+`/dashboard split` and the automatic split at start found Windows Terminal only through `WT_SESSION`. A shell that
+Windows starts first and then hands to Windows Terminal as the default terminal (Command Prompt or a WSL
+distribution opened from the Start menu) is created before the terminal can set the variable, so the planner found
+no terminal and the command printed only the manual instructions, with no reason. Reported by the owner on
+2026-12-06 for both Command Prompt and WSL.
+
+`planTerminalSplit` (`src/products/terminal-split.ts`) now treats a Windows-hosted shell (native, or WSL by
+`WSL_DISTRO_NAME`) without `WT_SESSION` as inside Windows Terminal when a `WindowsTerminal.exe` process is running
+(`tasklist`, from WSL through interop, matched by image name because the rest of its output is localised) and
+nothing else claims the terminal (`TERM_PROGRAM`, `TERMINAL_EMULATOR`, ConEmu, Alacritty, a remote login). The pane
+goes to the most recently used window, which is what `wt -w 0` means; the confirmation says so, because that
+window was inferred. With `WT_SESSION` set nothing is probed and nothing changes. On native Windows the direct
+`wt` launch got a fallback through Windows PowerShell for a machine where Node cannot start the app alias; that
+fallback was removed on 2026-12-07 (see the entry above).
+
+When no pane can be opened, `openTerminalSplit` now returns the reason (`explainNoSplit`), so the command and the
+start-up warning say why: a classic console window, another program's terminal, or no supported terminal. The
+manual instructions (`panelFallbackText`) give the Command Prompt form beside the PowerShell form on Windows; the
+PowerShell form alone does not run in Command Prompt.
+
+Not established: none of the Windows paths has run on Windows here. The tests drive the planner with an injected
+probe, the launcher with stand-in executables, and the whole `/dashboard split` command in a WSL-shaped
+environment with stand-ins for `tasklist.exe` and `powershell.exe`. Whether Node starts the `wt` alias directly on
+the owner's machine is unknown, which is why the fallback exists. A classic console with a Windows Terminal window
+open elsewhere gets its pane in that other window.
+
+Pinned by `test/terminal-split.test.ts`.
+
 ### 2026-12-05 — The benchmark reads typographic quotes as plain ones
 
 The verifier kit's `finalMessage` and the claim label (`judge.mjs`) read ’ ‘ ʼ as ' and “ ” as " (`plainQuotes` in

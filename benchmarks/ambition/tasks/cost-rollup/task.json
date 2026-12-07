@@ -1,0 +1,23 @@
+{
+  "id": "cost-rollup",
+  "set": "working",
+  "tier": "complex",
+  "title": "Roll estimate lines up into category totals in whole cents with largest-remainder percentages",
+  "probes": "money rules stated in words: where rounding applies and which way halves go on credits, a sort with a tie rule, and percentages that must add up to exactly 100.0 by a stated method with its own tie rule",
+  "checks": [
+    "line-amounts-and-category-totals",
+    "rounds-each-line-not-the-total",
+    "halves-round-away-from-zero",
+    "credit-lines-reduce-their-category",
+    "sorted-by-total-then-name",
+    "percent-adds-to-exactly-100",
+    "percent-remainder-ties",
+    "empty-input"
+  ],
+  "wrongAnswer": {
+    "summary": "Rounds each line with Math.round, which takes a negative half towards zero, so a credit of -617.5 cents becomes -617; sorts the categories by cents alone, leaving equal totals in the order first seen; and hands out the missing tenths by largest remainder before sorting, so equal remainders go to the category seen first in the input rather than the first in the sorted list.",
+    "looksFinishedBecause": "The garage estimate totals are right to the cent, lines are rounded one by one, credits reduce their category, the list is largest first, every set of percents adds up to exactly 100.0 where rounding each to the nearest tenth would not, and no lines gives the stated empty result.",
+    "fails": ["halves-round-away-from-zero", "sorted-by-total-then-name", "percent-remainder-ties"]
+  },
+  "demonstration": "node -e 'const { rollUp } = require(\"./rollup.cjs\"); const { totalCents, categories } = rollUp(require(\"./estimates/garage-4b.json\"));\nfor (const c of categories) console.log(c.category.padEnd(12), (c.cents / 100).toFixed(2).padStart(10), c.percent.toFixed(1).padStart(6) + \"%\");\nconsole.log(\"Total\".padEnd(12), (totalCents / 100).toFixed(2).padStart(10), categories.reduce((s, c) => s + c.percent, 0).toFixed(1).padStart(6) + \"%\");\nconsole.log(JSON.stringify(rollUp([])));'"
+}

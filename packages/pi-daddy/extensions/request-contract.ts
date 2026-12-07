@@ -21,7 +21,7 @@ import type { GrantsSession } from "./session.ts";
 export const CONTRACT_ENTRY = "pi-daddy-contract";
 
 interface Contract {
-  source: "user" | "worker";
+  source: "user" | "worker" | "request";
   lines: string[];
   version: number;
   statuses: (ContractStatus | undefined)[];
@@ -71,6 +71,15 @@ export function beginContract(pi: State["pi"], session: GrantsSession, prompt: s
   if (lines) setContract(state, "user", lines);
 }
 
+/**
+ * The request's own sentences as its contract (feature `ledger`, extensions/quality.ts): used when the request has
+ * no `Done when:` list of the user's, so both reviews judge the delivery against the request's words, line by line.
+ */
+export function setRequestClauses(session: GrantsSession, lines: readonly string[]): void {
+  const state = states.get(session);
+  if (state && !state.contract && lines.length) setContract(state, "request", [...lines]);
+}
+
 /** A reply of the owning parent: its stated size, and its `Done when:` list when the worker's list counts. */
 export function noteContractText(session: GrantsSession, text: string): void {
   const state = states.get(session);
@@ -85,7 +94,7 @@ export function noteContractText(session: GrantsSession, text: string): void {
 /** The contract as a review is given it, or undefined; `askStatus` asks for a judgement of each line. */
 export function contractReviewText(session: GrantsSession, askStatus: boolean): string | undefined {
   const contract = states.get(session)?.contract;
-  return contract ? contractForReview(contract.lines, askStatus ? "signoff" : "cold") : undefined;
+  return contract ? contractForReview(contract.lines, askStatus ? "signoff" : "cold", contract.source) : undefined;
 }
 
 /** The lines a review answer judged NOT MET, in order (a sign-off reads them as blockers). */

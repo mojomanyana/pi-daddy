@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ecosystemSettings, selectArms, sessionSeed } from "./arms.mjs";
+import { ecosystemSettings, selectArms, sessionSeed, usesDecisionModel, usesStrongModel } from "./arms.mjs";
 import { FAKE_SUBJECT, defaultBehaviour, fakeScript } from "./dry-run.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import {
@@ -79,7 +79,17 @@ function prepareLive(options, arms, deps) {
     });
   const selected = credentialOf(options.model);
   // Only a strong-review arm's profile also holds the strong model's provider; every other arm keeps the one.
-  const strong = arms.some((arm) => arm.strongReview) ? credentialOf(options.strongModel) : null;
+  const strong = arms.some(usesStrongModel) ? credentialOf(options.strongModel) : null;
+  // Only the profile arm's profile also holds the decision model's provider. openrouter-direct has no auth.json
+  // entry: the session reads OPENROUTER_API_KEY from its environment, which is kept for that arm alone.
+  let decision = null;
+  if (arms.some(usesDecisionModel)) {
+    if (splitModel(options.decisionModel, "--decision-model").provider === "openrouter-direct") {
+      if (!deps.env.OPENROUTER_API_KEY)
+        throw new Error(`--decision-model ${options.decisionModel} needs OPENROUTER_API_KEY in the environment`);
+      decision = { credential: {}, keep: ["OPENROUTER_API_KEY"] };
+    } else decision = credentialOf(options.decisionModel);
+  }
   const pi = deps.resolvePi(deps.env);
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
@@ -90,7 +100,25 @@ function prepareLive(options, arms, deps) {
     ...selected,
     strongCredential: strong ? { ...strong.credential, ...selected.credential } : undefined,
     strongKeep: strong ? [...new Set([...selected.keep, ...strong.keep])] : undefined,
+    decisionCredential: decision ? { ...decision.credential, ...selected.credential } : undefined,
+    decisionKeep: decision ? [...new Set([...selected.keep, ...decision.keep])] : undefined,
     linkAuth: options.linkOauth ? (deps.authPath ?? operatorAuthPath()) : undefined,
+  };
+}
+
+/**
+ * The credential and the kept variables of one arm's profile: the run's own, plus a strong model's for a strong arm
+ * and a decision model's for the profile arm. A dry run has neither credential, and none is made up for it.
+ */
+function armAccess(arm, context) {
+  const parts = [
+    usesStrongModel(arm) && [context.strongCredential, context.strongKeep],
+    usesDecisionModel(arm) && [context.decisionCredential, context.decisionKeep],
+  ].filter(Boolean);
+  const credentials = parts.map(([credential]) => credential).filter(Boolean);
+  return {
+    credential: credentials.length ? Object.assign({}, context.credential, ...credentials) : context.credential,
+    keep: [...new Set([...context.keep, ...parts.flatMap(([, keep]) => keep ?? [])])],
   };
 }
 
@@ -115,14 +143,19 @@ async function runCell(cell, context) {
   mkdirSync(join(root, "ledger"));
 
   prepareWorkspace(task, workspace);
+  const access = armAccess(arm, context);
   writeProfile(profileDir, {
     settings: profileSettings({ arm, model: options.model, thinking: options.thinking, packages: context.packages }),
     ecosystemSettings: ecosystemSettings(arm, { strongModel: options.strongModel }),
-    credential: arm.strongReview ? context.strongCredential : context.credential,
+    credential: access.credential,
     linkAuth: context.linkAuth,
   });
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
   const extra = {};
+  // A strong-planner arm's planning call and acceptance tests run on the strong model; nothing else moves.
+  if (arm.strongPlanner) extra.PI_DADDY_PLANNER_MODEL = options.strongModel;
+  // The profile arm's decision model: it reads each request and reply and steers nothing.
+  if (arm.decisionModel) extra.PI_DADDY_PROFILE_MODEL = options.decisionModel;
   if (!live) {
     extra.AMBITION_BENCH_FAKE_SCRIPT = join(root, "fake-script.json");
     writeFileSync(
@@ -138,7 +171,7 @@ async function runCell(cell, context) {
       profileDir,
       arm,
       ledgerPath,
-      keep: arm.strongReview ? context.strongKeep : context.keep,
+      keep: access.keep,
       extra,
       cwd: workspace,
     }),
@@ -185,6 +218,9 @@ async function runCell(cell, context) {
       coldReviewsUnavailable: session.coldReviewsUnavailable,
       contract: session.contract,
       health: session.health,
+      quality: session.quality,
+      profile: session.profile,
+      signoff: session.signoff,
       tools: events.tools,
       usage: sessionUsage({ events, ledger: readLedger(ledgerPath), ecosystem: arm.ecosystem, session }),
       eventsTruncated: process.eventsTruncated,
@@ -222,7 +258,7 @@ export async function runBenchmark(options, overrides = {}) {
   };
   const live = options.live === true;
   const tasks = selectTasks(options.tasks, options.tiers);
-  const arms = selectArms(options.arms, { strongModel: options.strongModel });
+  const arms = selectArms(options.arms, { strongModel: options.strongModel, decisionModel: options.decisionModel });
   const plan = planRun({
     tasks,
     arms,
@@ -237,6 +273,7 @@ export async function runBenchmark(options, overrides = {}) {
     live
       ? `LIVE RUN: about to start ${plan.sessions} Pi sessions (${plan.shape}) on ${options.model}, thinking ${options.thinking}, ` +
           (options.strongModel ? `reviews of the -strong-review arms on ${options.strongModel}, ` : "") +
+          (options.decisionModel ? `the decision model of the -profile arm is ${options.decisionModel}, ` : "") +
           `up to ${options.timeoutSec} s each. This spends tokens.`
       : `Dry run: ${plan.sessions} scripted sessions (${plan.shape}). No model is called and no credential is read.`,
   );
@@ -264,7 +301,11 @@ export async function runBenchmark(options, overrides = {}) {
     thinking: options.thinking,
     // The model the -strong-review arms run pi-daddy's reviews on, and which arms those are; null without one.
     strongModel: options.strongModel ?? null,
-    strongReviewArms: arms.filter((arm) => arm.strongReview).map((arm) => ({ id: arm.id, sameModelArm: arm.sameModelArm })),
+    strongReviewArms: arms
+      .filter((arm) => arm.strongReview)
+      .map((arm) => ({ id: arm.id, sameModelArm: arm.sameModelArm })),
+    // The decision model the -profile arm's request profile asks; null without one.
+    decisionModel: options.decisionModel ?? null,
     switchArms: arms.filter((arm) => arm.against).map((arm) => ({ id: arm.id, against: arm.against, env: arm.env })),
     timeoutSec: options.timeoutSec,
     reps: options.reps,
