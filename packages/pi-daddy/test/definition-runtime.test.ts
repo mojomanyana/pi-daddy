@@ -5,8 +5,10 @@ import { join } from "node:path";
 import {
   definitionRuntimeSettingsFrom,
   resolveDefinitionRuntime,
+  resolveWithDefaultThinking,
   type DefinitionRuntimeSettings,
 } from "../extensions/definition-runtime.ts";
+import { runtimePairUnavailable } from "../src/kernel/model-preflight.ts";
 import { createGrantsSession } from "../extensions/session.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
@@ -90,4 +92,67 @@ test("a session loads committed definition runtime settings and starts with no o
   } finally {
     process.chdir(previous);
   }
+});
+
+test("a sign-off review's default thinking level falls back on a model that does not offer it", () => {
+  // Breaks if: Daddy's own default level (medium, nobody's choice) is again refused like a chosen one. On a model
+  // declared without thinking, as a local model usually is, that refused every sign-off review before it started
+  // (found 2026-12-07 preparing a local-model run). Also breaks if a level somebody chose is changed instead of
+  // refused, or a model that is simply unknown is reported as a thinking problem.
+  const models: Record<string, unknown> = {
+    "local/plain": { reasoning: false },
+    "host/thinker": { reasoning: true },
+    "host/high-only": { reasoning: true, thinkingLevelMap: { minimal: null, low: null, medium: null } },
+    "host/never-off": { reasoning: true, thinkingLevelMap: { off: null, minimal: null, medium: null } },
+  };
+  const catalogue = { find: (provider: string, id: string) => models[`${provider}/${id}`] };
+  const input = (piModel: string, piThinking: string | undefined, explicit = {}) => ({
+    definition: "review",
+    explicit,
+    session: new Map(),
+    settings: { defaults: {}, definitions: new Map() },
+    piModel,
+    piThinking,
+    unavailable: (choice: { model?: string; thinking?: string }) => runtimePairUnavailable(choice, catalogue),
+  });
+  // What happened before: the default stood where Pi's level would and was refused.
+  assert.throws(
+    () => resolveDefinitionRuntime(input("local/plain", "medium")),
+    /model local\/plain does not support thinking medium/,
+  );
+  // Pi's own level for a session on that model is off, and the review runs at it.
+  assert.deepEqual(resolveWithDefaultThinking(input("local/plain", "off"), "medium"), {
+    model: "local/plain",
+    modelSource: "pi",
+    thinking: "off",
+    thinkingSource: "pi",
+  });
+  // Pi's level unknown: the child is started without a level, and Pi fits its own.
+  assert.equal(resolveWithDefaultThinking(input("local/plain", undefined), "medium").thinking, undefined);
+  // The session thinks at a level the review's model does not offer either: without thinking, the last thing tried.
+  assert.equal(resolveWithDefaultThinking(input("local/plain", "high"), "medium").thinking, "off");
+  // A model that offers the default gets it, whatever the session's own level is.
+  assert.equal(resolveWithDefaultThinking(input("host/thinker", "high"), "medium").thinking, "medium");
+  // A model that offers thinking but not the default reviews at the session's level.
+  assert.equal(resolveWithDefaultThinking(input("host/high-only", "high"), "medium").thinking, "high");
+  // No default given: exactly resolveDefinitionRuntime, refusal included.
+  assert.throws(
+    () => resolveWithDefaultThinking(input("local/plain", "medium"), undefined),
+    /does not support thinking medium/,
+  );
+  // A chosen level is never changed: the operator's, or the caller's own.
+  assert.throws(
+    () => resolveWithDefaultThinking(input("local/plain", "off", { thinking: "low" }), "medium"),
+    /model local\/plain does not support thinking low/,
+  );
+  // When no level fits, the refusal names the default that was wanted, not the last thing tried.
+  assert.throws(
+    () => resolveWithDefaultThinking(input("host/never-off", "minimal"), "medium"),
+    /model host\/never-off does not support thinking medium/,
+  );
+  // An unknown model is refused for what it is.
+  assert.throws(
+    () => resolveWithDefaultThinking(input("absent/model", "off"), "medium"),
+    /model absent\/model is not in pi's session catalogue/,
+  );
 });

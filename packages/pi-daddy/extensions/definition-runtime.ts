@@ -159,3 +159,27 @@ export function resolveDefinitionRuntime(input: {
   }
   throw new Error(refusal ?? "no locally usable configured runtime pair");
 }
+
+/**
+ * `resolveDefinitionRuntime` for a call whose thinking level is Daddy's own default and nobody's choice: a sign-off
+ * review, which thinks at medium unless the operator set a level (decision 2026-12-04). A model that does not
+ * offer that level is tried at Pi's level for the session, which Pi has already fitted to the session's model, and
+ * then without thinking. Until 2026-12-07 the default was refused like a chosen level, so on a model declared
+ * without thinking, as a local model usually is, every sign-off review was refused before it started. A level
+ * somebody chose is in `explicit`, the session or the settings, is the same on every attempt, and is still refused.
+ */
+export function resolveWithDefaultThinking(
+  input: Parameters<typeof resolveDefinitionRuntime>[0],
+  defaultThinking: string | undefined,
+): ResolvedDefinitionRuntime {
+  if (defaultThinking === undefined) return resolveDefinitionRuntime(input);
+  let first: unknown;
+  for (const piThinking of new Set([defaultThinking, input.piThinking, "off"])) {
+    try {
+      return resolveDefinitionRuntime({ ...input, piThinking });
+    } catch (error) {
+      first ??= error;
+    }
+  }
+  throw first;
+}
