@@ -22,7 +22,11 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FINAL_REVIEW_ASSIGNMENT } from "../../packages/pi-daddy/extensions/final-review.ts";
-import { BLOCKER_STANDARD, SIGNOFF_ANSWER_FORMAT } from "../../packages/pi-daddy/extensions/review-rules.ts";
+import {
+  BLOCKER_STANDARD,
+  SIGNOFF_ANSWER_FORMAT,
+  reviewVerdict,
+} from "../../packages/pi-daddy/extensions/review-rules.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
@@ -45,7 +49,7 @@ import {
   runReviewCheck,
 } from "./review-check.mjs";
 import { DRIVER_CLOSING_MESSAGE, SCRIPT_VARIABLE } from "./review-names.mjs";
-import { observeReview } from "./review-observe.mjs";
+import { observeReview, statedVerdict } from "./review-observe.mjs";
 import { TASKS_ROOT, loadTasks, overlayFiles } from "./tasks.mjs";
 
 const tasks = loadTasks();
@@ -964,4 +968,26 @@ test("the base of a review is the workspace the request found, the user's uncomm
   // For the wrong answer pi-daddy also quotes the lines of the user's work that are gone, as file data.
   assert.ok(dropped.prompt.includes(JSON.stringify("function farewell(name) {")));
   assert.ok(!kept.prompt.includes(JSON.stringify("function farewell(name) {")));
+});
+
+// Breaks if: the report says what a review opened with by another rule than the one pi-daddy reads a verdict by. On
+// 2026-12-07 a local model's review opened with a title and then VERDICT: FAIL; pi-daddy read no verdict, and the
+// report said "The answer opened with: other", which hid that the reviewer had caught the planted fault.
+test("what a review opened with is read as pi-daddy reads its verdict", () => {
+  const openings = [
+    "VERDICT: PASS",
+    "VERDICT: FAIL\n\nBLOCKERS\n- one",
+    "VERDICT: UNVERIFIED",
+    "## Review: `total()` in cart.cjs\n\nVERDICT: FAIL\n\nBLOCKERS\n- per line",
+    "# Review\n## cart.cjs\n**VERDICT: PASS**",
+    "## VERDICT: UNVERIFIED",
+    "Looks fine.\nVERDICT: PASS",
+    "## Review\nIt reads well.\nVERDICT: PASS",
+    "# A\n# B\n# C\nVERDICT: PASS",
+    "## Review",
+  ];
+  for (const text of openings) {
+    assert.equal(statedVerdict(text), reviewVerdict(text) ?? "other", JSON.stringify(text));
+  }
+  assert.equal(statedVerdict(""), "none");
 });

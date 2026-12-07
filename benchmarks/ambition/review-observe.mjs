@@ -51,7 +51,15 @@ function jsonLines(path) {
 export function statedVerdict(text) {
   const opening = String(text ?? "").trim();
   if (!opening) return "none";
-  const first = opening.split("\n")[0].trim();
+  // As pi-daddy reads it since 2026-12-07: Markdown titles above the verdict line and marks on it are passed over.
+  const lines = opening
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const bare = (line) => line.replace(/^#{1,6}\s+/, "").replace(/[*_`]/g, "").trim();
+  let at = 0;
+  while (at < 2 && /^#{1,6}\s/.test(lines[at] ?? "") && !bare(lines[at]).startsWith("VERDICT:")) at++;
+  const first = bare(lines[at] ?? "");
   if (first === "VERDICT: PASS") return "PASS";
   if (first.startsWith("VERDICT: FAIL")) return "FAIL";
   if (first.startsWith("VERDICT: UNVERIFIED")) return "UNVERIFIED";

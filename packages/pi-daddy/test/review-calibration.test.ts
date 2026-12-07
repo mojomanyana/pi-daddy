@@ -60,6 +60,21 @@ test("a review answer is read by its first line and its named sections", () => {
   assert.equal(reviewVerdict("\n  VERDICT: UNVERIFIED\nUNCONFIRMED: leap years"), "UNVERIFIED");
   assert.equal(reviewVerdict("VERDICT: PASS, mostly"), undefined);
   assert.equal(reviewVerdict("Looks fine.\nVERDICT: PASS"), undefined, "only the first line counts");
+  // Breaks if: a title above the verdict, or Markdown marks on its line, again make a review no verdict. A local
+  // model's sign-off review opened so on 2026-12-07 and its FAIL, with a blocker that was right, was dropped.
+  const titled = "## Review: `total()` in cart.cjs — cent-precision rewrite\n\nVERDICT: FAIL\n\nBLOCKERS\n- per line";
+  assert.equal(reviewVerdict(titled), "FAIL");
+  assert.equal(reviewVerdict("# Review\n## cart.cjs\nVERDICT: PASS\nNOTES: none"), "PASS");
+  assert.equal(reviewVerdict("**VERDICT: PASS**"), "PASS");
+  assert.equal(reviewVerdict("**VERDICT:** FAIL"), "FAIL");
+  assert.equal(reviewVerdict("## VERDICT: UNVERIFIED\nUNCONFIRMED: leap years"), "UNVERIFIED");
+  assert.equal(reviewVerdict("## What VERDICT: PASS would need\nVERDICT: FAIL"), "FAIL", "a title is not the verdict");
+  // Still no verdict: prose above it, more than a title above it, words after it, a verdict in another case.
+  assert.equal(reviewVerdict("## Review\nThe change looks right.\nVERDICT: PASS"), undefined);
+  assert.equal(reviewVerdict("# A\n# B\n# C\nVERDICT: PASS"), undefined);
+  assert.equal(reviewVerdict("**VERDICT: PASS** with two notes"), undefined);
+  assert.equal(reviewVerdict("## Review\nverdict: pass"), undefined);
+  assert.equal(reviewVerdict("## Review"), undefined);
   const answer = [
     "VERDICT: FAIL",
     "**BLOCKERS:**",
@@ -79,6 +94,21 @@ test("a review answer is read by its first line and its named sections", () => {
   ]);
   assert.deepEqual(reviewSection(answer, "UNCONFIRMED"), []);
   assert.deepEqual(reviewSection("VERDICT: PASS\nBLOCKERS: none\nNOTES: - None.", "BLOCKERS"), []);
+  // Breaks if: a section named alone on its line, with no colon, is again not a section. The same review of
+  // 2026-12-07 wrote its sections so, and a blocker under such a heading was not seen as listed.
+  const bare = [titled, "", "UNCONFIRMED", "- none", "", "## Notes", "- the test never covers 19.99 at 50%"].join("\n");
+  assert.deepEqual(reviewSection(bare, "BLOCKERS"), ["- per line"]);
+  assert.deepEqual(reviewSection(bare, "UNCONFIRMED"), []);
+  assert.deepEqual(reviewSection(bare, "NOTES"), ["- the test never covers 19.99 at 50%"]);
+  // A name followed by anything but a colon is an ordinary line, and stays in the section it stands in.
+  assert.deepEqual(
+    reviewSection("VERDICT: PASS\nNOTES\n- one\nBlockers were considered and none found.", "BLOCKERS"),
+    [],
+  );
+  assert.deepEqual(reviewSection("VERDICT: PASS\nNOTES\n- one\nBlockers were considered and none found.", "NOTES"), [
+    "- one",
+    "Blockers were considered and none found.",
+  ]);
   assert.equal(
     reviewRemarks(answer),
     "Notes (not blocking):\n- names could be shorter\n- 2\n- 3\n- 4\n- 5\nRequest conflict:\n" +
