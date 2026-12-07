@@ -219,6 +219,33 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-07 — A shell command that names no timeout gets one: 300 seconds
+
+Pi's `bash` and `powershell` tools take an optional `timeout` in seconds and have no default. In the holdout run of
+2026-12-06 four sessions, one in each pi-daddy arm, ran `npm test` on a test the worker had just written; the
+command never returned and each session sat until the benchmark's 900 second limit. A session outside a benchmark
+has no such limit.
+
+`extensions/command-limit.ts` gives a call without a `timeout` one before it runs, by changing `event.input` in
+Pi's `tool_call` hook, in every session pi-daddy is loaded in, children included. A call that names its own
+`timeout` is left alone whatever the value, so the limit is a default and never a ceiling. When a command is
+stopped at the default, a line is added to its result saying that the limit was Daddy's default, that a command
+which hung is to be fixed and not simply run again, and that a command which needs longer is to be called with its
+own `timeout`. `PI_DADDY_COMMAND_TIMEOUT` sets the seconds; `0` or `off` removes the limit, and a value that is no
+number of seconds leaves the default in place.
+
+Asked for by the owner before the release, and on by default without a measurement of its own: it is a limit of
+the same kind as the review budget, not a feature that changes what the worker is told to do, and its effect on a
+command that finishes in time is nothing. What it can cost: a real command that needs more than five minutes and
+names no timeout is stopped once, and the worker must then call it with one. 300 seconds is a first value, well
+under the benchmark's 900 second session limit; no other was tried.
+
+In the benchmark every pi-daddy arm now has it and plain Pi does not, so a hang costs an arm 300 seconds where it
+cost 900, and results on fair-limiter from before are not comparable with ones from after.
+
+Pinned by `test/command-limit.test.ts` and, with Pi's own `bash` tool in a real session,
+`test-integration/pi-sdk/command-limit.it.ts`.
+
 ### 2026-12-07 — The holdout run: four features become defaults, the ledger stays off
 
 The holdout run of 2026-12-06 (Luna at medium, 180 sessions: the holdout set's 7 complex tasks and 2 probes, 5

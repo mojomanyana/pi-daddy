@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
 import {
+  ENV_COMMAND_TIMEOUT,
   ENV_CONTRACT,
   ENV_FEATURES,
   ENV_OFFER_TOOLS,
@@ -170,6 +171,8 @@ test("every environment variable the documents name is a current one, and no leg
     ENV_PLANNER_MODEL,
     // The decision model the request profile asks (decision 2026-12-06); read, never propagated.
     ENV_PROFILE_MODEL,
+    // Seconds a shell command may run when it names no timeout (decision 2026-12-07); read, never propagated.
+    ENV_COMMAND_TIMEOUT,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];
