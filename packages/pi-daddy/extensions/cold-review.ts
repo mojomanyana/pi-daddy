@@ -116,7 +116,8 @@ export async function runColdDiffReview(
     if (message?.stopReason === "error" || message?.stopReason === "aborted")
       return unavailable("provider-error", String(message?.errorMessage ?? message.stopReason));
     if (!text) return unavailable("no-answer");
-    // A pass is a first line of exactly VERDICT: PASS with no blocker listed; anything else is read as blockers.
+    // A pass opens with exactly VERDICT: PASS, as `reviewVerdict` reads it, and lists no blocker; anything else is
+    // read as blockers.
     if (reviewVerdict(text) === "PASS" && reviewSection(text, "BLOCKERS").length === 0) {
       pi?.events?.emit?.("pi-daddy:ecosystem-activity:v1", {
         producer: "principal",

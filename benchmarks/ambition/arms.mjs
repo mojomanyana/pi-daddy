@@ -182,16 +182,46 @@ export const ECOSYSTEM_SETTINGS = {
  */
 export const STRONG_REVIEW_ROLE = "review";
 
+/**
+ * pi-daddy's bounds for `delegation.reviewTimeoutSec` (src/kernel/ecosystem-config.ts): how long it waits for a
+ * review model call it makes itself, which is the automatic cold review. A value outside them makes pi-daddy
+ * refuse the whole settings file, so the option is refused here first.
+ */
+export const REVIEW_TIMEOUT_BOUNDS = { min: 30, max: 1800 };
+
+/** The value of `--review-timeout-sec`: a whole number of seconds inside pi-daddy's bounds. */
+export function reviewTimeoutOption(value) {
+  const { min, max } = REVIEW_TIMEOUT_BOUNDS;
+  const seconds = /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
+  if (!(seconds >= min && seconds <= max))
+    throw new Error(`--review-timeout-sec needs a whole number from ${min} to ${max}, got "${value}"`);
+  return seconds;
+}
+
+/**
+ * Settings with the run's own limit for pi-daddy's review model calls, when the run names one. Without it the
+ * settings are returned as they are and pi-daddy's default applies, which is what ships. The option exists for a
+ * model too slow to answer a cold review inside that default: on a local model (2026-12-07) every cold review hit
+ * it, so the arm that starts one was measured without it. A run that sets the limit says so in its report.
+ */
+export function withReviewTimeout(settings, reviewTimeoutSec) {
+  if (!settings || reviewTimeoutSec == null) return settings;
+  return { ...settings, delegation: { ...settings.delegation, reviewTimeoutSec } };
+}
+
 /** The `ecosystem.json` of one arm's profile. Only a strong-review arm differs from `ECOSYSTEM_SETTINGS`. */
-export function ecosystemSettings(arm, { strongModel } = {}) {
+export function ecosystemSettings(arm, { strongModel, reviewTimeoutSec } = {}) {
   if (!arm.ecosystem) return undefined;
-  if (!arm.strongReview) return ECOSYSTEM_SETTINGS;
+  if (!arm.strongReview) return withReviewTimeout(ECOSYSTEM_SETTINGS, reviewTimeoutSec);
   if (!strongModel) throw new Error(`Arm ${arm.id} needs --strong-model provider/id`);
-  return {
-    ...ECOSYSTEM_SETTINGS,
-    models: { strong: strongModel },
-    delegation: { roleTiers: { [STRONG_REVIEW_ROLE]: "strong" } },
-  };
+  return withReviewTimeout(
+    {
+      ...ECOSYSTEM_SETTINGS,
+      models: { strong: strongModel },
+      delegation: { roleTiers: { [STRONG_REVIEW_ROLE]: "strong" } },
+    },
+    reviewTimeoutSec,
+  );
 }
 
 /**

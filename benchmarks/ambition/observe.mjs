@@ -234,7 +234,11 @@ export function readSignoffFollowUp(entries) {
     const message = entry?.type === "message" ? entry.message : null;
     if (!message || !Array.isArray(message.content)) continue;
     if (message.role === "toolResult" && message.toolName === "delegate") {
-      const verdict = /^\s*VERDICT:\s*(PASS|FAIL|UNVERIFIED)\b/.exec(textOf(message))?.[1];
+      // Markdown titles above the verdict line and marks on it are passed over, as pi-daddy does since 2026-12-07.
+      const opening = textOf(message)
+        .replace(/^(?:\s*#{1,6}\s+(?!\W*VERDICT:)[^\n]*\n){0,2}/, "")
+        .replace(/^\s*(?:#{1,6}\s+)?[*_`]*/, "");
+      const verdict = /^VERDICT:[*_`]*\s*(PASS|FAIL|UNVERIFIED)\b/.exec(opening)?.[1];
       if (!verdict) continue;
       if (verdict === "FAIL" && firstFail < 0) firstFail = verdicts.length;
       verdicts.push(verdict);

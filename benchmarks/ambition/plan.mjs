@@ -1,5 +1,5 @@
 /** What will run, decided before anything is started: the options, the matrix, its order and the session cap. */
-import { ARMS, DEFAULT_BASELINE, STRONG_REVIEW_ARMS } from "./arms.mjs";
+import { ARMS, DEFAULT_BASELINE, REVIEW_TIMEOUT_BOUNDS, STRONG_REVIEW_ARMS, reviewTimeoutOption } from "./arms.mjs";
 import { DEFAULT_MODEL, DEFAULT_THINKING, THINKING_LEVELS, splitModel } from "./pi-session.mjs";
 
 /** Two repetitions is the least that shows whether a verdict repeats. */
@@ -35,6 +35,9 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
                          request and each reply; its reading is recorded and steers nothing); the session stays on
                          --model. openrouter-direct/... reads OPENROUTER_API_KEY from the environment
   --timeout-sec N        time limit for one session, the same for every arm (default ${DEFAULT_TIMEOUT_SEC})
+  --review-timeout-sec N how long pi-daddy waits for its automatic cold review, in the ecosystem arms
+                         (${REVIEW_TIMEOUT_BOUNDS.min} to ${REVIEW_TIMEOUT_BOUNDS.max}; default: pi-daddy's own, which is what ships). For a model too slow
+                         to answer inside that; the report says the run set it
   --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
@@ -73,6 +76,7 @@ export function parseArguments(argv, env = {}) {
     strongModel: null,
     decisionModel: null,
     timeoutSec: DEFAULT_TIMEOUT_SEC,
+    reviewTimeoutSec: null,
     ecosystem: "checkout",
     allowOauthCopy: false,
     linkOauth: false,
@@ -105,6 +109,7 @@ export function parseArguments(argv, env = {}) {
     "--strong-model": (v) => (options.strongModel = v),
     "--decision-model": (v) => (options.decisionModel = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
+    "--review-timeout-sec": (v) => (options.reviewTimeoutSec = reviewTimeoutOption(v)),
     "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),

@@ -262,3 +262,18 @@ test("several runs are compared per reviewer model, and only over the same froze
   const other = buildReviewReport({ manifest: manifest(tasks, { tasksDigest: "1".repeat(64) }), reviews: [] });
   assert.throws(() => renderComparison([cheap, other]), /different frozen task sets/);
 });
+
+// Breaks if: a reviewer check that gave the cold review longer than pi-daddy's default reports like one that did not.
+test("a reviewer check that set the review time limit says so; another says nothing", () => {
+  const tasks = [{ id: "easy", set: "working", tier: "simple", candidates: ["reference", "wrong"] }];
+  const reviews = [review("easy", "wrong", "FAIL", { variant: "cold" })];
+  const set = buildReviewReport({ manifest: manifest(tasks, { planned: 1, reviewTimeoutSec: 600 }), reviews });
+  assert.equal(set.run.reviewTimeoutSec, 600);
+  assert.match(
+    renderReviewMarkdown(set),
+    /Time limit 900 s per review session\. The run set pi-daddy's limit for its automatic cold review to 600 s/,
+  );
+  const unset = buildReviewReport({ manifest: manifest(tasks, { planned: 1 }), reviews });
+  assert.equal(unset.run.reviewTimeoutSec, null);
+  assert.doesNotMatch(renderReviewMarkdown(unset), /automatic cold review to/);
+});

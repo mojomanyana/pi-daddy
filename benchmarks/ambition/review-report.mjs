@@ -142,6 +142,7 @@ export function buildReviewReport({ manifest, reviews }) {
       variants: manifest.variants,
       repetitions: manifest.reps,
       timeoutSec: manifest.timeoutSec,
+      reviewTimeoutSec: manifest.reviewTimeoutSec ?? null,
       ecosystem: manifest.ecosystem,
       tasksDigest: manifest.tasksDigest,
       harness: manifest.harness,
@@ -230,7 +231,7 @@ export function renderReviewMarkdown(report) {
     );
   }
   lines.push(
-    `Mode: ${report.mode}. Reviewer model: \`${run.model}\`, thinking \`${run.thinking}\` (both reviews, through PI_DADDY_REVIEW_THINKING). Variants: ${run.variants.map((variant) => `\`${variant}\``).join(", ")}. Repetitions: ${run.repetitions}. Time limit ${run.timeoutSec} s per review session.`,
+    `Mode: ${report.mode}. Reviewer model: \`${run.model}\`, thinking \`${run.thinking}\` (both reviews, through PI_DADDY_REVIEW_THINKING). Variants: ${run.variants.map((variant) => `\`${variant}\``).join(", ")}. Repetitions: ${run.repetitions}. Time limit ${run.timeoutSec} s per review session.${run.reviewTimeoutSec == null ? "" : ` The run set pi-daddy's limit for its automatic cold review to ${run.reviewTimeoutSec} s (\`--review-timeout-sec\`); pi-daddy's own default is shorter, so the cold reviews here had longer than they have as shipped.`}`,
     `Frozen digest of these tasks: \`${run.tasksDigest.slice(0, 16)}\`. Harness commit: \`${run.harness?.commit ?? UNKNOWN}\`${run.harness?.dirty ? " (with uncommitted changes)" : ""}.`,
     "",
     "Each review is pi-daddy's own: `signoff` is the governed `review` child given the final sign-off assignment for the delivered change, `cold` is the automatic cold review of the same change. A verdict is what pi-daddy's gate made of the answer, not a reading of the reviewer's words. A catch is a FAIL on a wrong answer **for any reason**, which over-counts; the catches are listed below to be audited. No verdict and unavailable are counted on their own and are never a pass or a catch.",

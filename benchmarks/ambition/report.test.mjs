@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildReport, pairOutcomes, profileSummary, renderMarkdown, sessionRow, summariseArm } from "./report.mjs";
+import {
+  buildReport,
+  pairOutcomes,
+  profileSummary,
+  renderMarkdown,
+  reviewTimeoutNote,
+  sessionRow,
+  summariseArm,
+} from "./report.mjs";
 
 const CHECKS = ["a", "b", "c"];
 const task = (id, set) => ({ id, set, checks: CHECKS });
@@ -827,4 +835,23 @@ test("a strong model that no arm reviews on is described as the planner's model"
   const text = renderMarkdown(planner);
   assert.match(text, /Strong model: `p\/strong`\. No arm of this run reviews on it\./);
   assert.doesNotMatch(text, /In {2}pi-daddy/);
+});
+
+// Breaks if: a run that gave pi-daddy's automatic cold review its own time limit reports like one that did not.
+// Such a run is not the product as it ships, and the report is the only place a reader learns it.
+test("a run that set the review time limit says so beside its model; another run says nothing", () => {
+  const data = (extra) => ({
+    manifest: { ...manifest([task("t1", "working")], ["standard", "ambitious"], 1), ...extra },
+    sessions: [session("t1", "standard", 1), session("t1", "ambitious", 1)],
+  });
+  const set = buildReport(data({ reviewTimeoutSec: 600 }));
+  assert.equal(set.run.reviewTimeoutSec, 600);
+  assert.match(
+    renderMarkdown(set),
+    /time limit 900 s per session, the same for every arm\. The run set pi-daddy's limit for its automatic cold review to 600 s/,
+  );
+  const unset = buildReport(data({}));
+  assert.equal(unset.run.reviewTimeoutSec, null);
+  assert.equal(reviewTimeoutNote(unset.run), "");
+  assert.doesNotMatch(renderMarkdown(unset), /automatic cold review to/);
 });

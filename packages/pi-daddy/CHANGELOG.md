@@ -1,5 +1,13 @@
 # Changelog — pi-daddy
 
+## 1.8.2 - 2026-12-07
+
+- A review that opens with a title is read. A review's verdict was taken from its first line only. A sign-off review on a local model opened with a Markdown title (`## Review: …`) and gave `VERDICT: FAIL` on the next line, with a blocker that was right; it counted as no verdict and the finding never reached the worker as a FAIL. Up to two Markdown headings above the verdict line are now passed over, and heading, emphasis and code marks on the verdict line are taken off before it is read. Prose above the verdict, or words after it on its line, still make the answer no verdict. The automatic cold review is read the same way.
+
+- A review section named alone on its line, the word BLOCKERS with no colon, is a section. The sign-off answer form names its sections that way and the same review wrote them so; the rules that turn on a listed blocker (a PASS that lists one is no verdict, an UNVERIFIED that lists one is a FAIL) did not see one under such a heading.
+
+- Benchmark: `--review-timeout-sec` (30 to 1800) sets how long pi-daddy waits for its automatic cold review during a run, for a model too slow to answer inside the default of 120 seconds; on a local model every cold review hit that default. Without the option nothing changes, and a report says when its run set it. Outside the benchmark the same limit is `delegation.reviewTimeoutSec` in `ecosystem.json`.
+
 ## 1.8.1 - 2026-12-07
 
 - A sign-off review on a model without thinking is no longer refused. Since 1.6.0 the review's default level, medium, was checked like a level somebody chose, and a model declared without thinking offers none; a model added in `models.json` is declared so unless its entry says otherwise, which is how most local models are set up. Every sign-off review on such a model was refused before it started ("runtime selection refused: model … does not support thinking medium") and the request settled without it. The default now falls back to Pi's own level for the session, then to no thinking. A level you set (`delegation.reviewThinking`, `PI_DADDY_REVIEW_THINKING`, a definition's runtime settings, the call's own) is still refused when the model does not offer it, never changed.

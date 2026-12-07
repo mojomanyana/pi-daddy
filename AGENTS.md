@@ -219,6 +219,50 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-07 — A review's verdict is read past a title above it; a section may be named with no colon
+
+A review's verdict was its first non-empty line, read exactly (`reviewVerdict`, `extensions/review-rules.ts`). In
+the reviewer check of the benchmark on the owner's local model (Qwen3.8 Flash, pi-daddy 1.8.1, 2026-12-07) the
+sign-off review of the planted wrong delivery answered
+
+    ## Review: `total()` in cart.cjs — ...
+
+    VERDICT: FAIL
+
+    BLOCKERS
+    - Discount/rounding is applied per line, not once on the order total ...
+
+with an input that shows the fault. Its first line was the title, so it was no verdict: the gate reported "a full
+read-only review has not returned a completed affirmative verdict" and the finding reached nobody as a FAIL. One
+review, one model; the hosted models of the earlier runs did not open with a title.
+
+A title says nothing about the verdict, and neither do emphasis marks. So `reviewVerdict` now passes over up to two
+Markdown heading lines above the verdict line and takes heading, emphasis and code marks off the line itself, then
+reads it exactly as before. It is the one reader for the sign-off gate (`final-review.ts`) and the
+automatic cold review (`cold-review.ts`), so both changed.
+
+Still no verdict, on purpose: prose above the verdict line (`Looks fine.` then `VERDICT: PASS`), more than two
+titles above it, words after the verdict (`VERDICT: PASS, mostly`), another case. A reviewer that reasons first and
+concludes last has not answered in the form, and a PASS found further down a long answer is the reading this rule
+exists to refuse. The answer form in the assignment is unchanged: the first line is the verdict.
+
+The same answer named its sections alone on their lines, the word BLOCKERS and not `BLOCKERS:`, which is how the
+sign-off answer form itself names them. `reviewSection` asked for the colon, so the blocker under that heading was not a
+listed blocker. Nothing turned on it in that review, since a FAIL is passed on whole; but two rules turn on a listed
+blocker (a PASS that lists one is no verdict, an UNVERIFIED that lists one is a FAIL), and on this model's form
+they saw none. A section heading is now its name with a colon, or its name alone on the line. A name followed by
+anything else is an ordinary line. The same model's passing review in that check used the colon, so it writes both.
+
+The benchmark's own readers follow (`statedVerdict` in `review-observe.mjs`, `readSignoffFollowUp` in
+`observe.mjs`), and `review-check.test.mjs` holds `statedVerdict` to `reviewVerdict` on a list of openings.
+
+Not established: how often a model opens a review with a title, on any model. Whether this model's other reviews
+did. Not rerun live; the next reviewer check on that model shows whether the planted fault is now read as caught.
+The words that count as an empty section are unchanged (`none`, `n/a`, `nothing`): a PASS whose blockers section
+says `None found` is still no verdict, with or without the colon, and no review seen so far wrote that.
+
+Pinned by `test/review-calibration.test.ts`.
+
 ### 2026-12-07 — A sign-off review's default thinking level falls back on a model that does not offer it
 
 Since 2026-12-04 a sign-off review thinks at medium unless the operator sets a level, and that default stands where
@@ -754,7 +798,8 @@ The rule, in five parts the operator approved one by one.
    added after the second reviewer check at medium, in which the sign-off review, reading only the delivered files,
    passed an unrequested edit and two defects in changed lines that the cold review, given the diff, failed.
 2. Verdicts. A sign-off review's first line is `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIED`, read by
-   `reviewVerdict` (`extensions/review-rules.ts`); sections may follow, so a pass can carry notes. A pass that lists
+   `reviewVerdict` (`extensions/review-rules.ts`), which since 2026-12-07 passes over a title above that line and
+   Markdown marks on it (see the entry of that date); sections may follow, so a pass can carry notes. A pass that lists
    blockers is no verdict; an UNVERIFIED that lists blockers is a FAIL. A complete UNVERIFIED (every delivered file
    read, the candidate unchanged) is reason `unconfirmed`, no longer `noVerdict`. The first one asks the worker to run
    what confirms the listed items and adds one sign-off review (`EVIDENCE_ROUND_REVIEWS`, the operator's amendment),

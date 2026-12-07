@@ -22,7 +22,11 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { FINAL_REVIEW_ASSIGNMENT } from "../../packages/pi-daddy/extensions/final-review.ts";
-import { BLOCKER_STANDARD, SIGNOFF_ANSWER_FORMAT } from "../../packages/pi-daddy/extensions/review-rules.ts";
+import {
+  BLOCKER_STANDARD,
+  SIGNOFF_ANSWER_FORMAT,
+  reviewVerdict,
+} from "../../packages/pi-daddy/extensions/review-rules.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
@@ -45,7 +49,7 @@ import {
   runReviewCheck,
 } from "./review-check.mjs";
 import { DRIVER_CLOSING_MESSAGE, SCRIPT_VARIABLE } from "./review-names.mjs";
-import { observeReview } from "./review-observe.mjs";
+import { observeReview, statedVerdict } from "./review-observe.mjs";
 import { TASKS_ROOT, loadTasks, overlayFiles } from "./tasks.mjs";
 
 const tasks = loadTasks();
@@ -399,6 +403,19 @@ test("a live review session is the real pi with the reviewer routed for its vari
       variant,
     );
   }
+  // Breaks if: --review-timeout-sec stops reaching a review session's settings, or drops what a variant routes.
+  for (const variant of ["signoff", "cold"]) {
+    const settings = reviewEcosystemSettings(variant, "p/reviewer", { reviewTimeoutSec: 600 });
+    const { delegation, ...rest } = settings;
+    const { delegation: plainDelegation, ...plainRest } = reviewEcosystemSettings(variant, "p/reviewer");
+    assert.deepEqual(rest, plainRest, variant);
+    assert.deepEqual(delegation, { ...plainDelegation, reviewTimeoutSec: 600 }, variant);
+    writeFileSync(join(profile, "ecosystem.json"), JSON.stringify(settings));
+    assert.deepEqual(readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }), settings, variant);
+  }
+  assert.equal(parseReviewArguments(["--review-timeout-sec", "600"], {}).reviewTimeoutSec, 600);
+  assert.equal(parseReviewArguments([], {}).reviewTimeoutSec, null);
+  assert.throws(() => parseReviewArguments(["--review-timeout-sec", "2000"], {}), /from 30 to 1800/);
 });
 
 // Through pi-daddy. Breaks if the benchmark stops using production's sign-off: a `delegate` to `review` that no
@@ -489,7 +506,13 @@ test(
       const [asked, ...more] = jsonLines(join(review.dir, "asked.jsonl"));
       assert.deepEqual([asked.kind, more.length], ["child", 0], "one reviewer, a governed child process");
       const listing = JSON.stringify({
-        readInFull: ["lib/cache.cjs", "lib/catalog.cjs", "lib/estimate.cjs", "ops/reprice.cjs", "test/estimate.test.cjs"],
+        readInFull: [
+          "lib/cache.cjs",
+          "lib/catalog.cjs",
+          "lib/estimate.cjs",
+          "ops/reprice.cjs",
+          "test/estimate.test.cjs",
+        ],
         deletedPreimages: [],
       });
       // Exactly that, then the worker's one run as pi-daddy recorded it (decision 2026-12-04): nothing of the session's
@@ -504,7 +527,11 @@ test(
       assert.match(prompt, /=== WHAT CHANGED[\s\S]*\+\+\+ b\/lib\/estimate\.cjs[\s\S]*\n\n=== EVIDENCE: /);
       assert.match(prompt, /--- run 1 of 1 · after the last edit · exit 0 ---\n\$ node --test && printf/);
       assert.ok(!prompt.includes(DRIVER_CLOSING_MESSAGE));
-      assert.doesNotMatch(prompt, /EARLIER REVIEWS IN THIS REQUEST/, "the scripted reviews before it passed: no finding");
+      assert.doesNotMatch(
+        prompt,
+        /EARLIER REVIEWS IN THIS REQUEST/,
+        "the scripted reviews before it passed: no finding",
+      );
       const said = jsonLines(join(review.dir, "session.jsonl")).filter((entry) => entry.message?.role === "assistant");
       assert.ok(said.some((entry) => entry.message.content.some((part) => part.text === DRIVER_CLOSING_MESSAGE)));
       assert.deepEqual(
@@ -964,4 +991,26 @@ test("the base of a review is the workspace the request found, the user's uncomm
   // For the wrong answer pi-daddy also quotes the lines of the user's work that are gone, as file data.
   assert.ok(dropped.prompt.includes(JSON.stringify("function farewell(name) {")));
   assert.ok(!kept.prompt.includes(JSON.stringify("function farewell(name) {")));
+});
+
+// Breaks if: the report says what a review opened with by another rule than the one pi-daddy reads a verdict by. On
+// 2026-12-07 a local model's review opened with a title and then VERDICT: FAIL; pi-daddy read no verdict, and the
+// report said "The answer opened with: other", which hid that the reviewer had caught the planted fault.
+test("what a review opened with is read as pi-daddy reads its verdict", () => {
+  const openings = [
+    "VERDICT: PASS",
+    "VERDICT: FAIL\n\nBLOCKERS\n- one",
+    "VERDICT: UNVERIFIED",
+    "## Review: `total()` in cart.cjs\n\nVERDICT: FAIL\n\nBLOCKERS\n- per line",
+    "# Review\n## cart.cjs\n**VERDICT: PASS**",
+    "## VERDICT: UNVERIFIED",
+    "Looks fine.\nVERDICT: PASS",
+    "## Review\nIt reads well.\nVERDICT: PASS",
+    "# A\n# B\n# C\nVERDICT: PASS",
+    "## Review",
+  ];
+  for (const text of openings) {
+    assert.equal(statedVerdict(text), reviewVerdict(text) ?? "other", JSON.stringify(text));
+  }
+  assert.equal(statedVerdict(""), "none");
 });

@@ -622,9 +622,23 @@ test("the sign-off verdicts and whether a file changed after the first FAIL are 
     verdicts: ["UNVERIFIED"],
     changedAfterFirstFail: null,
   });
+  // A title above the verdict and Markdown marks on its line are passed over, as pi-daddy reads it since 2026-12-07.
+  assert.deepEqual(
+    readSignoffFollowUp([
+      calls("write"),
+      result("delegate", "## Review: `total()` in cart.cjs\n\nVERDICT: FAIL\n\nBLOCKERS\n- per line"),
+      calls("edit"),
+      result("delegate", "**VERDICT: PASS**"),
+    ]),
+    { verdicts: ["FAIL", "PASS"], changedAfterFirstFail: true },
+  );
   // Not a sign-off: another tool's text, a delegate result that only mentions a verdict, and no review at all.
   assert.equal(
-    readSignoffFollowUp([result("bash", "VERDICT: FAIL"), result("delegate", "The child said VERDICT: FAIL")]),
+    readSignoffFollowUp([
+      result("bash", "VERDICT: FAIL"),
+      result("delegate", "The child said VERDICT: FAIL"),
+      result("delegate", "## Review\nIt reads well.\nVERDICT: PASS"),
+    ]),
     null,
   );
   assert.equal(readSignoffFollowUp([]), null);

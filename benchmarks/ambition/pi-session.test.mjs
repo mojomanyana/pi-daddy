@@ -18,12 +18,14 @@ import {
   ALL_ARMS,
   ARMS,
   ECOSYSTEM_SETTINGS,
+  REVIEW_TIMEOUT_BOUNDS,
   STRONG_REVIEW_ARMS,
   SWITCH_ARMS,
   WORK_MODE_ENTRY,
   armEnvironment,
   usesDecisionModel,
   ecosystemSettings,
+  reviewTimeoutOption,
   selectArms,
   sessionSeed,
 } from "./arms.mjs";
@@ -737,7 +739,12 @@ test("a local model's provider comes from the operator's models.json, or from ll
   // linked, a run that needs no hosted provider still demands an auth.json, or a hosted provider's rules change.
   const models = {
     providers: {
-      ollama: { baseUrl: "http://localhost:11434/v1", api: "openai-completions", apiKey: "ollama", models: [{ id: "qwen" }] },
+      ollama: {
+        baseUrl: "http://localhost:11434/v1",
+        api: "openai-completions",
+        apiKey: "ollama",
+        models: [{ id: "qwen" }],
+      },
       gateway: {
         baseUrl: "https://gateway.example/v1",
         apiKey: "$GATEWAY_KEY",
@@ -753,9 +760,16 @@ test("a local model's provider comes from the operator's models.json, or from ll
   assert.equal(addedProvider(models, "absent"), null);
   assert.equal(addedProvider(null, "ollama"), null);
 
-  const stored = { google: { type: "api_key", key: "GOOGLE_KEY" }, codex: { type: "oauth", access: "a", refresh: "r" } };
+  const stored = {
+    google: { type: "api_key", key: "GOOGLE_KEY" },
+    codex: { type: "oauth", access: "a", refresh: "r" },
+  };
   assert.deepEqual(modelAccess("ollama/qwen", { auth: stored, models }), { credential: {}, keep: [], models: true });
-  assert.deepEqual(modelAccess("gateway/m", { auth: null, models }).keep, ["GATEWAY_KEY", "TEAM_TOKEN", "MODEL_SECRET"]);
+  assert.deepEqual(modelAccess("gateway/m", { auth: null, models }).keep, [
+    "GATEWAY_KEY",
+    "TEAM_TOKEN",
+    "MODEL_SECRET",
+  ]);
   // A hosted provider is read from auth.json exactly as before, with or without the operator's models.json.
   assert.deepEqual(modelAccess("google/g", { auth: stored, models }), {
     credential: { google: stored.google },
@@ -769,8 +783,14 @@ test("a local model's provider comes from the operator's models.json, or from ll
     () => modelAccess("ollama/qwen", { auth: stored }),
     /Provider "ollama" not configured in auth\.json\. If it is a local or compatible endpoint.*--link-models/,
   );
-  assert.throws(() => modelAccess("absent/x", { auth: stored, models }), /Provider "absent" not configured in auth\.json/);
-  assert.throws(() => modelAccess("ollama", { auth: stored, models, option: "--strong-model" }), /--strong-model must be provider\/id/);
+  assert.throws(
+    () => modelAccess("absent/x", { auth: stored, models }),
+    /Provider "absent" not configured in auth\.json/,
+  );
+  assert.throws(
+    () => modelAccess("ollama", { auth: stored, models, option: "--strong-model" }),
+    /--strong-model must be provider\/id/,
+  );
   // Pi's built-in llama.cpp provider needs only its server's address.
   assert.deepEqual(modelAccess("llama.cpp/qwen-q8", { auth: null, env: { LLAMA_BASE_URL: "http://127.0.0.1:9931" } }), {
     credential: {},
@@ -779,7 +799,11 @@ test("a local model's provider comes from the operator's models.json, or from ll
   });
   assert.throws(() => modelAccess("llama.cpp/qwen-q8", { auth: null, env: {} }), /not configured in auth\.json/);
   const login = { "llama.cpp": { type: "api_key", key: "local", env: { LLAMA_BASE_URL: "http://127.0.0.1:9931" } } };
-  assert.deepEqual(modelAccess("llama.cpp/qwen-q8", { auth: login }).credential, login, "a stored login is used as it is");
+  assert.deepEqual(
+    modelAccess("llama.cpp/qwen-q8", { auth: login }).credential,
+    login,
+    "a stored login is used as it is",
+  );
 
   const dir = scratch(t, "ambition-models-");
   const real = join(dir, "models.json");
@@ -789,14 +813,25 @@ test("a local model's provider comes from the operator's models.json, or from ll
   };
   const local = operatorAccess({ linkModels: true, linkOauth: true }, { readAuth: noAuth, modelsPath: real });
   assert.deepEqual(local.accessOf("ollama/qwen"), { credential: {}, keep: [], models: true });
-  assert.deepEqual([local.linkAuth, local.linkModels], [undefined, real], "no auth.json: nothing to link but models.json");
+  assert.deepEqual(
+    [local.linkAuth, local.linkModels],
+    [undefined, real],
+    "no auth.json: nothing to link but models.json",
+  );
   assert.throws(() => local.accessOf("google/g"), /No auth\.json found/);
   assert.throws(
     () => operatorAccess({ linkModels: true }, { readAuth: () => stored, modelsPath: join(dir, "missing.json") }),
     /--link-models: no models\.json at .*missing\.json/,
   );
-  const hosted = operatorAccess({ linkOauth: true }, { readAuth: () => stored, authPath: "/home/op/auth.json", modelsPath: real });
-  assert.deepEqual([hosted.linkAuth, hosted.linkModels], ["/home/op/auth.json", undefined], "models.json is linked only when asked");
+  const hosted = operatorAccess(
+    { linkOauth: true },
+    { readAuth: () => stored, authPath: "/home/op/auth.json", modelsPath: real },
+  );
+  assert.deepEqual(
+    [hosted.linkAuth, hosted.linkModels],
+    ["/home/op/auth.json", undefined],
+    "models.json is linked only when asked",
+  );
   assert.throws(() => hosted.accessOf("ollama/qwen"), /pass --link-models/);
   writeFileSync(join(dir, "broken.json"), "{ not json");
   assert.throws(
@@ -820,4 +855,47 @@ test("a local model's provider comes from the operator's models.json, or from ll
   assert.deepEqual(JSON.parse(readFileSync(join(profile, "auth.json"), "utf8")), {});
   assert.equal(parseArguments(["--live", "--link-models"], {}).linkModels, true);
   assert.equal(parseArguments(["--live"], {}).linkModels, false);
+});
+
+// Through pi-daddy. Breaks if: --review-timeout-sec stops reaching pi-daddy's reader of the limit; the benchmark
+// accepts a value that reader refuses (pi-daddy then ignores the whole settings file, and the arm runs with none of
+// its settings and says nothing); or the limit is written when the run names none, so the arms would no longer be
+// the product as it ships. On 2026-12-07 every cold review on a local model hit pi-daddy's default limit and the
+// benchmark had no way to give it longer.
+test("a run's review time limit reaches pi-daddy's reader, inside the bounds that reader accepts", async (t) => {
+  const { readEcosystemConfig } = await import("../../packages/pi-daddy/src/kernel/ecosystem-config.ts");
+  const deadline = await import("../../packages/pi-daddy/extensions/review-deadline.ts");
+  const profile = scratch(t, "ambition-review-limit-");
+  const env = { PI_CODING_AGENT_DIR: profile };
+  const write = (settings) => writeFileSync(join(profile, "ecosystem.json"), JSON.stringify(settings));
+  const standard = ARMS.find((arm) => arm.id === "standard");
+
+  assert.equal(ecosystemSettings(standard), ECOSYSTEM_SETTINGS, "no limit named: the settings as they were");
+  write(ecosystemSettings(standard));
+  assert.equal(deadline.reviewTimeoutSec(env), deadline.REVIEW_TIMEOUT_SEC);
+  for (const seconds of [REVIEW_TIMEOUT_BOUNDS.min, 600, REVIEW_TIMEOUT_BOUNDS.max]) {
+    write(ecosystemSettings(standard, { reviewTimeoutSec: seconds }));
+    assert.equal(readEcosystemConfig(env).delegation.reviewTimeoutSec, seconds);
+    assert.equal(deadline.reviewTimeoutSec(env), seconds);
+  }
+  // A value outside the bounds is what pi-daddy refuses, so the option refuses it first.
+  for (const seconds of [REVIEW_TIMEOUT_BOUNDS.min - 1, REVIEW_TIMEOUT_BOUNDS.max + 1]) {
+    write({ ...ECOSYSTEM_SETTINGS, delegation: { reviewTimeoutSec: seconds } });
+    assert.throws(() => readEcosystemConfig(env), /reviewTimeoutSec/);
+    assert.throws(() => reviewTimeoutOption(String(seconds)), /whole number from 30 to 1800/);
+  }
+  assert.throws(() => reviewTimeoutOption("ten"), /whole number from 30 to 1800/);
+  assert.equal(reviewTimeoutOption("600"), 600);
+
+  // A strong-review arm keeps its routing beside the limit; plain Pi has no settings to put it in.
+  assert.deepEqual(
+    ecosystemSettings(STRONG_REVIEW_ARMS[0], { strongModel: "s/big", reviewTimeoutSec: 600 }).delegation,
+    { roleTiers: { review: "strong" }, reviewTimeoutSec: 600 },
+  );
+  assert.equal(ecosystemSettings(ARMS[0], { reviewTimeoutSec: 600 }), undefined);
+  assert.equal(ECOSYSTEM_SETTINGS.delegation, undefined, "the shared settings were not changed in place");
+
+  assert.equal(parseArguments(["--review-timeout-sec", "600"], {}).reviewTimeoutSec, 600);
+  assert.equal(parseArguments([], {}).reviewTimeoutSec, null);
+  assert.throws(() => parseArguments(["--review-timeout-sec", "10"], {}), /from 30 to 1800/);
 });

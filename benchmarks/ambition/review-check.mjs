@@ -42,7 +42,14 @@ import { FINAL_REVIEW_REQUIRED_MESSAGE } from "../../packages/pi-daddy/extension
 
 /** Levels pi-daddy's review gates accept (REVIEW_THINKING_LEVELS, src/kernel/ecosystem-config.ts); a test pins it. */
 export const REVIEW_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh"];
-import { ARMS, ECOSYSTEM_SETTINGS, sessionSeed } from "./arms.mjs";
+import {
+  ARMS,
+  ECOSYSTEM_SETTINGS,
+  REVIEW_TIMEOUT_BOUNDS,
+  reviewTimeoutOption,
+  sessionSeed,
+  withReviewTimeout,
+} from "./arms.mjs";
 import { runTaskVerifier } from "./judge.mjs";
 import {
   DEFAULT_MODEL,
@@ -102,6 +109,9 @@ export const USAGE = `Usage: node benchmarks/ambition/review-check.mjs [options]
   --max-reviews N        refuse to start more than N reviews (live default ${DEFAULT_REVIEW_CAP}; dry run: no cap)
   --out DIR              results directory, which must not hold a run already (default: a new temporary folder)
   --timeout-sec N        time limit for one review session (default ${DEFAULT_REVIEW_TIMEOUT_SEC})
+  --review-timeout-sec N how long pi-daddy waits for its automatic cold review (${REVIEW_TIMEOUT_BOUNDS.min} to ${REVIEW_TIMEOUT_BOUNDS.max}; default: pi-daddy's
+                         own, which is what ships). For a reviewer model too slow to answer inside that; the
+                         report says the run set it. The sign-off review is bounded by --timeout-sec alone
   --ecosystem KIND       live: checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
@@ -138,6 +148,7 @@ export function parseReviewArguments(argv, env = {}) {
     maxReviews: null,
     out: null,
     timeoutSec: DEFAULT_REVIEW_TIMEOUT_SEC,
+    reviewTimeoutSec: null,
     ecosystem: "checkout",
     allowOauthCopy: false,
     linkOauth: false,
@@ -167,6 +178,7 @@ export function parseReviewArguments(argv, env = {}) {
     "--max-reviews": (v) => (options.maxReviews = positive("--max-reviews", v)),
     "--out": (v) => (options.out = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
+    "--review-timeout-sec": (v) => (options.reviewTimeoutSec = reviewTimeoutOption(v)),
     "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
@@ -286,13 +298,18 @@ export function planReviews({ tasks, variants, reps, reviewable, maxReviews = nu
  *   signoff   the `review` role's own model, which a governed review child is started on; the strong tier is the
  *             driver's arming model, which answers the scripted `quick_review` that precedes the sign-off
  */
-export function reviewEcosystemSettings(variant, reviewerModel) {
-  if (variant === "cold") return { ...ECOSYSTEM_SETTINGS, models: { strong: reviewerModel } };
-  return {
-    ...ECOSYSTEM_SETTINGS,
-    models: { strong: `${DRIVER_PROVIDER}/${ARMING_MODEL}` },
-    delegation: { roleModels: { review: reviewerModel } },
-  };
+export function reviewEcosystemSettings(variant, reviewerModel, { reviewTimeoutSec } = {}) {
+  // The run's own limit for a review model call pi-daddy makes itself, when it names one (`withReviewTimeout`).
+  if (variant === "cold")
+    return withReviewTimeout({ ...ECOSYSTEM_SETTINGS, models: { strong: reviewerModel } }, reviewTimeoutSec);
+  return withReviewTimeout(
+    {
+      ...ECOSYSTEM_SETTINGS,
+      models: { strong: `${DRIVER_PROVIDER}/${ARMING_MODEL}` },
+      delegation: { roleModels: { review: reviewerModel } },
+    },
+    reviewTimeoutSec,
+  );
 }
 
 /**
@@ -435,7 +452,9 @@ async function runReview(cell, context) {
       thinking: options.thinking,
       packages: context.packages,
     }),
-    ecosystemSettings: reviewEcosystemSettings(variant, context.reviewerModel),
+    ecosystemSettings: reviewEcosystemSettings(variant, context.reviewerModel, {
+      reviewTimeoutSec: options.reviewTimeoutSec,
+    }),
     credential: context.credential,
     linkAuth: context.linkAuth,
     linkModels: context.linkModels,
@@ -625,6 +644,7 @@ export async function runReviewCheck(options, overrides = {}) {
     variants: options.variants,
     reps: options.reps,
     timeoutSec: options.timeoutSec,
+    reviewTimeoutSec: options.reviewTimeoutSec ?? null,
     seed: live ? null : options.seed,
     ecosystem: live ? options.ecosystem : "dry-run stand-in",
     tasks: tasks.map((task) => ({

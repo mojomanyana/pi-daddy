@@ -474,6 +474,7 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
       strongReviewArms: (manifest.strongReviewArms ?? []).filter((arm) => arms.includes(arm.id)),
       switchArms: (manifest.switchArms ?? []).filter((arm) => arms.includes(arm.id)),
       timeoutSec: manifest.timeoutSec,
+      reviewTimeoutSec: manifest.reviewTimeoutSec ?? null,
       repetitions: manifest.reps,
       ecosystem: manifest.ecosystem,
       tasksDigest: manifest.tasksDigest,
@@ -529,6 +530,15 @@ const quantity = (entry, format) =>
 const tokens = (value) => String(Math.round(value));
 const dollars = (value) => value.toFixed(4);
 
+/**
+ * A sentence for a run that set pi-daddy's limit for its automatic cold review; empty when the default applied. A
+ * run with another limit than the one that ships is not the product as it ships, so it is said beside the model.
+ */
+export function reviewTimeoutNote(run) {
+  if (run.reviewTimeoutSec == null) return "";
+  return ` The run set pi-daddy's limit for its automatic cold review to ${run.reviewTimeoutSec} s in the ecosystem arms (\`--review-timeout-sec\`); pi-daddy's own default is shorter, so those arms are not the product as it ships.`;
+}
+
 export function renderMarkdown(report) {
   const lines = ["# Ambitious work mode: matched benchmark", ""];
   if (report.synthetic)
@@ -542,7 +552,7 @@ export function renderMarkdown(report) {
   const run = report.run;
   const strongArms = new Set((run.strongReviewArms ?? []).map((arm) => arm.id));
   lines.push(
-    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.`,
+    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.${reviewTimeoutNote(run)}`,
     ...(run.strongModel
       ? [
           `Strong model: \`${run.strongModel}\`. ` +

@@ -60,13 +60,33 @@ export const SIGNOFF_ANSWER_FORMAT = [
 
 export type ReviewVerdict = "PASS" | "FAIL" | "UNVERIFIED";
 
-/** The verdict on the answer's first non-empty line, read exactly; undefined when there is none. */
+/** A line with its Markdown marks taken off: heading marks in front, emphasis and code marks anywhere. */
+const bareLine = (line: string) =>
+  line
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/[*_`]/g, "")
+    .trim();
+const VERDICT_LINE = /^VERDICT: (PASS|FAIL|UNVERIFIED)$/;
+/** A review may open with a title; one that opens with more than this many is not opening with its verdict. */
+const TITLE_LINES = 2;
+
+/**
+ * The verdict the answer opens with, read exactly: the line says `VERDICT: PASS`, `VERDICT: FAIL` or
+ * `VERDICT: UNVERIFIED` and nothing else; undefined when it does not.
+ *
+ * Two things around that line say nothing about the verdict and are passed over (decision 2026-12-07): Markdown
+ * headings above it, which are a title, and Markdown marks on it. A local model's sign-off review opened with
+ * `## Review: ...` and then `VERDICT: FAIL` with a blocker that was right, and read by its very first line it was no
+ * verdict. Prose before the verdict line still makes the answer no verdict, and so do words after the verdict.
+ */
 export function reviewVerdict(text: string): ReviewVerdict | undefined {
-  const first = text
+  const lines = text
     .split("\n")
     .map((line) => line.trim())
-    .find(Boolean);
-  const match = /^VERDICT: (PASS|FAIL|UNVERIFIED)$/.exec(first ?? "");
+    .filter(Boolean);
+  let at = 0;
+  while (at < TITLE_LINES && /^#{1,6}\s/.test(lines[at] ?? "") && !VERDICT_LINE.test(bareLine(lines[at]))) at++;
+  const match = VERDICT_LINE.exec(bareLine(lines[at] ?? ""));
   return match ? (match[1] as ReviewVerdict) : undefined;
 }
 
@@ -77,13 +97,18 @@ const NOTHING = /^(?:[-*]\s*)?(?:none|n\/a|nothing)\.?$/i;
 /**
  * The lines of one section (`BLOCKERS:` and what follows it up to the next section heading), with "none" and empty
  * lines dropped. Tolerates Markdown emphasis around a heading and content on the heading's own line.
+ *
+ * A heading is also the section's name alone on its line, with no colon (decision 2026-12-07). The sign-off answer
+ * form names its sections without one, and a local model wrote `BLOCKERS` and under it the blocker, so the rules
+ * that turn on a listed blocker (a PASS that lists one is no verdict, an UNVERIFIED that lists one is a FAIL) did
+ * not see it. A name followed by anything but a colon is still an ordinary line.
  */
 export function reviewSection(text: string, name: ReviewSectionName): string[] {
   const heading = (line: string) => {
     const bare = line.replace(/[*_#`]/g, "").trim();
     for (const section of SECTIONS) {
-      const match = new RegExp(`^${section}\\s*:\\s*(.*)$`, "i").exec(bare);
-      if (match) return { section, rest: match[1].trim() };
+      const match = new RegExp(`^${section}\\s*(?::\\s*(.*))?$`, "i").exec(bare);
+      if (match) return { section, rest: (match[1] ?? "").trim() };
     }
     return undefined;
   };
