@@ -153,7 +153,10 @@ async function runCell(cell, context) {
   const access = armAccess(arm, context);
   writeProfile(profileDir, {
     settings: profileSettings({ arm, model: options.model, thinking: options.thinking, packages: context.packages }),
-    ecosystemSettings: ecosystemSettings(arm, { strongModel: options.strongModel }),
+    ecosystemSettings: ecosystemSettings(arm, {
+      strongModel: options.strongModel,
+      reviewTimeoutSec: options.reviewTimeoutSec,
+    }),
     credential: access.credential,
     linkAuth: context.linkAuth,
     linkModels: context.linkModels,
@@ -318,6 +321,8 @@ export async function runBenchmark(options, overrides = {}) {
     decisionModel: options.decisionModel ?? null,
     switchArms: arms.filter((arm) => arm.against).map((arm) => ({ id: arm.id, against: arm.against, env: arm.env })),
     timeoutSec: options.timeoutSec,
+    // The run's own limit for pi-daddy's automatic cold review; null when pi-daddy's default applied.
+    reviewTimeoutSec: options.reviewTimeoutSec ?? null,
     reps: options.reps,
     seed: live ? null : options.seed,
     baseline: options.baseline,

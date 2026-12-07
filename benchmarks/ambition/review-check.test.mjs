@@ -403,6 +403,19 @@ test("a live review session is the real pi with the reviewer routed for its vari
       variant,
     );
   }
+  // Breaks if: --review-timeout-sec stops reaching a review session's settings, or drops what a variant routes.
+  for (const variant of ["signoff", "cold"]) {
+    const settings = reviewEcosystemSettings(variant, "p/reviewer", { reviewTimeoutSec: 600 });
+    const { delegation, ...rest } = settings;
+    const { delegation: plainDelegation, ...plainRest } = reviewEcosystemSettings(variant, "p/reviewer");
+    assert.deepEqual(rest, plainRest, variant);
+    assert.deepEqual(delegation, { ...plainDelegation, reviewTimeoutSec: 600 }, variant);
+    writeFileSync(join(profile, "ecosystem.json"), JSON.stringify(settings));
+    assert.deepEqual(readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }), settings, variant);
+  }
+  assert.equal(parseReviewArguments(["--review-timeout-sec", "600"], {}).reviewTimeoutSec, 600);
+  assert.equal(parseReviewArguments([], {}).reviewTimeoutSec, null);
+  assert.throws(() => parseReviewArguments(["--review-timeout-sec", "2000"], {}), /from 30 to 1800/);
 });
 
 // Through pi-daddy. Breaks if the benchmark stops using production's sign-off: a `delegate` to `review` that no
@@ -493,7 +506,13 @@ test(
       const [asked, ...more] = jsonLines(join(review.dir, "asked.jsonl"));
       assert.deepEqual([asked.kind, more.length], ["child", 0], "one reviewer, a governed child process");
       const listing = JSON.stringify({
-        readInFull: ["lib/cache.cjs", "lib/catalog.cjs", "lib/estimate.cjs", "ops/reprice.cjs", "test/estimate.test.cjs"],
+        readInFull: [
+          "lib/cache.cjs",
+          "lib/catalog.cjs",
+          "lib/estimate.cjs",
+          "ops/reprice.cjs",
+          "test/estimate.test.cjs",
+        ],
         deletedPreimages: [],
       });
       // Exactly that, then the worker's one run as pi-daddy recorded it (decision 2026-12-04): nothing of the session's
@@ -508,7 +527,11 @@ test(
       assert.match(prompt, /=== WHAT CHANGED[\s\S]*\+\+\+ b\/lib\/estimate\.cjs[\s\S]*\n\n=== EVIDENCE: /);
       assert.match(prompt, /--- run 1 of 1 · after the last edit · exit 0 ---\n\$ node --test && printf/);
       assert.ok(!prompt.includes(DRIVER_CLOSING_MESSAGE));
-      assert.doesNotMatch(prompt, /EARLIER REVIEWS IN THIS REQUEST/, "the scripted reviews before it passed: no finding");
+      assert.doesNotMatch(
+        prompt,
+        /EARLIER REVIEWS IN THIS REQUEST/,
+        "the scripted reviews before it passed: no finding",
+      );
       const said = jsonLines(join(review.dir, "session.jsonl")).filter((entry) => entry.message?.role === "assistant");
       assert.ok(said.some((entry) => entry.message.content.some((part) => part.text === DRIVER_CLOSING_MESSAGE)));
       assert.deepEqual(
