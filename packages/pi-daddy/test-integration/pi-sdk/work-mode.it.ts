@@ -169,11 +169,12 @@ test("with the ledger named, a request that changed a file is held once for the 
   const saved = new Map(keys.map((key) => [key, process.env[key]]));
   const prompt = "Write note.txt with the word ready. It must end with a line break. Show me what you ran.";
   try {
-    for (const features of ["ledger,answer", undefined]) {
+    // Named with the ledger; nothing named, so the shipped defaults apply; and named as none.
+    for (const features of ["ledger,answer", undefined, ""]) {
       for (const key of keys) delete process.env[key];
       process.env.PI_DADDY_ACTIVITY_TIMELINE = "off";
       process.env.PI_DADDY_GRANT = "tool:read,tool:write";
-      if (features) process.env.PI_DADDY_FEATURES = features;
+      if (features !== undefined) process.env.PI_DADDY_FEATURES = features;
       let current: GrantsSession | undefined;
       const fixture = await createFixture({
         prepare: async (root) => {
@@ -201,6 +202,10 @@ test("with the ledger named, a request that changed a file is held once for the 
         } else {
           assert.equal(fixture.requests.length, 2);
           assert.doesNotMatch(said(1), /REQUIREMENTS CHECK/);
+          // The final-answer shape is a shipped default (decision 2026-12-07); an empty list turns it off.
+          const system = getCurrentSystemPrompt(fixture.requests[0].context.messages);
+          if (features === undefined) assert.match(system, /Final answer\. When a request changed files/);
+          else assert.doesNotMatch(system, /Final answer\. When a request changed files/);
         }
         assert.deepEqual(fixture.errors, []);
       } finally {

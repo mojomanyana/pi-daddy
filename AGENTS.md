@@ -219,6 +219,56 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-07 — The holdout run: four features become defaults, the ledger stays off
+
+The holdout run of 2026-12-06 (Luna at medium, 180 sessions: the holdout set's 7 complex tasks and 2 probes, 5
+arms, 4 repetitions), read against the marks fixed before it (the entry below).
+
+| arm | passed of 36 | complex of 28 | probes of 8 | total cost | median wall | ended BLOCKED | failures approved |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `plain-pi` | 30 | 22 | 8 | $0.046 | 31 s | 0 | 3 of 6 |
+| `standard` | 30 | 22 | 8 | $0.127 | 45 s | 4 | 5 of 6 |
+| `standard-fix` | 33 | 25 | 8 | $0.143 | 67 s | 1 | 3 of 3 |
+| `standard-checks` | 33 | 25 | 8 | $0.143 | 38 s | 0 | 2 of 3 |
+| `standard-ledger` | 33 | 25 | 8 | $0.175 | 70 s | 0 | 0 of 3 |
+
+- `standard-fix` against `standard`: all four marks held. 7 of 7 sessions with a FAIL sign-off changed a file
+  afterwards (`standard`: 2 of 5); 33 passes against 30; 1 session ended BLOCKED on work the verifier passes against
+  3; median cost 0.0036 against 0.0027, 1.33 times.
+- `standard-checks` against `standard-fix`: both marks held. 33 against 33, and a median cost of 0.0023 against
+  0.0036.
+- `standard-ledger` against `standard-fix`: one mark missed. `standard-fix` failed 3 sessions, so the ledger arm
+  could fail at most 2, and it failed 3. The other three held: no failure approved against 3, the same median cost,
+  a mean wall time 1.27 times.
+
+Decision: `editcheck`, `brief`, `answer` and `fixfirst` are on by default (`DEFAULT_FEATURES` in
+`extensions/features.ts`). `ledger` stays off. An empty `PI_DADDY_FEATURES`, or an empty saved list, still turns
+everything off, and the dashboard still switches each one.
+
+Both runs together, 72 sessions an arm: plain Pi 59, `standard` 62, `standard-fix` 65, `standard-checks` 66,
+`standard-ledger` 67. On the complex tasks, 49 an arm: 41, 42, 45, 44, 46.
+
+What else the run shows:
+
+- Standard without these features did no better than plain Pi on the holdout set (30 against 30) at 2.8 times the
+  cost, and approved 5 of its 6 failures. With the four defaults it passes 33 at 3.1 times plain Pi's total cost.
+- The ledger arm approved none of its 5 failures over the two runs; `standard`, `standard-fix` and
+  `standard-checks` approved 18 of their 23. That is the ledger's one consistent effect, and it was not one of its marks. It passed one session more than
+  `standard-checks` over 72, for about a fifth more cost.
+- Four sessions ran into the 900 second limit, one in each pi-daddy arm, all on fair-limiter. In each the worker
+  ran `npm test` on a test it had written for the fake clock and the command never returned. Nothing limits how
+  long a command of the worker's may run. Plain Pi had no timeout.
+- merge-config passed 9 of its 20 sessions and no arm does better than 2 of 4. Its misses are stated rules (a null
+  inside an object that is new to the result, an object removed by one layer and set again by the next). No
+  review ran in the two ledger sessions that failed it, and the requirements check did not catch it.
+
+In the benchmark every ecosystem arm still names its features, so `standard` remains Standard with none of them and
+earlier results stay comparable; what ships by default is the `standard-checks` arm.
+
+Not established: these four on any model but Luna at medium, on real work, or in Ambitious, which no quality run
+has measured. The marks for the ledger were mine and one session decided the miss; it is off because the rule says
+so, not because it was shown to do harm.
+
 ### 2026-12-06 — The first quality run: what held, what did not, and the marks for the holdout run
 
 The quality run of 2026-12-06 (Luna at medium, 252 sessions: the working set's 7 complex tasks and 5 probes, 7

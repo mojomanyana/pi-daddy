@@ -29,8 +29,11 @@ test("the environment decides alone when it is set, then the saved settings, the
   // saved features, saved settings are ignored when the variable is unset, or something is on that nobody named.
   const env = await profile();
   assert.deepEqual(namedFeatures(env), { names: [...DEFAULT_FEATURES], source: "default" });
-  assert.deepEqual(DEFAULT_FEATURES, [], "nothing ships on until a live run shows its pass marks hold");
-  assert.deepEqual(on(env), []);
+  // The shipped default is the four features whose marks held on the holdout run (AGENTS.md, 2026-12-07). One that
+  // missed a mark, was dropped, or sends requests to another provider is never on unless somebody names it.
+  assert.deepEqual(DEFAULT_FEATURES, ["editcheck", "brief", "answer", "fixfirst"]);
+  assert.deepEqual(on(env), ["editcheck", "brief", "answer", "fixfirst"]);
+  for (const off of ["ledger", "oracle", "acceptance", "profile"] as const) assert.equal(featureOn(off, env), false);
 
   saveEcosystemConfig({ features: ["editcheck", "Acceptance", "no-such-feature"] }, env);
   assert.deepEqual(namedFeatures(env), { names: ["editcheck", "acceptance", "no-such-feature"], source: "settings" });
@@ -44,7 +47,7 @@ test("the environment decides alone when it is set, then the saved settings, the
   saveEcosystemConfig({ features: ["answer"] }, env);
   assert.deepEqual(on(env), ["answer"]);
   writeFileSync(join(env.PI_CODING_AGENT_DIR!, "ecosystem.json"), "{ not json, and longer than before");
-  assert.deepEqual(namedFeatures(env), { names: [], source: "default" });
+  assert.deepEqual(namedFeatures(env), { names: [...DEFAULT_FEATURES], source: "default" });
 });
 
 test("a feature is switched in the saved settings, and refused where the switch would do nothing", async () => {
@@ -52,6 +55,8 @@ test("a feature is switched in the saved settings, and refused where the switch 
   // overrides it, or turns the ledger off underneath the features that need it.
   const env = await profile();
   saveEcosystemConfig({ models: { strong: "p/strong" }, dashboard: { autoStart: true } }, env);
+  // Starting from an empty saved list, so the defaults play no part in what is written.
+  saveEcosystemConfig({ models: { strong: "p/strong" }, dashboard: { autoStart: true }, features: [] }, env);
   assert.equal(setFeature("fixfirst", true, env), "feature fixfirst=on");
   assert.equal(setFeature("acceptance", true, env), "feature acceptance=on");
   assert.deepEqual(readEcosystemConfig(env), {
@@ -104,8 +109,18 @@ test("the dashboard shows each feature with who decided it, and its toggle reach
   // Breaks if: the settings screen stops listing a feature or its cost, the toggle request is dropped on the way to
   // the settings file, a refusal is not shown to the operator, or the panel offers a toggle the environment overrides.
   const env = await profile();
+  const defaults = featureStates(env);
+  assert.equal(defaults.source, "default");
+  assert.deepEqual(
+    defaults.items.filter((item) => item.on).map((item) => item.name),
+    [...DEFAULT_FEATURES],
+  );
+  // The first toggle from the defaults writes the defaults out with the change, so nothing else flips with it.
+  setFeature("brief", false, env);
+  assert.deepEqual(readEcosystemConfig(env)?.features, ["editcheck", "answer", "fixfirst"]);
+  saveEcosystemConfig({ features: [] }, env);
   const states = featureStates(env);
-  assert.equal(states.source, "default");
+  assert.equal(states.source, "settings");
   assert.deepEqual(
     states.items.map((item) => item.name),
     [...FEATURES],
@@ -142,7 +157,7 @@ test("the dashboard shows each feature with who decided it, and its toggle reach
   });
   try {
     const page = await (await fetch(handle.url)).text();
-    assert.match(page, /Quality features \(under measurement\)/);
+    assert.match(page, /<h2>Quality features<\/h2>/);
     assert.doesNotMatch(
       page,
       /onclick="toggle(Tool|Feature)\(' \+ JSON/,
@@ -229,20 +244,21 @@ test("the running dashboard of a real session lists the features and saves a tog
     const at = (path: string) => `${url.origin}${path}${url.search}`;
     const read = async () => ((await (await fetch(at("/api/state"))).json()) as WebDashboardState).features!;
     assert.equal((await read()).source, "default");
+    assert.equal(featureOn("ledger"), false);
     const posted = await fetch(at("/api/config"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toggleFeature: { name: "fixfirst", enabled: true } }),
+      body: JSON.stringify({ toggleFeature: { name: "ledger", enabled: true } }),
     });
     assert.equal(posted.status, 200);
-    assert.deepEqual(readEcosystemConfig()?.features, ["fixfirst"]);
+    assert.deepEqual(readEcosystemConfig()?.features, ["editcheck", "brief", "answer", "ledger", "fixfirst"]);
     const after = await read();
     assert.equal(after.source, "settings");
     assert.deepEqual(
       after.items.filter((item) => item.on).map((item) => item.name),
-      ["fixfirst"],
+      ["editcheck", "brief", "answer", "ledger", "fixfirst"],
     );
-    assert.equal(featureOn("fixfirst"), true, "the session itself sees it from the next request");
+    assert.equal(featureOn("ledger"), true, "the session itself sees it from the next request");
   } finally {
     await dashboard.handler("stop", ctx);
   }

@@ -242,7 +242,7 @@ function renderHtml(token: string): string {
   ${preferencePanel}
   ${classifierPanel}
   <div class="card">
-    <h2>Quality features (under measurement)</h2>
+    <h2>Quality features</h2>
     <div class="row" style="color:var(--mut);font-size:11px" id="features-source">-</div>
     <div id="features"></div>
     <div class="bar"><button data-feature="all" data-on="">Turn all on (except profile)</button><button data-feature="all" data-on="1">Turn all off</button></div>

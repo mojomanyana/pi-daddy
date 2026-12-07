@@ -1,8 +1,9 @@
 /**
- * Quality features under measurement (AGENTS.md decisions of 2026-12-06). Each is off unless it is named: by
+ * Switchable features (AGENTS.md decisions of 2026-12-06 and 2026-12-07). A feature is on when it is named: by
  * PI_DADDY_FEATURES, so a benchmark arm can turn one on against the same arm without it, or in the saved settings,
- * which the dashboard's Quality features edit. A feature becomes a shipped default only after its pass marks, fixed
- * beforehand, hold on a live run. That rule is why the worker-written contract is not a default.
+ * which the dashboard's Quality features edit; with neither, DEFAULT_FEATURES applies. A feature becomes a shipped
+ * default only after its pass marks, fixed beforehand, hold on a live run. That rule is why the worker-written
+ * contract and the ledger are not defaults.
  *
  *   editcheck   a syntax check after each `edit` or `write`, its errors appended to the tool result
  *   brief       a short description of the workspace as the session's first request begins
@@ -30,11 +31,11 @@ export const FEATURES = [
 export type Feature = (typeof FEATURES)[number];
 
 /**
- * What is on when neither the environment nor the saved settings say anything. Empty until a live run shows a
- * feature's pass marks hold (AGENTS.md, 2026-12-06); `profile` never belongs here, since it sends the request to
- * another provider.
+ * What is on when neither the environment nor the saved settings say anything: the features whose pass marks held
+ * on the holdout run of 2026-12-06 (AGENTS.md, 2026-12-07). `ledger` missed one mark and `oracle` and `acceptance`
+ * were dropped, so they stay off; `profile` never belongs here, since it sends the request to another provider.
  */
-export const DEFAULT_FEATURES: readonly Feature[] = [];
+export const DEFAULT_FEATURES: readonly Feature[] = ["editcheck", "brief", "answer", "fixfirst"];
 
 /** One line each for the dashboard's settings: what turning it on does, and what it costs. */
 export const FEATURE_NOTES: Record<Feature, string> = {
