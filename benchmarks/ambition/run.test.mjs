@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -866,4 +876,83 @@ test("the decision model's credential follows the OAuth rules, and openrouter-di
     },
   );
   assert.equal(unused.key, undefined);
+});
+
+// Breaks if a run on a local model cannot start: its provider is refused for having no auth.json entry, the run
+// demands an auth.json it does not need, the operator's models.json is missing from a session's profile, a key the
+// provider names by variable is stripped, or the link to the operator's file is left behind in the scratch folder.
+test("a local model added in models.json runs with --link-models and no auth.json", async (t) => {
+  const repos = scratch(t, "ambition-repos-");
+  for (const sibling of [
+    "principal-pi-skills",
+    "pi-scout-research",
+    "bookie-pi-skills/packages/pi-extension",
+    "skill-harness/packages/skill-harness",
+  ])
+    mkdirSync(join(repos, sibling), { recursive: true });
+  const home = scratch(t, "ambition-operator-");
+  const modelsPath = join(home, "models.json");
+  const models = {
+    providers: { local: { baseUrl: "http://127.0.0.1:1234/v1", api: "openai-completions", apiKey: "$LOCAL_API_KEY", models: [{ id: "qwen-q8" }] } },
+  };
+  writeFileSync(modelsPath, JSON.stringify(models));
+  const seen = [];
+  const profiles = [];
+  const live = (flags, overrides = {}) =>
+    runBenchmark(
+      options(t, [
+        ...["--live", "--tasks", "order-total", "--arms", "plain-pi,standard", "--reps", "1", "--baseline", "plain-pi"],
+        ...["--model", "local/qwen-q8", "--keep-scratch", ...flags],
+      ]),
+      {
+        ...nothingLive(),
+        env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos, LOCAL_API_KEY: "k", OTHER_API_KEY: "k" },
+        readOperatorAuth: () => {
+          throw new Error("No auth.json found at " + join(home, "auth.json"));
+        },
+        modelsPath,
+        resolvePi: () => ({ cmd: process.execPath, prefix: ["-e", "0"] }),
+        onPlan(plan, cell) {
+          const profile = plan.env.PI_CODING_AGENT_DIR;
+          profiles.push(profile);
+          seen.push({
+            arm: cell.arm.id,
+            link: readlinkSync(join(profile, "models.json")),
+            auth: JSON.parse(readFileSync(join(profile, "auth.json"), "utf8")),
+            settings: JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")),
+            localKey: plan.env.LOCAL_API_KEY,
+            otherKey: plan.env.OTHER_API_KEY,
+          });
+        },
+        launch: async () => ({
+          exitCode: 0,
+          signal: null,
+          spawnError: null,
+          timedOut: false,
+          wallMs: 1,
+          stderrTail: "",
+          eventsTruncated: false,
+        }),
+        ...overrides,
+      },
+    );
+  await live(["--link-models", "--link-oauth"]);
+  assert.deepEqual(seen.map((s) => s.arm).sort(), ["plain-pi", "standard"]);
+  for (const session of seen) {
+    assert.equal(session.link, modelsPath, "the profile's models.json is a link to the operator's own");
+    assert.deepEqual(session.auth, {}, "no credential is made up for a provider that has none");
+    assert.deepEqual([session.settings.defaultProvider, session.settings.defaultModel], ["local", "qwen-q8"]);
+    assert.deepEqual([session.localKey, session.otherKey], ["k", undefined]);
+  }
+  for (const profile of profiles) {
+    assert.equal(existsSync(profile), true, "the scratch folder was kept");
+    assert.equal(existsSync(join(profile, "models.json")), false, "the link is removed after the session");
+  }
+  assert.equal(JSON.parse(readFileSync(modelsPath, "utf8")).providers.local.apiKey, "$LOCAL_API_KEY", "the operator's file is untouched");
+  // Without the flag the run stops before any session, with the way out named.
+  await assert.rejects(live([]), /No auth\.json found/);
+  await assert.rejects(
+    live([], { readOperatorAuth: () => ({ other: { type: "api_key", key: "x" } }) }),
+    /Provider "local" not configured in auth\.json\. If it is a local or compatible endpoint.*--link-models/,
+  );
 });

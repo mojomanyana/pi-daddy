@@ -38,6 +38,9 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
+  --link-models          live: link each disposable profile's models.json to your own, for a model on a local or
+                         compatible endpoint you added there (Ollama, LM Studio, vLLM); such a provider needs no
+                         auth.json entry. Pi's built-in llama.cpp provider needs only LLAMA_BASE_URL or its login
   --seed N               dry run: which synthetic draw to play (default 1)
   --keep-scratch         keep each session's workspace and profile instead of deleting them
 `;
@@ -72,6 +75,7 @@ export function parseArguments(argv, env = {}) {
     ecosystem: "checkout",
     allowOauthCopy: false,
     linkOauth: false,
+    linkModels: false,
     seed: 1,
     keepScratch: false,
     help: false,
@@ -81,6 +85,7 @@ export function parseArguments(argv, env = {}) {
     "--plan": "planOnly",
     "--allow-oauth-copy": "allowOauthCopy",
     "--link-oauth": "linkOauth",
+    "--link-models": "linkModels",
     "--keep-scratch": "keepScratch",
     "--help": "help",
     "-h": "help",

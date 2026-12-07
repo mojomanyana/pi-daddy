@@ -25,14 +25,14 @@ import {
   ecosystemPackages,
   launchPlan,
   profileSettings,
+  operatorAccess,
   readOperatorAuth,
+  readOperatorModels,
   resolvePiCli,
   runProcess,
-  selectProviderCredential,
   sessionEnvironment,
   splitModel,
   writeProfile,
-  operatorAuthPath,
 } from "./pi-session.mjs";
 import { SessionCapError, USAGE, parseArguments, planRun } from "./plan.mjs";
 import { writeReport } from "./report.mjs";
@@ -71,15 +71,17 @@ function prepareLive(options, arms, deps) {
       );
     }
   }
-  const auth = deps.readOperatorAuth();
-  const credentialOf = (model) =>
-    selectProviderCredential(auth, splitModel(model).provider, {
-      allowOauthCopy: options.allowOauthCopy,
-      linkOauth: options.linkOauth,
-    });
+  const operator = operatorAccess(options, {
+    readAuth: deps.readOperatorAuth,
+    readModels: deps.readOperatorModels,
+    authPath: deps.authPath,
+    modelsPath: deps.modelsPath,
+    env: deps.env,
+  });
+  const credentialOf = (model, option) => operator.accessOf(model, option);
   const selected = credentialOf(options.model);
   // Only a strong-review arm's profile also holds the strong model's provider; every other arm keeps the one.
-  const strong = arms.some(usesStrongModel) ? credentialOf(options.strongModel) : null;
+  const strong = arms.some(usesStrongModel) ? credentialOf(options.strongModel, "--strong-model") : null;
   // Only the profile arm's profile also holds the decision model's provider. openrouter-direct has no auth.json
   // entry: the session reads OPENROUTER_API_KEY from its environment, which is kept for that arm alone.
   let decision = null;
@@ -88,7 +90,7 @@ function prepareLive(options, arms, deps) {
       if (!deps.env.OPENROUTER_API_KEY)
         throw new Error(`--decision-model ${options.decisionModel} needs OPENROUTER_API_KEY in the environment`);
       decision = { credential: {}, keep: ["OPENROUTER_API_KEY"] };
-    } else decision = credentialOf(options.decisionModel);
+    } else decision = credentialOf(options.decisionModel, "--decision-model");
   }
   const pi = deps.resolvePi(deps.env);
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
@@ -97,12 +99,14 @@ function prepareLive(options, arms, deps) {
     packages,
     pi,
     piVersion: version.stdout.trim(),
-    ...selected,
+    credential: selected.credential,
+    keep: selected.keep,
     strongCredential: strong ? { ...strong.credential, ...selected.credential } : undefined,
     strongKeep: strong ? [...new Set([...selected.keep, ...strong.keep])] : undefined,
     decisionCredential: decision ? { ...decision.credential, ...selected.credential } : undefined,
     decisionKeep: decision ? [...new Set([...selected.keep, ...decision.keep])] : undefined,
-    linkAuth: options.linkOauth ? (deps.authPath ?? operatorAuthPath()) : undefined,
+    linkAuth: operator.linkAuth,
+    linkModels: operator.linkModels,
   };
 }
 
@@ -122,9 +126,12 @@ function armAccess(arm, context) {
   };
 }
 
+/** What a profile holds of the operator's: the credential, copied or linked, and the link to models.json. */
+const OPERATOR_FILES = ["auth.json", "models.json"];
 function removeCredentialCopies(scratch) {
   if (!existsSync(scratch)) return;
-  for (const session of readdirSync(scratch)) rmSync(join(scratch, session, "profile", "auth.json"), { force: true });
+  for (const session of readdirSync(scratch))
+    for (const file of OPERATOR_FILES) rmSync(join(scratch, session, "profile", file), { force: true });
 }
 
 async function runCell(cell, context) {
@@ -149,6 +156,7 @@ async function runCell(cell, context) {
     ecosystemSettings: ecosystemSettings(arm, { strongModel: options.strongModel }),
     credential: access.credential,
     linkAuth: context.linkAuth,
+    linkModels: context.linkModels,
   });
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
   const extra = {};
@@ -228,8 +236,9 @@ async function runCell(cell, context) {
     },
     files: { "session.jsonl": sessionFile, "events.jsonl": eventsPath, "ledger.jsonl": ledgerPath },
   });
-  // The copied credential goes whether or not the rest of the scratch folder is kept.
-  rmSync(join(profileDir, "auth.json"), { force: true });
+  // The copied credential goes whether or not the rest of the scratch folder is kept, and so does the link to
+  // the operator's models.json.
+  for (const file of OPERATOR_FILES) rmSync(join(profileDir, file), { force: true });
   if (!options.keepScratch) rmSync(root, { recursive: true, force: true });
   const why = process.spawnError || events.lastError || process.stderrTail.trim().split("\n").at(-1) || "";
   return {
@@ -250,6 +259,7 @@ export async function runBenchmark(options, overrides = {}) {
     log: (line) => console.error(line),
     env: process.env,
     readOperatorAuth,
+    readOperatorModels,
     resolvePi: resolvePiCli,
     launch: runProcess,
     judge,

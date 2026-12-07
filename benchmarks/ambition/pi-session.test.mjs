@@ -34,6 +34,9 @@ import {
   piArguments,
   profileSettings,
   resolvePiCli,
+  addedProvider,
+  modelAccess,
+  operatorAccess,
   selectProviderCredential,
   sessionEnvironment,
   writeProfile,
@@ -726,4 +729,85 @@ test("--decision-model is parsed and must be provider/id", () => {
   );
   assert.throws(() => parseArguments(["--decision-model"], {}), /--decision-model needs a value/);
   assert.match(USAGE, /--decision-model PROVIDER\/ID/);
+});
+
+test("a local model's provider comes from the operator's models.json, or from llama.cpp's own variables", (t) => {
+  // Breaks when: a provider added in models.json is refused for having no auth.json entry (a local model has none),
+  // a key it names by variable is stripped from the session, the operator's models.json is copied instead of
+  // linked, a run that needs no hosted provider still demands an auth.json, or a hosted provider's rules change.
+  const models = {
+    providers: {
+      ollama: { baseUrl: "http://localhost:11434/v1", api: "openai-completions", apiKey: "ollama", models: [{ id: "qwen" }] },
+      gateway: {
+        baseUrl: "https://gateway.example/v1",
+        apiKey: "$GATEWAY_KEY",
+        headers: { "x-team": "${TEAM_TOKEN}", plain: "value" },
+        models: [{ id: "m", headers: { "x-model": "$MODEL_SECRET" } }],
+      },
+      anthropic: { modelOverrides: { "claude-x": { name: "renamed" } } },
+    },
+  };
+  assert.deepEqual(addedProvider(models, "ollama"), { keep: [] });
+  assert.deepEqual(addedProvider(models, "gateway"), { keep: ["GATEWAY_KEY", "TEAM_TOKEN", "MODEL_SECRET"] });
+  assert.equal(addedProvider(models, "anthropic"), null, "an entry without a base URL adds no provider");
+  assert.equal(addedProvider(models, "absent"), null);
+  assert.equal(addedProvider(null, "ollama"), null);
+
+  const stored = { google: { type: "api_key", key: "GOOGLE_KEY" }, codex: { type: "oauth", access: "a", refresh: "r" } };
+  assert.deepEqual(modelAccess("ollama/qwen", { auth: stored, models }), { credential: {}, keep: [], models: true });
+  assert.deepEqual(modelAccess("gateway/m", { auth: null, models }).keep, ["GATEWAY_KEY", "TEAM_TOKEN", "MODEL_SECRET"]);
+  // A hosted provider is read from auth.json exactly as before, with or without the operator's models.json.
+  assert.deepEqual(modelAccess("google/g", { auth: stored, models }), {
+    credential: { google: stored.google },
+    keep: ["GOOGLE_KEY"],
+    models: false,
+  });
+  assert.throws(() => modelAccess("codex/c", { auth: stored }), /--link-oauth/);
+  assert.equal(modelAccess("codex/c", { auth: stored, linkOauth: true }).models, false);
+  // Without --link-models the refusal says how a local model is named.
+  assert.throws(
+    () => modelAccess("ollama/qwen", { auth: stored }),
+    /Provider "ollama" not configured in auth\.json\. If it is a local or compatible endpoint.*--link-models/,
+  );
+  assert.throws(() => modelAccess("absent/x", { auth: stored, models }), /Provider "absent" not configured in auth\.json/);
+  assert.throws(() => modelAccess("ollama", { auth: stored, models, option: "--strong-model" }), /--strong-model must be provider\/id/);
+  // Pi's built-in llama.cpp provider needs only its server's address.
+  assert.deepEqual(modelAccess("llama.cpp/qwen-q8", { auth: null, env: { LLAMA_BASE_URL: "http://127.0.0.1:9931" } }), {
+    credential: {},
+    keep: ["LLAMA_BASE_URL", "LLAMA_API_KEY"],
+    models: false,
+  });
+  assert.throws(() => modelAccess("llama.cpp/qwen-q8", { auth: null, env: {} }), /not configured in auth\.json/);
+  const login = { "llama.cpp": { type: "api_key", key: "local", env: { LLAMA_BASE_URL: "http://127.0.0.1:9931" } } };
+  assert.deepEqual(modelAccess("llama.cpp/qwen-q8", { auth: login }).credential, login, "a stored login is used as it is");
+
+  const dir = scratch(t, "ambition-models-");
+  const real = join(dir, "models.json");
+  writeFileSync(real, JSON.stringify(models));
+  const noAuth = () => {
+    throw new Error("No auth.json found at /nowhere/auth.json");
+  };
+  const local = operatorAccess({ linkModels: true, linkOauth: true }, { readAuth: noAuth, modelsPath: real });
+  assert.deepEqual(local.accessOf("ollama/qwen"), { credential: {}, keep: [], models: true });
+  assert.deepEqual([local.linkAuth, local.linkModels], [undefined, real], "no auth.json: nothing to link but models.json");
+  assert.throws(() => local.accessOf("google/g"), /No auth\.json found/);
+  assert.throws(
+    () => operatorAccess({ linkModels: true }, { readAuth: () => stored, modelsPath: join(dir, "missing.json") }),
+    /--link-models: no models\.json at .*missing\.json/,
+  );
+  const hosted = operatorAccess({ linkOauth: true }, { readAuth: () => stored, authPath: "/home/op/auth.json", modelsPath: real });
+  assert.deepEqual([hosted.linkAuth, hosted.linkModels], ["/home/op/auth.json", undefined], "models.json is linked only when asked");
+  assert.throws(() => hosted.accessOf("ollama/qwen"), /pass --link-models/);
+  writeFileSync(join(dir, "broken.json"), "{ not json");
+  assert.throws(
+    () => operatorAccess({ linkModels: true }, { readAuth: () => stored, modelsPath: join(dir, "broken.json") }),
+    /models\.json at .*broken\.json does not parse/,
+  );
+
+  const profile = join(dir, "profile");
+  writeProfile(profile, { settings: {}, credential: {}, linkModels: real });
+  assert.equal(readlinkSync(join(profile, "models.json")), real);
+  assert.deepEqual(JSON.parse(readFileSync(join(profile, "auth.json"), "utf8")), {});
+  assert.equal(parseArguments(["--live", "--link-models"], {}).linkModels, true);
+  assert.equal(parseArguments(["--live"], {}).linkModels, false);
 });
