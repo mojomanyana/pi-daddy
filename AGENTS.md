@@ -219,6 +219,29 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-07 — A sign-off review's default thinking level falls back on a model that does not offer it
+
+Since 2026-12-04 a sign-off review thinks at medium unless the operator sets a level, and that default stands where
+Pi's own level would (`signoffSpec`, `extensions/run-delegation.ts`). The pair of model and level is then checked
+like any other (`runtimePairUnavailable`), and a model declared without thinking offers only `off`. So on such a
+model every sign-off review was refused before it started ("runtime selection refused: model … does not support
+thinking medium"), and the request settled with its review unavailable. A model added in `models.json` is declared
+without thinking unless its entry says otherwise, which is how most local models are set up. Found while preparing
+a benchmark run on a local model, with a stand-in server; no report from use.
+
+The rule in `src/kernel/model-preflight.ts` is "never silently clamp a user's choice". The default is not a choice.
+`resolveWithDefaultThinking` (`extensions/definition-runtime.ts`) tries the default, then Pi's level for the
+session, which Pi has already fitted to the session's model, then no thinking, and reports the first refusal when
+none fits. A level somebody chose (the call's own, the session's, the settings', or the operator's
+`delegation.reviewThinking`) is the same on every attempt and is still refused.
+
+Not established: a real sign-off review on a model without thinking; the real-Pi fixtures declare their model with
+it. The automatic cold review passes its level to the model call directly and was not examined. The reviewer check
+of the benchmark sets `delegation.reviewThinking` for every review, so on a model without thinking it is refused
+by this rule and cannot run there yet.
+
+Pinned by `test/definition-runtime.test.ts`.
+
 ### 2026-12-07 — The split was run on the owner's machine: one bridge removed, tmux told its pane
 
 The 2026-12-06 entry below said none of the Windows paths had run on Windows. They have now, on the owner's

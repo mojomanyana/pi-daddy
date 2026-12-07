@@ -46,7 +46,7 @@ import { executePlannedChild, type DelegationOutcome } from "./execute-child.ts"
 import { coldListingContext, type ParentToolHost } from "./parent-tool-host.ts";
 import { recordDelegationDecision, type ApprovalLedgerFacts } from "./delegation-ledger.ts";
 import type { ExecutionOccurrenceIds } from "./execution-occurrence.ts";
-import { resolveDefinitionRuntime } from "./definition-runtime.ts";
+import { resolveWithDefaultThinking } from "./definition-runtime.ts";
 import { recoverUnavailableRoleModel } from "./model-recovery.ts";
 import { isReadOnlyCapabilitySet } from "../src/kernel/child-tools.ts";
 import {
@@ -402,16 +402,19 @@ async function runOneDelegationImplementation(
     try {
       configured =
         options.resolvedRuntime ??
-        resolveDefinitionRuntime({
-          definition: spec.agent,
-          explicit: { model: spec.model ?? roleEcosystemModel, thinking: spec.thinking },
-          session: session.definitionRuntimeOverrides,
-          settings: session.definitionRuntimeSettings,
-          piModel: defaultModel,
-          piThinking: options.defaultThinking ?? session.currentThinking?.(),
-          authoredPreferences: spec.agent ? session.definitions.get(spec.agent)?.runtimePreferences : undefined,
-          unavailable: (choice) => runtimePairUnavailable(choice, ctx.modelRegistry, session.allowUnresolvedModels),
-        });
+        resolveWithDefaultThinking(
+          {
+            definition: spec.agent,
+            explicit: { model: spec.model ?? roleEcosystemModel, thinking: spec.thinking },
+            session: session.definitionRuntimeOverrides,
+            settings: session.definitionRuntimeSettings,
+            piModel: defaultModel,
+            piThinking: session.currentThinking?.(),
+            authoredPreferences: spec.agent ? session.definitions.get(spec.agent)?.runtimePreferences : undefined,
+            unavailable: (choice) => runtimePairUnavailable(choice, ctx.modelRegistry, session.allowUnresolvedModels),
+          },
+          options.defaultThinking,
+        );
     } catch (error) {
       runtimeRefusal = structuredRefusal("MODEL_UNRESOLVED", `runtime selection refused: ${String(error)}`);
     }

@@ -49,13 +49,13 @@ import {
   DEFAULT_THINKING,
   THINKING_LEVELS,
   ecosystemPackages,
-  operatorAuthPath,
+  operatorAccess,
   piArguments,
   profileSettings,
   readOperatorAuth,
+  readOperatorModels,
   resolvePiCli,
   runProcess,
-  selectProviderCredential,
   sessionEnvironment,
   splitModel,
   writeProfile,
@@ -105,6 +105,9 @@ export const USAGE = `Usage: node benchmarks/ambition/review-check.mjs [options]
   --ecosystem KIND       live: checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
+  --link-models          live: link each disposable profile's models.json to your own, for a reviewer model on a
+                         local or compatible endpoint you added there; such a provider needs no auth.json entry
+  --models-file PATH     live: link that models.json instead of your own
   --seed N               dry run: which synthetic draw the scripted reviewer plays (default 1)
   --keep-scratch         keep each review session's workspace and profile instead of deleting them
 
@@ -138,6 +141,8 @@ export function parseReviewArguments(argv, env = {}) {
     ecosystem: "checkout",
     allowOauthCopy: false,
     linkOauth: false,
+    linkModels: false,
+    modelsFile: null,
     seed: 1,
     keepScratch: false,
     help: false,
@@ -147,6 +152,7 @@ export function parseReviewArguments(argv, env = {}) {
     "--plan": "planOnly",
     "--allow-oauth-copy": "allowOauthCopy",
     "--link-oauth": "linkOauth",
+    "--link-models": "linkModels",
     "--keep-scratch": "keepScratch",
     "--help": "help",
     "-h": "help",
@@ -161,6 +167,7 @@ export function parseReviewArguments(argv, env = {}) {
     "--max-reviews": (v) => (options.maxReviews = positive("--max-reviews", v)),
     "--out": (v) => (options.out = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
+    "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
   };
@@ -350,10 +357,14 @@ function prepareLive(options, deps) {
         "checkouts, or pass --ecosystem released to use the packages Pi installed in your profile.",
     );
   }
-  const selected = selectProviderCredential(deps.readOperatorAuth(), splitModel(options.model).provider, {
-    allowOauthCopy: options.allowOauthCopy,
-    linkOauth: options.linkOauth,
+  const operator = operatorAccess(options, {
+    readAuth: deps.readOperatorAuth,
+    readModels: deps.readOperatorModels,
+    authPath: deps.authPath,
+    modelsPath: deps.modelsPath,
+    env: deps.env,
   });
+  const selected = operator.accessOf(options.model);
   const pi = deps.resolvePi(deps.env);
   const version = spawnSync(pi.cmd, [...pi.prefix, "--version"], { encoding: "utf8", timeout: 20_000 });
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
@@ -362,8 +373,10 @@ function prepareLive(options, deps) {
     pi,
     piVersion: version.stdout.trim(),
     reviewerModel: options.model,
-    ...selected,
-    linkAuth: options.linkOauth ? (deps.authPath ?? operatorAuthPath()) : undefined,
+    credential: selected.credential,
+    keep: selected.keep,
+    linkAuth: operator.linkAuth,
+    linkModels: operator.linkModels,
   };
 }
 
@@ -425,6 +438,7 @@ async function runReview(cell, context) {
     ecosystemSettings: reviewEcosystemSettings(variant, context.reviewerModel),
     credential: context.credential,
     linkAuth: context.linkAuth,
+    linkModels: context.linkModels,
   });
   writeFileSync(sessionFile, sessionSeed(arm, workspace));
   // The script holds the candidate's files by content. Which candidate they are is written nowhere in this folder.
@@ -532,15 +546,19 @@ async function runReview(cell, context) {
   });
   const mapping = join(out, "sealed", "mapping.json");
   writeJson(mapping, { ...readJson(mapping), [id]: { task: task.id, candidate, variant, rep: cell.rep } });
-  // The copied credential goes whether or not the rest of the scratch folder is kept.
-  rmSync(join(profileDir, "auth.json"), { force: true });
+  // The copied credential goes whether or not the rest of the scratch folder is kept, and so does the link to
+  // the operator's models.json.
+  for (const file of OPERATOR_FILES) rmSync(join(profileDir, file), { force: true });
   if (!options.keepScratch) rmSync(root, { recursive: true, force: true });
   return { id, record, launchFailed: Boolean(ended.spawnError) };
 }
 
+/** What a profile holds of the operator's: the credential, copied or linked, and the link to models.json. */
+const OPERATOR_FILES = ["auth.json", "models.json"];
 function removeCredentialCopies(scratch) {
   if (!existsSync(scratch)) return;
-  for (const session of readdirSync(scratch)) rmSync(join(scratch, session, "profile", "auth.json"), { force: true });
+  for (const session of readdirSync(scratch))
+    for (const file of OPERATOR_FILES) rmSync(join(scratch, session, "profile", file), { force: true });
 }
 
 /**
@@ -552,6 +570,7 @@ export async function runReviewCheck(options, overrides = {}) {
     log: (line) => console.error(line),
     env: process.env,
     readOperatorAuth,
+    readOperatorModels,
     resolvePi: resolvePiCli,
     launch: runProcess,
     verify: runTaskVerifier,

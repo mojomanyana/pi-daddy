@@ -101,8 +101,11 @@ export function profileSettings({ arm, model, thinking, packages }) {
  * Write a disposable profile. `credential` is given only for a live run; a dry run's profile has no auth file.
  * Copied from createSingleProviderProfile: auth.json holds the one selected provider, nothing else.
  */
-export function writeProfile(dir, { settings, ecosystemSettings, credential, linkAuth }) {
+export function writeProfile(dir, { settings, ecosystemSettings, credential, linkAuth, linkModels }) {
   mkdirSync(dir, { recursive: true });
+  // --link-models: the operator's own models.json, where Pi keeps local and compatible endpoints. Linked, not
+  // copied, because it may hold a key.
+  if (linkModels) symlinkSync(linkModels, join(dir, "models.json"));
   // --link-oauth: one auth file, the operator's own, so a token refresh inside a session updates it instead of
   // spending its refresh token in a copy. The link exposes every provider stored there to the session.
   if (linkAuth) symlinkSync(linkAuth, join(dir, "auth.json"));
@@ -137,6 +140,106 @@ export function selectProviderCredential(fullAuth, provider, { allowOauthCopy = 
   // A stored key may name an environment variable; that one variable must then survive the stripping.
   const keep = typeof stored.key === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(stored.key) ? [stored.key] : [];
   return { credential: { [provider]: stored }, keep };
+}
+
+export const operatorModelsPath = (home = homedir()) => join(home, ".pi", "agent", "models.json");
+
+/** The operator's models.json, or null without one. Live runs with --link-models only. */
+export function readOperatorModels(path = operatorModelsPath()) {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    throw new Error(`models.json at ${path} does not parse: ${error.message}`);
+  }
+}
+
+/**
+ * A provider the operator added in models.json: an Ollama, LM Studio, vLLM or other compatible endpoint, which is
+ * how a local model reaches Pi. Its key, when it has one, is in that file, so it needs no auth.json entry. A key
+ * or header written as $NAME or ${NAME} names an environment variable, which must then survive the stripping.
+ * Null for a provider the file does not give a base URL.
+ */
+export function addedProvider(models, provider) {
+  const entry = models?.providers?.[provider];
+  if (!entry || typeof entry !== "object" || typeof entry.baseUrl !== "string" || !entry.baseUrl) return null;
+  const names = new Set();
+  const scan = (value) => {
+    if (typeof value !== "string") return;
+    for (const match of value.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g)) names.add(match[1]);
+  };
+  scan(entry.apiKey);
+  for (const value of Object.values(entry.headers ?? {})) scan(value);
+  for (const model of Array.isArray(entry.models) ? entry.models : [])
+    for (const value of Object.values(model?.headers ?? {})) scan(value);
+  return { keep: [...names] };
+}
+
+/** Pi's built-in provider for a llama.cpp router; it can be configured by environment alone (docs/llama-cpp.md). */
+const LLAMA_PROVIDER = "llama.cpp";
+const LLAMA_VARIABLES = ["LLAMA_BASE_URL", "LLAMA_API_KEY"];
+
+/**
+ * What one session needs to reach one model: the credential for its profile, the environment variables that must
+ * survive the stripping, and whether the operator's models.json has to be linked into the profile. A hosted
+ * provider is read from auth.json as before. Two kinds of local model need no auth.json entry: a provider added
+ * in models.json (with --link-models), and the built-in llama.cpp provider when LLAMA_BASE_URL is set.
+ */
+export function modelAccess(model, { auth, models = null, env = {}, allowOauthCopy, linkOauth, option = "--model" }) {
+  const { provider } = splitModel(model, option);
+  const added = addedProvider(models, provider);
+  if (!auth?.[provider]) {
+    if (added) return { credential: {}, keep: added.keep, models: true };
+    if (provider === LLAMA_PROVIDER && env.LLAMA_BASE_URL) return { credential: {}, keep: LLAMA_VARIABLES, models: false };
+    if (!models)
+      throw new Error(
+        `Provider "${provider}" not configured in auth.json. If it is a local or compatible endpoint from your ` +
+          "models.json, pass --link-models.",
+      );
+  }
+  const picked = selectProviderCredential(auth, provider, { allowOauthCopy, linkOauth });
+  return { ...picked, keep: [...new Set([...picked.keep, ...(added?.keep ?? [])])], models: Boolean(added) };
+}
+
+/**
+ * The operator's side of a live run, read once: how to reach each model, and which of the operator's own files
+ * every disposable profile links to. A run on a local model alone needs no auth.json at all.
+ */
+export function operatorAccess(options, { readAuth = readOperatorAuth, readModels = readOperatorModels, authPath, modelsPath, env = {} } = {}) {
+  // --models-file names a models.json of the run's own (a machine with no Pi profile, or an endpoint the profile
+  // does not hold) and is linked like the operator's.
+  modelsPath = options.modelsFile ?? modelsPath;
+  const wanted = options.linkModels || Boolean(options.modelsFile);
+  const models = wanted ? readModels(modelsPath) : null;
+  if (wanted && !models)
+    throw new Error(
+      `${options.modelsFile ? "--models-file" : "--link-models"}: no models.json at ${modelsPath ?? operatorModelsPath()}`,
+    );
+  let auth = null;
+  let noAuth;
+  try {
+    auth = readAuth();
+  } catch (error) {
+    noAuth = error;
+  }
+  return {
+    accessOf(model, option = "--model") {
+      try {
+        return modelAccess(model, {
+          auth,
+          models,
+          env,
+          allowOauthCopy: options.allowOauthCopy,
+          linkOauth: options.linkOauth,
+          option,
+        });
+      } catch (error) {
+        throw auth ? error : noAuth;
+      }
+    },
+    linkAuth: options.linkOauth && auth ? (authPath ?? operatorAuthPath()) : undefined,
+    linkModels: models ? (modelsPath ?? operatorModelsPath()) : undefined,
+  };
 }
 
 /**
