@@ -12,6 +12,8 @@
 
 - `profile`, off unless named in `PI_DADDY_FEATURES`: a decision model (`PI_DADDY_PROFILE_MODEL`, else the dashboard's classifier) reads each request and each reply the worker stops on, and one `pi-daddy-request-profile` entry sets its reading beside what Daddy did. Nothing acts on it. The request and replies go to that model's provider with secrets redacted, which is why `all` does not include it.
 
+- `pi-daddy setup --pinned` pairs this release with the companion versions the benchmark runs and the public install check used: Principal 7.3.0, Bookie 1.4.0, Scout 1.3.0 and Skill Harness 1.2.0. It had still named the combination verified for pi-daddy 1.1.3 (Principal 6.0.2, Bookie 1.0.4, Scout 1.0.2, Skill Harness 1.0.4), and so had the install block of the repository's README.
+
 - Web dashboard: the Enable and Disable buttons of the optional tools did nothing; they work now.
 
 - Benchmark: ten more tasks (34 in all, 14 of them complex), so a tier's total from before is not comparable with one from after. Every ecosystem arm names its features, a switch arm is compared with the arm it names, and the report has tables for what each feature did and for what followed a FAIL sign-off. `failures.mjs` sorts a run's failed sessions by how they ended.
