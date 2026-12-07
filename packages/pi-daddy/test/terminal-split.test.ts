@@ -17,6 +17,7 @@ import {
   openTerminalSplit,
   panelFallbackText,
   planTerminalSplit,
+  splitOpenedText,
   windowsTerminalRunning,
 } from "../src/products/terminal-split.ts";
 
@@ -41,6 +42,20 @@ test("terminal split runs the package CLI with the current Node even if PATH has
   });
   assert.ok(formatPanelCommand(URL, "win32").startsWith("& "));
   assert.ok(formatPanelCommand(URL, "linux").includes(" 'panel' "));
+});
+
+test("tmux is told which pane to split, the one Pi runs in", () => {
+  // Breaks if: the target is dropped, so tmux splits whatever pane is current in the session. That is another
+  // window's pane when the operator is looking elsewhere or nobody is attached (reproduced 2026-12-07).
+  assert.deepEqual(planTerminalSplit(URL, { TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%7" }, "linux")!.args, [
+    "split-window",
+    "-h",
+    "-t",
+    "%7",
+    "-l",
+    "48",
+    ...panel,
+  ]);
 });
 
 test("planTerminalSplit selects Kitty vsplit with optional KITTY_LISTEN_ON socket", () => {
@@ -79,20 +94,14 @@ test("planTerminalSplit supports Ghostty on macOS and Linux, while preferring tm
 test("planTerminalSplit covers WezTerm, macOS iTerm2, Windows Terminal, and returns undefined when unsupported", () => {
   assert.equal(planTerminalSplit(URL, { WEZTERM_PANE: "7" }, "darwin")?.kind, "wezterm");
   assert.equal(planTerminalSplit(URL, { TERM_PROGRAM: "iTerm.app" }, "darwin")?.kind, "iterm2");
-  const native = planTerminalSplit(URL, { WT_SESSION: "guid-1" }, "win32")!;
-  assert.deepEqual(
-    { ...native, fallback: undefined },
-    {
-      kind: "wt",
-      command: "wt",
-      args: ["-w", "0", "sp", "-V", "-s", "0.38", ...panel],
-      windowsHide: true,
-      fallback: undefined,
-    },
-  );
-  // If Node cannot start the `wt` app alias, the same arguments go through Windows PowerShell.
-  assert.equal(native.fallback?.command, "powershell.exe");
-  assert.deepEqual(forwarded(native.fallback!), native.args);
+  // Native Windows starts `wt` itself and nothing else. The PowerShell bridge started from Node there reported
+  // success and opened no pane on the owner's machine (2026-12-07), so it must not come back as a fallback.
+  assert.deepEqual(planTerminalSplit(URL, { WT_SESSION: "guid-1" }, "win32"), {
+    kind: "wt",
+    command: "wt",
+    args: ["-w", "0", "sp", "-V", "-s", "0.38", ...panel],
+    windowsHide: true,
+  });
   const wsl = planTerminalSplit(URL, { WT_SESSION: "guid-1", WSL_DISTRO_NAME: "Test Ubuntu" }, "linux")!;
   assert.equal(wsl.kind, "wt");
   assert.equal(wsl.command, "powershell.exe");
@@ -325,19 +334,30 @@ test("when no pane can be opened the reason is said, and the manual command fits
   ]);
 });
 
-test("a command that cannot be started falls back once; one that started and failed does not", async () => {
-  // Breaks if: Node failing to start the `wt` app alias ends the attempt although PowerShell could start it, or
-  // a launch that ran and failed is run a second time through the fallback.
+test("a launch that cannot be started, or that fails, is a failed result with its reason", async () => {
+  // Breaks if: a missing terminal command throws into Pi, or a launch that exited with an error counts as opened.
   const good = { kind: "wt" as const, command: process.execPath, args: ["-e", "0"], waitForExit: true };
   const missing = { kind: "wt" as const, command: join(tmpdir(), "no-such-wt-binary"), args: [] };
   const direct = await launchTerminalSplit(missing);
-  assert.deepEqual([direct.ok, direct.notStarted], [false, true]);
+  assert.equal(direct.ok, false);
+  assert.match(direct.error!, /ENOENT/);
   const failing = await launchTerminalSplit({ ...good, args: ["-e", "process.exit(3)"] });
-  assert.deepEqual(
-    [failing.ok, failing.notStarted, failing.error],
-    [false, undefined, `${process.execPath} exited (3)`],
-  );
+  assert.deepEqual([failing.ok, failing.error], [false, `${process.execPath} exited (3)`]);
   assert.equal((await launchTerminalSplit(good)).ok, true);
+});
+
+test("the confirmation says which Windows Terminal tab got the pane", () => {
+  // Breaks if: the confirmation again reads as if the pane were beside Pi. Windows Terminal splits the tab that
+  // is selected when the request arrives, and on the owner's machine a pane once landed in another tab.
+  assert.equal(splitOpenedText({ ok: true, kind: "tmux" }, URL), `Opened terminal side panel (${URL}).`);
+  assert.equal(
+    splitOpenedText({ ok: true, kind: "wt" }, URL),
+    `Opened terminal side panel in the selected Windows Terminal tab (${URL}).`,
+  );
+  assert.equal(
+    splitOpenedText({ ok: true, kind: "wt", inferred: true }, URL),
+    `Opened terminal side panel in the selected tab of the most recently used Windows Terminal window (${URL}).`,
+  );
 });
 
 test("Windows Terminal is found by its image name in tasklist's output, whatever the system language", () => {
@@ -374,12 +394,13 @@ test("Windows Terminal is found by its image name in tasklist's output, whatever
 });
 
 test(
-  "an inferred Windows Terminal split is launched, says so, and reaches PowerShell when `wt` cannot be started",
+  "an inferred Windows Terminal split is launched with `wt` alone and says the window was inferred",
   { skip: process.platform === "win32" },
   async (t: TestContext) => {
     // Breaks if: the result of a split in a handed-over shell no longer says the window was inferred (the message
-    // names the window from it), the pane's command is not what `wt` is given, or the PowerShell bridge is never
-    // tried when the alias cannot be started. Stand-in executables on PATH take the place of `wt` and PowerShell.
+    // names the window from it), the pane's command is not what `wt` is given, or native Windows goes back to
+    // the PowerShell bridge, which reported success and opened nothing on the owner's machine (2026-12-07).
+    // Stand-in executables on PATH take the place of `wt` and PowerShell.
     const bin = mkdtempSync(join(tmpdir(), "pi-daddy-fake-wt-"));
     // A detached launch holds nothing open, as it must not in Pi; the test keeps its own event loop alive.
     const alive = setInterval(() => {}, 50);
@@ -392,15 +413,12 @@ test(
       chmodSync(join(bin, name), 0o755);
     };
     fake("powershell.exe");
-    const bridged = await openTerminalSplit(URL, { PATH: bin }, "win32", { probe: terminal(true) });
-    assert.deepEqual(bridged, { ok: true, kind: "wt", inferred: true });
-    assert.match(
-      readFileSync(join(bin, "powershell.exe.args"), "utf8"),
-      /^-NoLogo\n-NoProfile\n-NonInteractive\n-EncodedCommand\n/,
-    );
+    const without = await openTerminalSplit(URL, { PATH: bin }, "win32", { probe: terminal(true) });
+    assert.deepEqual([without.ok, without.kind, without.inferred], [false, "wt", undefined]);
+    assert.match(without.error!, /wt/, "the command that could not be started is named");
+    assert.equal(existsSync(join(bin, "powershell.exe.args")), false, "the bridge is not tried on native Windows");
 
     fake("wt");
-    rmSync(join(bin, "powershell.exe.args"));
     const direct = await openTerminalSplit(URL, { PATH: bin }, "win32", { probe: terminal(true) });
     assert.deepEqual(direct, { ok: true, kind: "wt", inferred: true });
     // The detached stand-in may still be writing when the launch is reported.
@@ -409,13 +427,8 @@ test(
       ...["-w", "0", "sp", "-V", "-s", "0.38"],
       ...panel,
     ]);
-    assert.throws(() => readFileSync(join(bin, "powershell.exe.args")), "the bridge is not used when `wt` starts");
     const named = await openTerminalSplit(URL, { PATH: bin, WT_SESSION: "g" }, "win32", { probe: terminal(false) });
     assert.deepEqual(named, { ok: true, kind: "wt" });
-
-    const neither = await openTerminalSplit(URL, { PATH: join(bin, "empty") }, "win32", { probe: terminal(true) });
-    assert.deepEqual([neither.ok, neither.kind, neither.inferred], [false, "wt", undefined]);
-    assert.match(neither.error!, /powershell\.exe/, "the last thing tried is named");
   },
 );
 
@@ -485,7 +498,7 @@ test(
       await dashboard.handler("split", ctx);
       assert.match(
         notifications.at(-1)!,
-        /^Opened terminal side panel in the most recently used Windows Terminal window \(http:\/\/127\.0\.0\.1:\d+\/\?token=\w+\)\.$/,
+        /^Opened terminal side panel in the selected tab of the most recently used Windows Terminal window \(http:\/\/127\.0\.0\.1:\d+\/\?token=\w+\)\.$/,
       );
       const url = notifications.at(-1)!.match(/http:\S+token=\w+/)![0];
       const sent = readFileSync(join(bin, "powershell.args"), "utf8").trim().split("\n");

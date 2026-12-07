@@ -219,6 +219,36 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-07 — The split was run on the owner's machine: one bridge removed, tmux told its pane
+
+The 2026-12-06 entry below said none of the Windows paths had run on Windows. They have now, on the owner's
+machine with Windows Terminal 1.25, through a check script that runs the built split code with a stand-in for the
+panel (`prepos/_pi-bench/split-check`, outside the repository). What it showed:
+
+- Node on native Windows starts the `wt` alias directly, with `WT_SESSION` set and with it removed (the inferred
+  window). From WSL the PowerShell bridge opens the pane in both cases, and so do `cmd.exe /c wt.exe` and `wt.exe`
+  started directly.
+- The PowerShell bridge started from Node on native Windows reported success and opened no pane. It was the
+  fallback for a machine where Node cannot start the alias. A fallback that says "opened" with nothing on screen
+  is worse than a stated failure, so native Windows now starts `wt` and nothing else, and a `wt` that cannot be
+  started is reported with the manual command. The bridge stays for WSL, where it was seen to work.
+- Windows Terminal cannot be told which tab to split. It splits the tab that is selected when the request
+  arrives. In the first run a pane asked for from the fourth tab landed in the first; that run was not
+  instrumented and the cause is not established. In the second run, which measured the caller's own width, five
+  of five launches from WSL landed in the caller's tab. The confirmation now says where the pane went ("in the
+  selected Windows Terminal tab") instead of reading as if it were beside Pi (`splitOpenedText`).
+- tmux can be told, and was not. `tmux split-window` without a target splits whatever pane is current in the
+  session, which is another window's when the operator is looking elsewhere or nobody is attached; reproduced
+  here with two windows. The plan now passes the pane tmux names for the caller in its environment.
+
+Not established: `/dashboard split` itself has not been run on the owner's machine with this code, only the split
+code with a stand-in pane. The owner's original report was for shells whose start was not recorded, so whether
+they lacked `WT_SESSION` is still an inference. On native Windows a process cannot read its own width reliably
+without writing to the console, so pi-daddy does not check that the pane is beside it. Kitty's launch is not
+targeted either and was not examined.
+
+Pinned by `test/terminal-split.test.ts`.
+
 ### 2026-12-07 — A shell command that names no timeout gets one: 300 seconds
 
 Pi's `bash` and `powershell` tools take an optional `timeout` in seconds and have no default. In the holdout run of
@@ -568,8 +598,8 @@ no terminal and the command printed only the manual instructions, with no reason
 nothing else claims the terminal (`TERM_PROGRAM`, `TERMINAL_EMULATOR`, ConEmu, Alacritty, a remote login). The pane
 goes to the most recently used window, which is what `wt -w 0` means; the confirmation says so, because that
 window was inferred. With `WT_SESSION` set nothing is probed and nothing changes. On native Windows the direct
-`wt` launch gets a fallback through Windows PowerShell for a machine where Node cannot start the app alias; a
-command that started and failed is not retried.
+`wt` launch got a fallback through Windows PowerShell for a machine where Node cannot start the app alias; that
+fallback was removed on 2026-12-07 (see the entry above).
 
 When no pane can be opened, `openTerminalSplit` now returns the reason (`explainNoSplit`), so the command and the
 start-up warning say why: a classic console window, another program's terminal, or no supported terminal. The

@@ -7,6 +7,13 @@
  * menu) was created before the terminal could set the variable, so `/dashboard split` found no terminal there and
  * printed only the manual command. Such a shell is now recognised by a running `WindowsTerminal.exe` when nothing
  * else claims the terminal, and the pane goes to the most recently used window, which is what `wt -w 0` means.
+ *
+ * Checked on the owner's machine (2026-12-07, Windows Terminal 1.25): Node starts the `wt` alias directly, and from
+ * WSL the PowerShell bridge opens the pane, with and without WT_SESSION. The PowerShell bridge started from Node
+ * on native Windows reported success and opened nothing, so it is no longer a fallback there. Windows Terminal
+ * cannot be told which tab to split: it splits the tab that is selected when the request arrives, and once a pane
+ * landed in another tab. tmux can be told, and is: without a target it splits the session's current pane, which
+ * is another window's when the operator is looking elsewhere.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -21,8 +28,6 @@ export interface TerminalSplitPlan {
   readonly waitForExit?: boolean;
   /** Windows Terminal was found running, not named by WT_SESSION: the pane goes to its most recently used window. */
   readonly inferred?: boolean;
-  /** Tried when `command` cannot be started at all. */
-  readonly fallback?: TerminalSplitPlan;
 }
 
 export interface TerminalSplitResult {
@@ -147,7 +152,9 @@ export function planTerminalSplit(
 ): TerminalSplitPlan | undefined {
   const panel = panelArgs(url);
   if (env.TMUX) {
-    return { kind: "tmux", command: "tmux", args: ["split-window", "-h", "-l", "48", ...panel] };
+    // TMUX_PANE names the pane Pi runs in. Without it tmux splits whatever pane is current in the session.
+    const target = env.TMUX_PANE ? ["-t", env.TMUX_PANE] : [];
+    return { kind: "tmux", command: "tmux", args: ["split-window", "-h", ...target, "-l", "48", ...panel] };
   }
   if (env.WEZTERM_PANE) {
     return {
@@ -190,11 +197,8 @@ export function planTerminalSplit(
     if (inferred && (otherTerminal(env) || !probe.windowsTerminalRunning())) return undefined;
     const split = ["-w", "0", "sp", "-V", "-s", "0.38"];
     const mark = inferred ? { inferred: true } : {};
-    if (platform === "win32") {
-      const args = [...split, ...panel];
-      // Node cannot start every app alias under %LOCALAPPDATA%\Microsoft\WindowsApps; PowerShell can.
-      return { kind: "wt", command: "wt", args, windowsHide: true, ...mark, fallback: throughPowerShell(args) };
-    }
+    if (platform === "win32")
+      return { kind: "wt", command: "wt", args: [...split, ...panel], windowsHide: true, ...mark };
     // WSL cannot execute Windows app aliases directly. Windows PowerShell resolves wt.exe on the host.
     return {
       ...throughPowerShell([...split, "wsl.exe", "--distribution", env.WSL_DISTRO_NAME!, "--exec", ...panel]),
@@ -202,6 +206,20 @@ export function planTerminalSplit(
     };
   }
   return undefined;
+}
+
+/**
+ * What `/dashboard split` says after a launch that started. For Windows Terminal it names the tab the pane went
+ * to, because that is the selected tab and not necessarily the one Pi runs in.
+ */
+export function splitOpenedText(split: TerminalSplitResult, url: string): string {
+  const where =
+    split.kind !== "wt"
+      ? ""
+      : split.inferred
+        ? " in the selected tab of the most recently used Windows Terminal window"
+        : " in the selected Windows Terminal tab";
+  return `Opened terminal side panel${where} (${url}).`;
 }
 
 /** Why no pane can be opened here, in words the operator can act on. */
@@ -232,11 +250,7 @@ export async function openTerminalSplit(
   const probe = options.probe ?? MACHINE;
   const plan = planTerminalSplit(url, env, platform, probe);
   if (!plan) return { ok: false, error: explainNoSplit(env, platform, probe) };
-  const first = await launchTerminalSplit(plan, env, options.settleWindowMs);
-  const result =
-    first.ok || !first.notStarted || !plan.fallback
-      ? first
-      : await launchTerminalSplit(plan.fallback, env, options.settleWindowMs);
+  const result = await launchTerminalSplit(plan, env, options.settleWindowMs);
   return {
     ok: result.ok,
     kind: plan.kind,
@@ -245,28 +259,23 @@ export async function openTerminalSplit(
   };
 }
 
-/** One launch attempt. `notStarted` marks a command that could not be started at all, as against one that failed. */
+/** One launch attempt. It never throws: a command that cannot be started is a failed result like any other. */
 export function launchTerminalSplit(
   plan: TerminalSplitPlan,
   env: NodeJS.ProcessEnv = process.env,
   settleWindowMs = 200,
-): Promise<TerminalSplitResult & { notStarted?: boolean }> {
+): Promise<TerminalSplitResult> {
   return new Promise((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (result: TerminalSplitResult & { notStarted?: boolean }) => {
+    const finish = (result: TerminalSplitResult) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       resolve(result);
     };
-    const failed = (error: unknown, notStarted = false) =>
-      finish({
-        ok: false,
-        kind: plan.kind,
-        error: error instanceof Error ? error.message : String(error),
-        ...(notStarted ? { notStarted } : {}),
-      });
+    const failed = (error: unknown) =>
+      finish({ ok: false, kind: plan.kind, error: error instanceof Error ? error.message : String(error) });
 
     let child;
     try {
@@ -277,11 +286,11 @@ export function launchTerminalSplit(
         ...(plan.windowsHide ? { windowsHide: true } : {}),
       });
     } catch (error) {
-      failed(error, true);
+      failed(error);
       return;
     }
 
-    child.once("error", (error) => failed(error, true));
+    child.once("error", failed);
 
     child.once("exit", (code, signal) => {
       if (code === 0) finish({ ok: true, kind: plan.kind });

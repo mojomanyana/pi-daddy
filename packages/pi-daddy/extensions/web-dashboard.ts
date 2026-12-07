@@ -20,7 +20,12 @@ import {
 } from "../src/products/web-dashboard.ts";
 import { PanelServerLifecycle } from "../src/products/panel-server-lifecycle.ts";
 import { featureStates, setFeature } from "./features.ts";
-import { openInBrowser, openTerminalSplit, panelFallbackText } from "../src/products/terminal-split.ts";
+import {
+  openInBrowser,
+  openTerminalSplit,
+  panelFallbackText,
+  splitOpenedText,
+} from "../src/products/terminal-split.ts";
 import {
   classifyHarvestCandidate,
   createTurnHarvestTracker,
@@ -644,8 +649,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       else if (sub === "split" || sub === "tui") {
         const split = await openTerminalSplit(started.url);
         if (split.ok) {
-          const where = split.inferred ? " in the most recently used Windows Terminal window" : "";
-          ctx.ui.notify(`Opened terminal side panel${where} (${started.url}).`, "info");
+          ctx.ui.notify(splitOpenedText(split, started.url), "info");
           return;
         }
         splitError = split.error;
