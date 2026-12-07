@@ -1,5 +1,11 @@
 # Changelog — pi-daddy
 
+## 1.8.1 - 2026-12-07
+
+- A sign-off review on a model without thinking is no longer refused. Since 1.6.0 the review's default level, medium, was checked like a level somebody chose, and a model declared without thinking offers none; a model added in `models.json` is declared so unless its entry says otherwise, which is how most local models are set up. Every sign-off review on such a model was refused before it started ("runtime selection refused: model … does not support thinking medium") and the request settled without it. The default now falls back to Pi's own level for the session, then to no thinking. A level you set (`delegation.reviewThinking`, `PI_DADDY_REVIEW_THINKING`, a definition's runtime settings, the call's own) is still refused when the model does not offer it, never changed.
+
+- Benchmark: a local model can be the subject. `--link-models` links each session's `models.json` to your own and `--models-file` links one of the run's own; a provider added there needs no `auth.json` entry, and a key it names as `$NAME` keeps that variable. Pi's built-in llama.cpp provider needs only `LLAMA_BASE_URL`. Without the flags nothing changes.
+
 ## 1.8.0 - 2026-12-07
 
 - Four quality features are on by default in the owning session, in either mode. `fixfirst`: after a sign-off review answers FAIL, the hold shows the reviewer's answer and says to fix each blocker and run what shows it fixed, or contest it once, and only then call the review again. `editcheck`: a file is parsed after each `edit` or `write` (JavaScript, JSON, TypeScript, Python) and a syntax error is appended to that tool result. `brief`: the workspace's top-level files, package scripts and git state are given to the worker as a session's first request begins. `answer`: one shape for the final answer, which is what changed, the command that shows each thing asked and what it printed, conflicts and the choice made, and what is not done.
