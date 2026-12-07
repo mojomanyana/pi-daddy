@@ -41,6 +41,7 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --link-models          live: link each disposable profile's models.json to your own, for a model on a local or
                          compatible endpoint you added there (Ollama, LM Studio, vLLM); such a provider needs no
                          auth.json entry. Pi's built-in llama.cpp provider needs only LLAMA_BASE_URL or its login
+  --models-file PATH     live: link that models.json instead of your own (a run on a machine with no Pi profile)
   --seed N               dry run: which synthetic draw to play (default 1)
   --keep-scratch         keep each session's workspace and profile instead of deleting them
 `;
@@ -76,6 +77,7 @@ export function parseArguments(argv, env = {}) {
     allowOauthCopy: false,
     linkOauth: false,
     linkModels: false,
+    modelsFile: null,
     seed: 1,
     keepScratch: false,
     help: false,
@@ -103,6 +105,7 @@ export function parseArguments(argv, env = {}) {
     "--strong-model": (v) => (options.strongModel = v),
     "--decision-model": (v) => (options.decisionModel = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
+    "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
   };

@@ -804,6 +804,16 @@ test("a local model's provider comes from the operator's models.json, or from ll
     /models\.json at .*broken\.json does not parse/,
   );
 
+  // --models-file: a models.json of the run's own, read and linked in place of the operator's.
+  const own = operatorAccess({ modelsFile: real }, { readAuth: noAuth, modelsPath: join(dir, "missing.json") });
+  assert.deepEqual([own.linkModels, own.accessOf("ollama/qwen").models], [real, true]);
+  assert.throws(
+    () => operatorAccess({ modelsFile: join(dir, "missing.json") }, { readAuth: noAuth }),
+    /--models-file: no models\.json at .*missing\.json/,
+  );
+  assert.equal(parseArguments(["--live", "--models-file", "/tmp/m.json"], {}).modelsFile, "/tmp/m.json");
+  assert.throws(() => parseArguments(["--live", "--models-file"], {}), /--models-file needs a value/);
+
   const profile = join(dir, "profile");
   writeProfile(profile, { settings: {}, credential: {}, linkModels: real });
   assert.equal(readlinkSync(join(profile, "models.json")), real);

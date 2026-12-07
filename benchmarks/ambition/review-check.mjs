@@ -107,6 +107,7 @@ export const USAGE = `Usage: node benchmarks/ambition/review-check.mjs [options]
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
   --link-models          live: link each disposable profile's models.json to your own, for a reviewer model on a
                          local or compatible endpoint you added there; such a provider needs no auth.json entry
+  --models-file PATH     live: link that models.json instead of your own
   --seed N               dry run: which synthetic draw the scripted reviewer plays (default 1)
   --keep-scratch         keep each review session's workspace and profile instead of deleting them
 
@@ -141,6 +142,7 @@ export function parseReviewArguments(argv, env = {}) {
     allowOauthCopy: false,
     linkOauth: false,
     linkModels: false,
+    modelsFile: null,
     seed: 1,
     keepScratch: false,
     help: false,
@@ -165,6 +167,7 @@ export function parseReviewArguments(argv, env = {}) {
     "--max-reviews": (v) => (options.maxReviews = positive("--max-reviews", v)),
     "--out": (v) => (options.out = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
+    "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
   };

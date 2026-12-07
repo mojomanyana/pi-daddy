@@ -206,9 +206,15 @@ export function modelAccess(model, { auth, models = null, env = {}, allowOauthCo
  * every disposable profile links to. A run on a local model alone needs no auth.json at all.
  */
 export function operatorAccess(options, { readAuth = readOperatorAuth, readModels = readOperatorModels, authPath, modelsPath, env = {} } = {}) {
-  const models = options.linkModels ? readModels(modelsPath) : null;
-  if (options.linkModels && !models)
-    throw new Error(`--link-models: no models.json at ${modelsPath ?? operatorModelsPath()}`);
+  // --models-file names a models.json of the run's own (a machine with no Pi profile, or an endpoint the profile
+  // does not hold) and is linked like the operator's.
+  modelsPath = options.modelsFile ?? modelsPath;
+  const wanted = options.linkModels || Boolean(options.modelsFile);
+  const models = wanted ? readModels(modelsPath) : null;
+  if (wanted && !models)
+    throw new Error(
+      `${options.modelsFile ? "--models-file" : "--link-models"}: no models.json at ${modelsPath ?? operatorModelsPath()}`,
+    );
   let auth = null;
   let noAuth;
   try {
