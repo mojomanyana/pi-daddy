@@ -33,7 +33,7 @@ import {
   signoffFixFirst,
 } from "./review-records.ts";
 import { featureOn } from "./features.ts";
-import { BLOCKER_STANDARD, reviewSection, reviewVerdict, SIGNOFF_ANSWER_FORMAT } from "./review-rules.ts";
+import { BLOCKER_STANDARD, reviewSection, SIGNOFF_ANSWER_FORMAT, signoffVerdict } from "./review-rules.ts";
 import { contractLinesNotMet, contractReviewText, noteContractReview } from "./request-contract.ts";
 import { noteReviewFinding, reviewEvidence, reviewHistory } from "./review-evidence.ts";
 
@@ -389,11 +389,9 @@ export function startIndependentReview(
         final?.state === "complete" &&
         Boolean(capturedFinalSession(final));
       const answer = completed ? final.text.trim() : "";
-      const said = reviewVerdict(answer);
       // A PASS that lists blockers says two things and is no verdict; an UNVERIFIED that lists blockers is a FAIL. A
       // contract line judged NOT MET is a blocker (decision 2026-12-05).
-      const blockers = reviewSection(answer, "BLOCKERS").length > 0 || contractLinesNotMet(session, answer).length > 0;
-      const verdict = said === "PASS" && blockers ? undefined : said === "UNVERIFIED" && blockers ? "FAIL" : said;
+      const verdict = signoffVerdict(answer, contractLinesNotMet(session, answer).length > 0);
       if (!start || !completed || !verdict) {
         invalidate(request, SIGNOFF_REASONS.noVerdict);
         return;
