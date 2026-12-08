@@ -1,5 +1,15 @@
 # Changelog — pi-daddy
 
+## 1.8.3 - 2026-12-08
+
+- A sign-off review that finds no blockers and then explains itself is a pass again. A review section ran to the next section heading, so a reviewer that wrote `BLOCKERS: none.` and went on, under no heading, with what it had traced or checked was read as a PASS that lists blockers, which is no verdict. The worker was asked for a second review, and when that one answered the same way the delivery settled BLOCKED after two reviews that passed it. In a 36-session run on a local model this dropped six of fourteen complete PASS reviews and blocked three correct deliveries. A section that opens by saying it is empty ("none", "n/a", "nothing", "no blockers", alone or with the reason after it) is now empty and ends there. A finding such as "None of the error paths release the slot" is still a blocker.
+
+- Two of those six were dropped only since 1.8.2, which began to read a section named alone on its line; under it, "None. Traced all eight rules ..." counted as a blocker. This release corrects that.
+
+- A review's `REQUEST CONFLICT: none.` followed by a remark is no longer passed to the worker as a conflict to report.
+
+- Nothing changes for answers in the plain form: the 202 sign-off reviews that open with a PASS in four earlier runs on a hosted model read the same before and after.
+
 ## 1.8.2 - 2026-12-07
 
 - A review that opens with a title is read. A review's verdict was taken from its first line only. A sign-off review on a local model opened with a Markdown title (`## Review: …`) and gave `VERDICT: FAIL` on the next line, with a blocker that was right; it counted as no verdict and the finding never reached the worker as a FAIL. Up to two Markdown headings above the verdict line are now passed over, and heading, emphasis and code marks on the verdict line are taken off before it is read. Prose above the verdict, or words after it on its line, still make the answer no verdict. The automatic cold review is read the same way.
