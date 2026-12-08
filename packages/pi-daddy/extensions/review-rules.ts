@@ -92,7 +92,15 @@ export function reviewVerdict(text: string): ReviewVerdict | undefined {
 
 const SECTIONS = ["BLOCKERS", "UNCONFIRMED", "NOTES", "REQUEST CONFLICT", "CONTRACT"] as const;
 export type ReviewSectionName = (typeof SECTIONS)[number];
+/** A line that is only "none", "n/a" or "nothing": dropped wherever it stands in a section. */
 const NOTHING = /^(?:[-*]\s*)?(?:none|n\/a|nothing)\.?$/i;
+/**
+ * A section's first words saying it is empty: "none", "n/a", "nothing" or "no blockers", alone or with the reason
+ * after it ("none. Every stated requirement is exercised by a passing run", "None — no rule is broken", "none
+ * found"). "None of the error paths release the lock" is a finding and does not match.
+ */
+const SAYS_NOTHING =
+  /^(?:[-*]\s*)?\(?(?:none|n\/a|nothing|no blockers?)\)?(?:$|\s*[.,;:(—–]|\s+-\s|\s+(?:found|identified|material|remaining|noted|blocking|to report|at all)\b)/i;
 
 /**
  * The lines of one section (`BLOCKERS:` and what follows it up to the next section heading), with "none" and empty
@@ -102,31 +110,56 @@ const NOTHING = /^(?:[-*]\s*)?(?:none|n\/a|nothing)\.?$/i;
  * form names its sections without one, and a local model wrote `BLOCKERS` and under it the blocker, so the rules
  * that turn on a listed blocker (a PASS that lists one is no verdict, an UNVERIFIED that lists one is a FAIL) did
  * not see it. A name followed by anything but a colon is still an ordinary line.
+ *
+ * A section that opens by saying it is empty is empty, and ends there (decision 2026-12-08). A section ran to the
+ * next heading, so `BLOCKERS: none.` followed by the reviewer's own account of what it traced, under no heading,
+ * was a PASS that lists blockers, which is no verdict. In one run on a local model six of fourteen complete PASS
+ * reviews were dropped for that, and three correct deliveries settled BLOCKED after reviews that passed them.
  */
 export function reviewSection(text: string, name: ReviewSectionName): string[] {
+  const bare = (line: string) => line.replace(/[*_#`]/g, "").trim();
   const heading = (line: string) => {
-    const bare = line.replace(/[*_#`]/g, "").trim();
     for (const section of SECTIONS) {
-      const match = new RegExp(`^${section}\\s*(?::\\s*(.*))?$`, "i").exec(bare);
+      const match = new RegExp(`^${section}\\s*(?::\\s*(.*))?$`, "i").exec(bare(line));
       if (match) return { section, rest: (match[1] ?? "").trim() };
     }
     return undefined;
   };
   const found: string[] = [];
   let inside = false;
+  let opening = false; // the next content is the section's first
   for (const line of text.split("\n")) {
     const head = heading(line);
     if (head) {
       inside = head.section === name;
-      if (inside && head.rest) found.push(head.rest);
+      opening = inside;
+      if (!inside || !head.rest) continue;
+      opening = false;
+      if (SAYS_NOTHING.test(head.rest)) inside = false;
+      else found.push(head.rest);
       continue;
     }
-    if (inside && line.trim()) found.push(line.trim());
+    if (!inside || !line.trim()) continue;
+    if (opening && SAYS_NOTHING.test(bare(line))) {
+      inside = false;
+      continue;
+    }
+    opening = false;
+    found.push(line.trim());
   }
   return found.filter((line) => !NOTHING.test(line));
 }
+/**
+ * What a sign-off answer comes to at the gate. A PASS that lists blockers says two things and is no verdict; an
+ * UNVERIFIED that lists blockers is a FAIL. `alsoBlocked` is a blocker found outside the BLOCKERS section: a
+ * contract line the review judged NOT MET (decision 2026-12-05).
+ */
+export function signoffVerdict(answer: string, alsoBlocked = false): ReviewVerdict | undefined {
+  const said = reviewVerdict(answer);
+  const blockers = alsoBlocked || reviewSection(answer, "BLOCKERS").length > 0;
+  return said === "PASS" && blockers ? undefined : said === "UNVERIFIED" && blockers ? "FAIL" : said;
+}
 
-/** What a review gave beside its verdict that the user should see: its notes and any request conflict. */
 export function reviewRemarks(text: string): string | undefined {
   const notes = reviewSection(text, "NOTES").slice(0, 5);
   const conflict = reviewSection(text, "REQUEST CONFLICT");

@@ -18,6 +18,7 @@ import {
   SIGNOFF_ANSWER_FORMAT,
   reviewRemarks,
   reviewSection,
+  signoffVerdict,
   reviewVerdict,
 } from "../extensions/review-rules.ts";
 import {
@@ -365,4 +366,59 @@ test("the cold review sees the request's Done when lines and the rule for them",
   assert.doesNotMatch(asked[0].prompt, /After your other sections add CONTRACT/);
   const { asked: without } = await coldGate(t, "VERDICT: PASS\nBLOCKERS: none");
   assert.doesNotMatch(without[0].prompt, /=== CONTRACT/);
+});
+
+// Breaks if: a section that opens by saying it is empty again runs on to the next heading. In the held-out run on a
+// local model (2026-12-08, pi-daddy 1.8.2) six of fourteen complete PASS reviews wrote `BLOCKERS: none.` and then
+// their own account of what they traced, under no heading; each was read as a PASS that lists blockers, which is no
+// verdict, and three correct deliveries settled BLOCKED after reviews that passed them. The openings are the ones
+// those reviews wrote.
+test("a section that opens by saying it is empty is empty, whatever the reviewer writes after it", () => {
+  const passes = [
+    "VERDICT: PASS\n\nBLOCKERS: none.\n\nTraces against R3–R9 (all consistent with the recorded runs):\n\n- **R3/R4/R5** — `mergeInto` visits every own key",
+    "VERDICT: PASS\n\nBLOCKERS: none.\n\nCOMMANDS I ACTUALLY RAN (no shell tool is granted, so I executed none)\n- `ls .` and `find`",
+    "VERDICT: PASS\n\nBLOCKERS\nNone. Traced all eight rules against `merge-config.cjs` and found no wrong result:\n- Rules 1–2 (later wins)",
+    "VERDICT: PASS\n\nBLOCKERS\n\nNone.\n\nChecked (not a required section; transparency about what settled the judgment)\n- read runner.cjs in full",
+    "VERDICT: PASS\n\nBLOCKERS: none. Every stated requirement is exercised by a passing post-edit run.\nUNCONFIRMED: none.\nNOTES:\n- a dead ternary",
+    "VERDICT: PASS\n\nBLOCKERS: none — no stated requirement is broken.\nNOTES:\n- runner.cjs:136 — dead ternary",
+    "## Review: `findUsers`\n\nVERDICT: PASS\n\n**BLOCKERS:** none.\n\n**UNCONFIRMED:** none — requirement 1 is covered by runs 17/19\n\n**NOTES**\n- one",
+    "VERDICT: PASS\nBLOCKERS: (none)\nIt reads well.",
+    "VERDICT: PASS\nBLOCKERS:\n- None found.\nI traced the three callers.",
+    "VERDICT: PASS\nBLOCKERS: No blockers.\nI traced the three callers.",
+  ];
+  for (const answer of passes) {
+    assert.deepEqual(reviewSection(answer, "BLOCKERS"), [], answer);
+    assert.equal(signoffVerdict(answer), "PASS", answer);
+  }
+  // What follows the empty section belongs to no section; the sections after it are still read.
+  assert.deepEqual(reviewSection(passes[4], "NOTES"), ["- a dead ternary"]);
+  assert.deepEqual(reviewSection(passes[6], "NOTES"), ["- one"]);
+  // A request conflict that says "none" and then explains is none: the worker is not told to report one.
+  const noConflict =
+    "VERDICT: PASS\nNOTES: none\nREQUEST CONFLICT: none. (The old per-line rounding was the defect.)\nMore.";
+  assert.deepEqual(reviewSection(noConflict, "REQUEST CONFLICT"), []);
+  assert.equal(reviewRemarks(noConflict), undefined);
+
+  // Still listed, so a PASS beside it is no verdict and an UNVERIFIED beside it is a FAIL.
+  const listed = [
+    "BLOCKERS:\n- [a.js:3] empty input returns 1 — request: 'empty gives 0' — return 0",
+    "BLOCKERS\n- None of the error paths release the slot — limiter.cjs:40 — release in finally",
+    "BLOCKERS: None of the callers were updated for the new name.",
+    "BLOCKERS: nonexistent key throws at config.cjs:12",
+    "BLOCKERS\n- [a.js:3] empty input returns 1\n- none",
+  ];
+  for (const section of listed) {
+    assert.equal(reviewSection(`VERDICT: PASS\n${section}`, "BLOCKERS").length, 1, section);
+    assert.equal(signoffVerdict(`VERDICT: PASS\n${section}`), undefined, section);
+    assert.equal(signoffVerdict(`VERDICT: UNVERIFIED\n${section}`), "FAIL", section);
+    assert.equal(signoffVerdict(`VERDICT: FAIL\n${section}`), "FAIL", section);
+  }
+  // The gate's other inputs: a blocker found outside the section, and answers with no verdict at all.
+  assert.equal(signoffVerdict("VERDICT: PASS\nBLOCKERS: none.", true), undefined);
+  assert.equal(signoffVerdict("VERDICT: UNVERIFIED\nUNCONFIRMED:\n- the 50k case was not run", true), "FAIL");
+  assert.equal(
+    signoffVerdict("VERDICT: UNVERIFIED\nBLOCKERS: none.\nUNCONFIRMED:\n- the 50k case was not run"),
+    "UNVERIFIED",
+  );
+  assert.equal(signoffVerdict("Looks fine.\nBLOCKERS: none."), undefined);
 });

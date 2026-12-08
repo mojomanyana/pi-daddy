@@ -219,6 +219,51 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-08 — A review section that opens by saying it is empty is empty, and ends there
+
+In the held-out run on the owner's local model (Qwen3.8 Flash, pi-daddy 1.8.2, 36 sessions) fourteen complete
+sign-off reviews answered PASS, and six of them were no verdict. Each wrote its blockers section as none and went
+on, under no heading, with what it had traced or checked:
+
+    BLOCKERS: none.
+
+    Traces against R3–R9 (all consistent with the recorded runs):
+    - R3/R4/R5 — mergeInto visits every own enumerable key ...
+
+Others wrote `BLOCKERS: none — no stated requirement is broken.`, `BLOCKERS: none. Every stated requirement is
+exercised by a passing run`, or the name alone on its line and under it `None. Traced all eight rules ...`. A
+section ran to the next heading, and only a line that was nothing but "none" was dropped. So those lines were listed
+blockers, a PASS that lists blockers is no verdict, the worker was asked for a second review, and three deliveries
+the verifier passes settled BLOCKED after reviews that passed them (merge-config once, task-runner twice). Four of
+the six were lost under 1.8.1 as well. Two were lost only since 1.8.2, which made a name alone on its line a
+heading: before it, such a line opened no section and what stood under it was not read.
+
+`reviewSection` (`extensions/review-rules.ts`) now takes a section's first words. When they say it is empty
+("none", "n/a", "nothing", "no blockers", alone or followed by a full stop, a dash, a bracket or a word such as
+"found"), the section is empty and ends there: the lines after it belong to no section until the next heading.
+"None of the error paths release the slot" is a finding and is still listed. A section that lists items is read as
+before, and a lone "none" among them is still dropped. When a section says none and then lists an item directly
+under it, none wins: such an item cannot be told from the reviewer's own trace notes, which is what every case seen
+was.
+
+The same reader feeds the notes and the request conflict the worker is told to report. A review that wrote
+`REQUEST CONFLICT: none. (The old rounding was the defect, not a competing rule.)` was reported as a conflict; it is
+none now.
+
+The gate's combination (a PASS that lists blockers is no verdict, an UNVERIFIED that lists blockers is a FAIL, a
+contract line judged not met is a blocker) is one function, `signoffVerdict`, so the rule is tested where it is
+read.
+
+Checked against the seventeen review answers of that run (six change, each to PASS; eleven read as before) and
+against the 202 sign-off reviews of four gpt-6-luna runs (2026-12-04 to 2026-12-06) that open with a PASS: none of those lists a blocker
+under the 1.8.1 reader, the 1.8.2 reader or this one, so nothing changes for that model.
+
+Not established: a live rerun on the local model. A reviewer that writes none and then a real blocker under it has
+not been seen. Three more reviews of that run were lost for another reason, their final answer cut at the model's
+output limit of 8,192 tokens; that is not changed here.
+
+Pinned by `test/review-calibration.test.ts`.
+
 ### 2026-12-07 — A review's verdict is read past a title above it; a section may be named with no colon
 
 A review's verdict was its first non-empty line, read exactly (`reviewVerdict`, `extensions/review-rules.ts`). In
@@ -258,8 +303,8 @@ The benchmark's own readers follow (`statedVerdict` in `review-observe.mjs`, `re
 
 Not established: how often a model opens a review with a title, on any model. Whether this model's other reviews
 did. Not rerun live; the next reviewer check on that model shows whether the planted fault is now read as caught.
-The words that count as an empty section are unchanged (`none`, `n/a`, `nothing`): a PASS whose blockers section
-says `None found` is still no verdict, with or without the colon, and no review seen so far wrote that.
+The words that count as an empty section were left unchanged here (`none`, `n/a`, `nothing`), on the ground that no
+review seen had written more. The next run on that model did, six times; see the entry of 2026-12-08.
 
 Pinned by `test/review-calibration.test.ts`.
 
