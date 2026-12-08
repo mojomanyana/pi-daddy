@@ -480,6 +480,7 @@ export function buildReport({ manifest, sessions }, baseline = manifest.baseline
       tasksDigest: manifest.tasksDigest,
       harness: manifest.harness,
       pi: manifest.pi ?? null,
+      underTest: manifest.underTest ?? null,
       seed: manifest.seed ?? null,
       startedAt: manifest.startedAt,
       finishedAt: manifest.finishedAt ?? null,
@@ -539,6 +540,13 @@ export function reviewTimeoutNote(run) {
   return ` The run set pi-daddy's limit for its automatic cold review to ${run.reviewTimeoutSec} s in the ecosystem arms (\`--review-timeout-sec\`); pi-daddy's own default is shorter, so those arms are not the product as it ships.`;
 }
 
+/** What the ecosystem arms ran, by package and version; empty when the run did not record it. */
+export function underTestNote(run) {
+  if (!run.underTest?.length) return "";
+  const packages = run.underTest.map((item) => `${item.name} ${item.version}`).join(", ");
+  return ` Under test in the ecosystem arms: ${packages}${run.pi?.version ? `; Pi ${run.pi.version}` : ""}.`;
+}
+
 export function renderMarkdown(report) {
   const lines = ["# Ambitious work mode: matched benchmark", ""];
   if (report.synthetic)
@@ -552,7 +560,7 @@ export function renderMarkdown(report) {
   const run = report.run;
   const strongArms = new Set((run.strongReviewArms ?? []).map((arm) => arm.id));
   lines.push(
-    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.${reviewTimeoutNote(run)}`,
+    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.${reviewTimeoutNote(run)}${underTestNote(run)}`,
     ...(run.strongModel
       ? [
           `Strong model: \`${run.strongModel}\`. ` +

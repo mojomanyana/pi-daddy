@@ -26,6 +26,8 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --reps N               repetitions of every task in every arm (default ${DEFAULT_REPS})
   --max-sessions N       refuse to start more than N sessions (live default ${DEFAULT_LIVE_CAP}; dry run: no cap)
   --baseline ARM         the arm the others are compared with (default ${DEFAULT_BASELINE})
+  --without-base         accept an arm whose own base arm is not in --arms: its comparison with that arm is left
+                         out of the report, and it is still compared with --baseline
   --out DIR              results directory, which must not hold a run already (default: a new temporary folder)
   --model PROVIDER/ID    default $PI_BENCH_MODEL or ${DEFAULT_MODEL}
   --thinking LEVEL       default $PI_BENCH_THINKING or ${DEFAULT_THINKING}
@@ -64,6 +66,7 @@ export function parseArguments(argv, env = {}) {
   const options = {
     live: false,
     planOnly: false,
+    withoutBase: false,
     tasks: null,
     tiers: null,
     arms: null,
@@ -89,6 +92,7 @@ export function parseArguments(argv, env = {}) {
   const flags = {
     "--live": "live",
     "--plan": "planOnly",
+    "--without-base": "withoutBase",
     "--allow-oauth-copy": "allowOauthCopy",
     "--link-oauth": "linkOauth",
     "--link-models": "linkModels",

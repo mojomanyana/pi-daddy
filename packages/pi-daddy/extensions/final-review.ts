@@ -473,6 +473,9 @@ function deliveredNothing(request: ReviewedRequest): boolean {
  */
 function armByDelivery(session: GrantsSession, request: ReviewedRequest, event: AgentBeforeSettleEvent): void {
   if (request.applicable || event.outcome !== "completed" || !signoffFollowsDelivery(session)) return;
+  // Feature `nosignoff` (2026-12-08): the delivered change owes no sign-off review, whatever its size. It exists to
+  // measure what the guards do without the review; nothing independent checks the delivery while it is on.
+  if (featureOn("nosignoff")) return;
   const change = changeSinceSnapshot(request.start!, request.cwd);
   if (change && change.files < REVIEW_MIN_FILES && change.lines < REVIEW_MIN_LINES) return;
   request.applicable = true;

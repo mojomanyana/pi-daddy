@@ -28,10 +28,12 @@ import {
   reviewTimeoutOption,
   selectArms,
   sessionSeed,
+  unknownArmFeatures,
 } from "./arms.mjs";
 import {
   cleanChildEnv,
   ecosystemPackages,
+  packageVersions,
   launchPlan,
   piArguments,
   profileSettings,
@@ -684,6 +686,70 @@ test("the quality arms add features to the fix-first arm step by step, and each 
     () => selectArms(["standard", "standard-fix", "standard-ledger"], { strongModel: "p/strong" }),
     /none of the selected/,
   );
+});
+
+// Through pi-daddy. Breaks if: the guards arm stops switching the sign-off off or starts to leave fix-first on (it
+// would then not be "Standard as it ships, without its reviews"), names a feature pi-daddy does not know (pi-daddy
+// ignores unknown names, so the arm would quietly be another arm), keeps the automatic review, or can be run
+// without its base only by naming the whole chain of base arms. On a slow model that chain is 18 sessions of 45.
+test("the guards arm is Standard's shipped features without any review, and can run without its chain of base arms", async () => {
+  const features = await import("../../packages/pi-daddy/extensions/features.ts");
+  const arm = SWITCH_ARMS.find((candidate) => candidate.id === "standard-guards");
+  const checks = SWITCH_ARMS.find((candidate) => candidate.id === "standard-checks");
+  assert.equal(arm.against, "standard-checks");
+  assert.equal(arm.selection.mode, "standard");
+  assert.deepEqual(arm.env, { PI_DADDY_FEATURES: "editcheck,brief,answer,nosignoff", PI_DADDY_AUTO_REVIEW: "0" });
+  const named = arm.env.PI_DADDY_FEATURES.split(",");
+  for (const name of named) assert.ok(features.FEATURES.includes(name), `${name} is a feature pi-daddy knows`);
+  // What pi-daddy reads from each arm's environment: the same guards, with and without the sign-off.
+  const on = (candidate) => {
+    const env = armEnvironment(candidate, { ledgerPath: "/tmp/ledger.jsonl" });
+    return features.FEATURES.filter((name) => features.featureOn(name, env));
+  };
+  assert.deepEqual(on(arm), ["editcheck", "brief", "answer", "nosignoff"]);
+  assert.deepEqual(on(checks), ["editcheck", "brief", "answer", "fixfirst"]);
+  assert.deepEqual(
+    on(checks),
+    [...features.DEFAULT_FEATURES].sort((a, b) => features.FEATURES.indexOf(a) - features.FEATURES.indexOf(b)),
+    "the base is what ships",
+  );
+  assert.equal(armEnvironment(arm, { ledgerPath: "/tmp/l" }).PI_DADDY_AUTO_REVIEW, "0");
+  assert.equal(armEnvironment(checks, { ledgerPath: "/tmp/l" }).PI_DADDY_AUTO_REVIEW, undefined);
+
+  const three = ["plain-pi", "standard-checks", "standard-guards"];
+  assert.throws(
+    () => selectArms(three),
+    /standard-checks is measured against standard-fix: add standard-fix to --arms, or give --without-base/,
+  );
+  assert.deepEqual(
+    selectArms(three, { withoutBase: true }).map((candidate) => candidate.id),
+    three,
+  );
+  assert.equal(parseArguments(["--without-base"], {}).withoutBase, true);
+  assert.equal(parseArguments([], {}).withoutBase, false);
+  // An unknown arm is still refused, and the arms that need a second model still need it.
+  assert.throws(() => selectArms(["plain-pi", "standard-guard"], { withoutBase: true }), /Unknown arm/);
+  assert.throws(() => selectArms(["standard-tests-strong"], { withoutBase: true }), /--strong-model/);
+});
+
+// Breaks if: a run can start an arm whose features the pi-daddy under test does not know. That pi-daddy ignores the
+// name, the arm runs as another arm, and the report compares an arm with itself: `standard-guards` on a pi-daddy
+// older than 1.8.4 is Standard with its sign-off.
+test("an arm's features are checked against the feature list of the pi-daddy under test", () => {
+  const source = readFileSync(join(REPOSITORY_ROOT, "packages", "pi-daddy", "extensions", "features.ts"), "utf8");
+  assert.deepEqual(unknownArmFeatures(ALL_ARMS, source), [], "every arm names features this pi-daddy defines");
+  const older = source.replace(/\n  "nosignoff",/, "");
+  assert.notEqual(older, source);
+  assert.deepEqual(unknownArmFeatures(ALL_ARMS, older), ["standard-guards: nosignoff"]);
+  // A pi-daddy with no feature list knows none; an arm that names none is never refused.
+  const named = ALL_ARMS.filter((arm) => arm.env?.PI_DADDY_FEATURES).length;
+  assert.ok(unknownArmFeatures(ALL_ARMS, "").length >= named);
+  assert.deepEqual(unknownArmFeatures(ARMS, ""), []);
+  assert.deepEqual(unknownArmFeatures([{ id: "x", env: { PI_DADDY_FEATURES: "all, editcheck" } }], source), []);
+  assert.deepEqual(packageVersions([join(REPOSITORY_ROOT, "packages", "pi-daddy"), "/nowhere/pi-thing"])[1], {
+    name: "pi-thing",
+    version: "unknown",
+  });
 });
 
 // Breaks if the profile arm stops being Standard plus PI_DADDY_FEATURES=profile, is no longer paired against

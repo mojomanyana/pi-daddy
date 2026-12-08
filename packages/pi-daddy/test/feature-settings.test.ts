@@ -75,13 +75,27 @@ test("a feature is switched in the saved settings, and refused where the switch 
   );
   assert.deepEqual(readEcosystemConfig(env)?.features, ["fixfirst"]);
 
-  // One step for everything: all on leaves out the feature that sends requests elsewhere, unless it was already on.
+  // One step for everything: all on leaves out the feature that sends requests elsewhere and the one that takes a
+  // check away, unless either was already on.
+  const namedOnly = ["profile", "nosignoff"];
   assert.equal(setFeature("all", true, env), "feature all=on");
   assert.deepEqual(
     readEcosystemConfig(env)?.features,
-    FEATURES.filter((feature) => feature !== "profile"),
+    FEATURES.filter((feature) => !namedOnly.includes(feature)),
   );
   setFeature("profile", true, env);
+  setFeature("all", true, env);
+  assert.deepEqual(
+    readEcosystemConfig(env)?.features,
+    FEATURES.filter((feature) => feature !== "nosignoff"),
+  );
+  // Breaks if: `all` starts to switch the sign-off review off. `nosignoff` is the one feature that removes a check,
+  // so it is on only when it is named, in the settings and in the environment alike.
+  assert.equal(featureOn("nosignoff", env), false);
+  assert.equal(featureOn("nosignoff", { ...env, PI_DADDY_FEATURES: "all" }), false);
+  assert.equal(featureOn("nosignoff", { ...env, PI_DADDY_FEATURES: "editcheck,nosignoff" }), true);
+  assert.equal(setFeature("nosignoff", true, env), "feature nosignoff=on");
+  assert.equal(featureOn("nosignoff", env), true);
   setFeature("all", true, env);
   assert.deepEqual(readEcosystemConfig(env)?.features, [...FEATURES]);
   setFeature("all", false, env);

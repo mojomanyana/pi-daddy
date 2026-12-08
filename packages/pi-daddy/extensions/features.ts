@@ -13,6 +13,7 @@
  *   acceptance  tests written from the clauses without the implementation, run when the request settles
  *   profile     a decision model's reading of each request and reply, recorded and never acted on (request-profile.ts)
  *   fixfirst    the sign-off hold says to fix the blockers a review reported before the review is called again
+ *   nosignoff   Standard asks for no sign-off review of the delivered change; everything else stays (final-review.ts)
  */
 import { statSync } from "node:fs";
 import { ecosystemConfigPath, readEcosystemConfig, saveEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
@@ -27,8 +28,15 @@ export const FEATURES = [
   "acceptance",
   "profile",
   "fixfirst",
+  "nosignoff",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
+
+/**
+ * Features that `all` does not name, so each is on only when named itself: `profile` sends the request to another
+ * provider, and `nosignoff` takes a check away where every other feature adds one.
+ */
+const NAMED_ONLY: readonly Feature[] = ["profile", "nosignoff"];
 
 /**
  * What is on when neither the environment nor the saved settings say anything: the features whose pass marks held
@@ -47,6 +55,7 @@ export const FEATURE_NOTES: Record<Feature, string> = {
   acceptance: "Tests written first on the strong tier, run before finishing (extra cost)",
   profile: "A decision model reads each request in shadow (sends it to that model's provider)",
   fixfirst: "After a FAIL sign-off, fix the blockers before the review is called again",
+  nosignoff: "Standard asks for no sign-off review of a delivered change (faster; nothing independent checks the work)",
 };
 
 export type FeatureSource = "environment" | "settings" | "default";
@@ -91,12 +100,13 @@ export function namedFeatures(env: NodeJS.ProcessEnv = process.env): { names: st
 
 /**
  * Whether the feature is on. Unknown names are ignored. `oracle` and `acceptance` work from the numbered sentences,
- * so naming either one turns `ledger` on with it. `all` names every feature except `profile`, which sends the
- * request to the decision model's provider and so is on only when named itself.
+ * so naming either one turns `ledger` on with it. `all` names every feature except those that are on only when
+ * named themselves: `profile`, which sends the request to the decision model's provider, and `nosignoff`, which
+ * takes a check away.
  */
 export function featureOn(feature: Feature, env: NodeJS.ProcessEnv = process.env): boolean {
   const { names } = namedFeatures(env);
-  if (names.includes(feature) || (names.includes("all") && feature !== "profile")) return true;
+  if (names.includes(feature) || (names.includes("all") && !NAMED_ONLY.includes(feature))) return true;
   return feature === "ledger" && (names.includes("oracle") || names.includes("acceptance"));
 }
 
@@ -113,7 +123,8 @@ export function featureStates(env: NodeJS.ProcessEnv = process.env): {
 
 /**
  * Turns one feature on or off in the saved settings and returns a line for the activity record. `all` stands for
- * every feature except `profile`, as it does in the environment, and turning `all` off clears the list. Refused
+ * every feature except `profile` and `nosignoff`, as it does in the environment, and turning `all` off clears the
+ * list. Refused
  * while the environment decides, and for `ledger` while a feature that needs it is on. It applies from the next
  * request.
  */
@@ -124,16 +135,15 @@ export function setFeature(name: string, enabled: boolean, env: NodeJS.ProcessEn
       `${ENV_FEATURES} is set in this session's environment and decides the features. Unset it to use Settings.`,
     );
   const { names } = namedFeatures(env);
-  const everything = FEATURES.filter((feature) => feature !== "profile");
+  const everything = FEATURES.filter((feature) => !NAMED_ONLY.includes(feature));
   const on = new Set<string>(FEATURES.filter((feature) => names.includes(feature)));
   if (names.includes("all")) for (const feature of everything) on.add(feature);
   if (!enabled && name === "ledger" && (on.has("oracle") || on.has("acceptance")))
     throw new Error("ledger is needed by oracle and acceptance. Turn those off first.");
   if (name === "all") {
-    const profile = on.has("profile");
+    const kept = NAMED_ONLY.filter((feature) => on.has(feature));
     on.clear();
-    if (enabled) for (const feature of everything) on.add(feature);
-    if (enabled && profile) on.add("profile");
+    if (enabled) for (const feature of [...everything, ...kept]) on.add(feature);
   } else if (enabled) on.add(name);
   else on.delete(name);
   saveEcosystemConfig(

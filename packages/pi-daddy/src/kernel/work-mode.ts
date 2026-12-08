@@ -184,16 +184,24 @@ export function reviewRoundRefusal(toolName: string, used: number, size?: TaskSi
  * reviewRoundRefusal it does not say how to restate the size: in the 2026-12 benchmark runs a Standard session
  * typically started its own review, and a refusal that names the way around it would be followed there.
  */
-export function standardReviewRoundRefusal(toolName: string, used: number): string {
+export function standardReviewRoundRefusal(toolName: string, used: number, signoffOff = false): string {
+  // With the sign-off switched off (feature `nosignoff`) no review follows, so the refusal does not promise one.
+  const rounds =
+    `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"}, all Standard ` +
+    "allows (the automatic review counts as one). Do not start another review. Fix only the verified blockers " +
+    "the last review reported, rerun the affected tests, and list its remaining findings in your final reply.";
+  if (signoffOff)
+    return used
+      ? rounds
+      : `${toolName} did not run: the sign-off review is switched off in this session, and Standard starts no other ` +
+          "review of a change this size. Do not call this again: finish the work, run the covering tests and give " +
+          "your final reply.";
   const signoff =
     `Daddy asks for one final sign-off review when the change is large enough (${REVIEW_MIN_FILES} or more files, ` +
     `or ${REVIEW_MIN_LINES} or more changed lines); do not start your own. When Daddy asks, run it as one ` +
     "`delegate` to `review` in this checkout.";
   return used
-    ? `${toolName} did not run: this request already had ${used} review round${used === 1 ? "" : "s"}, all Standard ` +
-        "allows (the automatic review counts as one). Do not start another review. Fix only the verified blockers " +
-        "the last review reported, rerun the affected tests, and list its remaining findings in your final reply. " +
-        signoff
+    ? `${rounds} ${signoff}`
     : `${toolName} did not run: in Standard a delivered change gets one independent check, and Daddy starts it. ` +
         signoff +
         " Do not call this again: finish the work, run the covering tests and give your final reply. A smaller " +

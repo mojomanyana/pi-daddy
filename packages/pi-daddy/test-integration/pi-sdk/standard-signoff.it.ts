@@ -204,6 +204,38 @@ test("Standard, medium: a review the model starts itself is refused and told wha
   }
 });
 
+// Breaks if feature `nosignoff` (extensions/features.ts) stops reaching armByDelivery through Pi's real settle path,
+// or if the refusal of a review the model starts itself still promises a sign-off. It is the switch the benchmark's
+// `standard-guards` arm sets, to measure what pi-daddy does without a reviewer (2026-12-08).
+test("Standard with nosignoff named: a two-file change settles with no hold, and the model's own review is refused truthfully", async (t) => {
+  const before = process.env.PI_DADDY_FEATURES;
+  process.env.PI_DADDY_FEATURES = "editcheck,brief,answer,nosignoff";
+  t.after(() => {
+    if (before === undefined) delete process.env.PI_DADDY_FEATURES;
+    else process.env.PI_DADDY_FEATURES = before;
+  });
+  const s = await standard((index, write) => {
+    if (index === 0) {
+      write("area.ts", AREA);
+      write("rooms.ts", ROOMS);
+      return sized("medium", "delegate", review, "own-review");
+    }
+    return textStep("Built floor area across two files; tests pass.");
+  });
+  try {
+    await s.f.session.prompt("Build floor area for rooms with negative widths clamped to zero");
+    assert.deepEqual(s.ran, [], "no review ran: neither the model's own nor a sign-off");
+    assert.match(s.refusal("own-review"), /did not run: the sign-off review is switched off in this session/);
+    assert.doesNotMatch(s.refusal("own-review"), /Daddy asks for one final sign-off review/);
+    for (const type of ["pi-daddy-final-review", "pi-daddy-final-review-passed", "pi-daddy-final-review-blocked"])
+      assert.equal(s.count(type), 0, type);
+    assert.equal(s.f.requests.length, 2, "two model calls: the refused review, then the final reply");
+    assert.equal(s.f.errors.length, 0, text(s.f.errors));
+  } finally {
+    await s.close();
+  }
+});
+
 // Breaks if the arming threshold drops below two files and 60 changed lines (the two constants in
 // src/kernel/work-mode.ts that armByDelivery compares with).
 test("Standard: a one-file small change settles with no hold and no review", async () => {

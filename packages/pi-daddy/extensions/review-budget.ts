@@ -27,6 +27,7 @@ import {
   signoffPassed,
   unlaunchedSignoffRefusal,
 } from "./final-review.ts";
+import { featureOn } from "./features.ts";
 import type { GrantsSession } from "./session.ts";
 import {
   ambitiousEffortRefusal,
@@ -104,7 +105,7 @@ export function createReviewBudget(session: GrantsSession) {
       if (review && signoffPassed(session)) return { block: true, reason: reviewAfterPassRefusal(toolName) };
       if (review && signoffFollowsDelivery(session)) {
         if (rounds >= standardReviewRoundLimit(size, requested))
-          return { block: true, reason: standardReviewRoundRefusal(toolName, rounds) };
+          return { block: true, reason: standardReviewRoundRefusal(toolName, rounds, featureOn("nosignoff")) };
       } else if (review && rounds >= reviewRoundLimit(size))
         return { block: true, reason: reviewRoundRefusal(toolName, rounds, size) };
       if (ambitious) {
