@@ -271,7 +271,11 @@ export async function runBenchmark(options, overrides = {}) {
   };
   const live = options.live === true;
   const tasks = selectTasks(options.tasks, options.tiers);
-  const arms = selectArms(options.arms, { strongModel: options.strongModel, decisionModel: options.decisionModel });
+  const arms = selectArms(options.arms, {
+    strongModel: options.strongModel,
+    decisionModel: options.decisionModel,
+    withoutBase: options.withoutBase,
+  });
   const plan = planRun({
     tasks,
     arms,

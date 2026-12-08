@@ -686,6 +686,50 @@ test("the quality arms add features to the fix-first arm step by step, and each 
   );
 });
 
+// Through pi-daddy. Breaks if: the guards arm stops switching the sign-off off or starts to leave fix-first on (it
+// would then not be "Standard as it ships, without its reviews"), names a feature pi-daddy does not know (pi-daddy
+// ignores unknown names, so the arm would quietly be another arm), keeps the automatic review, or can be run
+// without its base only by naming the whole chain of base arms. On a slow model that chain is 18 sessions of 45.
+test("the guards arm is Standard's shipped features without any review, and can run without its chain of base arms", async () => {
+  const features = await import("../../packages/pi-daddy/extensions/features.ts");
+  const arm = SWITCH_ARMS.find((candidate) => candidate.id === "standard-guards");
+  const checks = SWITCH_ARMS.find((candidate) => candidate.id === "standard-checks");
+  assert.equal(arm.against, "standard-checks");
+  assert.equal(arm.selection.mode, "standard");
+  assert.deepEqual(arm.env, { PI_DADDY_FEATURES: "editcheck,brief,answer,nosignoff", PI_DADDY_AUTO_REVIEW: "0" });
+  const named = arm.env.PI_DADDY_FEATURES.split(",");
+  for (const name of named) assert.ok(features.FEATURES.includes(name), `${name} is a feature pi-daddy knows`);
+  // What pi-daddy reads from each arm's environment: the same guards, with and without the sign-off.
+  const on = (candidate) => {
+    const env = armEnvironment(candidate, { ledgerPath: "/tmp/ledger.jsonl" });
+    return features.FEATURES.filter((name) => features.featureOn(name, env));
+  };
+  assert.deepEqual(on(arm), ["editcheck", "brief", "answer", "nosignoff"]);
+  assert.deepEqual(on(checks), ["editcheck", "brief", "answer", "fixfirst"]);
+  assert.deepEqual(
+    on(checks),
+    [...features.DEFAULT_FEATURES].sort((a, b) => features.FEATURES.indexOf(a) - features.FEATURES.indexOf(b)),
+    "the base is what ships",
+  );
+  assert.equal(armEnvironment(arm, { ledgerPath: "/tmp/l" }).PI_DADDY_AUTO_REVIEW, "0");
+  assert.equal(armEnvironment(checks, { ledgerPath: "/tmp/l" }).PI_DADDY_AUTO_REVIEW, undefined);
+
+  const three = ["plain-pi", "standard-checks", "standard-guards"];
+  assert.throws(
+    () => selectArms(three),
+    /standard-checks is measured against standard-fix: add standard-fix to --arms, or give --without-base/,
+  );
+  assert.deepEqual(
+    selectArms(three, { withoutBase: true }).map((candidate) => candidate.id),
+    three,
+  );
+  assert.equal(parseArguments(["--without-base"], {}).withoutBase, true);
+  assert.equal(parseArguments([], {}).withoutBase, false);
+  // An unknown arm is still refused, and the arms that need a second model still need it.
+  assert.throws(() => selectArms(["plain-pi", "standard-guard"], { withoutBase: true }), /Unknown arm/);
+  assert.throws(() => selectArms(["standard-tests-strong"], { withoutBase: true }), /--strong-model/);
+});
+
 // Breaks if the profile arm stops being Standard plus PI_DADDY_FEATURES=profile, is no longer paired against
 // Standard, can run without a decision model to ask (it would record nothing and look like a working arm), or
 // joins a run that did not name it.

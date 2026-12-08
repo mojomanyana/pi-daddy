@@ -219,6 +219,49 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-08 — A switch to measure Standard without its sign-off, and a corpus of real review answers
+
+Two things from the same run on the owner's local model (Qwen3.8 Flash, held-out set, 36 sessions, pi-daddy 1.8.2).
+
+**The switch.** Standard passed all 27 of its sessions and plain Pi 6 of 9, yet no complete review asked for a
+change. Two of the three tasks plain Pi lost, it lost to a shell command that never returned; pi-daddy stopped
+seven such commands at its 300 second default. Over two gpt-6-luna runs the Standard arms had approved 18 of their
+23 failed deliveries. So the question is what the sign-off review adds to the features around it, and nothing could
+ask it: the review could not be switched off.
+
+Feature `nosignoff` (`extensions/features.ts`): while it is named, a delivered change in Standard owes no sign-off
+review, whatever its size (`armByDelivery`, `extensions/final-review.ts`). Nothing else changes: the command limit,
+the edit check, the brief and the answer shape stay; a review the user's own request asks for still has its round;
+Ambitious is not touched. A worker that starts its own review is refused as before, in words that do not promise a
+sign-off (`standardReviewRoundRefusal`). It is the one feature that takes a check away, so it is on only when named
+itself: `all` does not name it, in the environment or in the settings, as with `profile`. It is not a default and
+not a recommendation; it is in the dashboard's list with a note that says nothing independent checks the work.
+
+The benchmark's `standard-guards` arm sets it, switches the automatic review off as well, and is read against
+`standard-checks`. `--without-base` lets a run name an arm without its chain of base arms, which on a slow model
+was 18 of 45 sessions.
+
+Marks proposed for the owner to fix before the first run that is read for a decision (none is fixed yet): the
+sign-off stays Standard's default on a model class unless, over at least 27 paired sessions on the held-out set,
+the guards arm passes no fewer sessions than the shipped arm less one, and its median wall time is at most 0.8
+times the shipped arm's. One repetition of nine tasks decides nothing.
+
+**The corpus.** `test/review-answers.corpus.json` holds 53 real sign-off answers with how each is to be read: the
+seventeen of that run and one for each of the 36 most common shapes among 322 answers of four gpt-6-luna runs.
+`test/review-corpus.test.ts` replays them through `signoffVerdict` and `reviewSection`. Releases 1.8.1 to 1.8.3
+each changed the reader from a handful of hand-written cases, and 1.8.2 dropped two real passes; put back to the
+1.8.2 rule, 30 of the 53 entries read differently. All 322 hosted answers come to the same verdict under the
+readers of 1.8.1, 1.8.2 and 1.8.3 (202 PASS, 109 FAIL, 11 UNVERIFIED). An expectation in the corpus changes only
+with a reason written into its entry. This does not make a verdict parsed from prose sound; a structured verdict
+is the open design question.
+
+Not established: any live session with the switch on (unit and real-Pi integration tests only); what the guards
+arm scores on any model.
+
+Pinned by `test/standard-signoff.test.ts`, `test/feature-settings.test.ts`,
+`test-integration/pi-sdk/standard-signoff.it.ts`, `test/review-corpus.test.ts` and the benchmark's
+`pi-session.test.mjs`.
+
 ### 2026-12-08 — A review section that opens by saying it is empty is empty, and ends there
 
 In the held-out run on the owner's local model (Qwen3.8 Flash, pi-daddy 1.8.2, 36 sessions) fourteen complete

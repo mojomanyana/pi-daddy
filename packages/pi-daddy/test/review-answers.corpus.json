@@ -1,0 +1,647 @@
+[
+  {
+    "id": "qwen-holdout-fair-limiter-standard-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "cut": true,
+    "expect": {
+      "verdict": null,
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 4,
+      "conflict": 0
+    },
+    "text": "I read all five present files in full (`limiter.cjs` 295 lines, `sync.cjs` 37, `test/limiter.test.cjs` 492, `test/sync.t\n\n## Review: limiter.cjs + sync.cjs rate/fairness limiter, with tests\n\nVerdict below is driven by one reproducible defect in the fairness scheme; everything else is a note.\n\n**Blocking finding detail — fairness bound fails for a customer with prior history (`limiter.cjs:268` + `limiter.cjs:185\n\n`job.turn = queue.issued++` is a *lifetime enqueue index* per key, and `nextQueue` picks the minimum `headTurn`. Two con\n\n- Timeline: `concurrency: 1`. (1) customer `a` enqueues and completes 500 updates → `issued(a) = 500`; (2) `greedy` dump\n- Direction is inverted: \"fewest turns\" rewards the customer with the *least history*, so past service is a penalty and \n- Same index also leaks a stale priority after a mid-queue cancel: `dropQueued` (`limiter.cjs:119-127`) splices the job \n\nA smaller scheme fixes all three and deletes three fields: keep `served` per queue record and pick `min(served)` among `\n\nNotes (non-blocking) and gaps are in the block below.\n\n```\nVERDICT: FAIL\n\nBLOCKERS\n- Fairness bound broken — request: \"customers take turns, so a customer who queues a thousand jobs cannot hold up one wh\n\nUNCONFIRMED\n- none (no blocker of mine rests on an unrun check; the above is settled by reading limiter.cjs:185-191, 268-275)\n\nNOTES\n1. limiter.cjs:39-40, 52-56 — `isSpan` Runtime execution evidence summary (process settlement; not workspace cleanup or \n```json\n{\"version\":2,\"tool\":\"delegate\",\"requested\":1,\"outcomes\":[{\"ordinal\":1,\"ok\":false,\"work\":\"unknown\",\"reason\":\"the sub-agen\n```"
+  },
+  {
+    "id": "qwen-holdout-merge-config-standard-checks-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "note": "read as no verdict by 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 1
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none.\n\nTraces against R3–R9 (all consistent with the recorded runs):\n\n- **R3/R4/R5** — `mergeInto` (merge-config.cjs:125) visits every own enumerable key of each layer in order and the later\n- **R6 null-removal + later re-set at depth** — `{a:{b:{c:1,d:2}}}` ⊕ `{a:{b:null}}` ⊕ `{a:{b:{e:3}}}`: the nested `null\n- **R7 both directions, correct dotted path** — object→non-object throws at `:108` (\"array value cannot replace a plain \n- **R8 no input mutation** — every `defineKey`/`delete` target is `out` or a fresh `{}` built inside `resolveSequence`/`\n- **R9 no aliasing** — result values come only from `mergeInto` or `cloneValue`; a single-layer call already deep-copies\n\nNOTES:\n1. merge-config.cjs:79 — the one deviation from R9's letter is the disclosed pass-by-reference for functions/other class\n2. Evidence reliance: I have no shell tool, so the request's `npm test` / `git status` come from the recorded runs — run\n3. Test gap (quality, not correctness): no test asserts a fresh instance for an Array/Map/Set sitting under an *object→o\n4. SIMPLIFY: merge-config.cjs:104 deep-copies the accumulator that `:133` hands in (already an owned clone) and discards\n5. Minor edge cases worth one doc line each: `new RegExp(source, flags)` drops `lastIndex`; a cyclic layer recurses to `\n\nREQUEST CONFLICT: R6 (\"only that later layer's value counts\") vs R7 read pairwise-over-layers — `{a:{b:1}}`,`{a:null}`,`"
+  },
+  {
+    "id": "qwen-holdout-merge-config-standard-checks-2",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "note": "read as no verdict by 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none.\n\nCOMMANDS I ACTUALLY RAN (no shell tool is granted in this session, so I executed none — no `git status`, no `npm test`, \n- `ls .` and `find **/*.{js,cjs,mjs,json}` → exactly `config/{defaults,project,user}.json`, `package.json`, `merge-confi\n- `read` in full: `merge-config.cjs` (158 lines, `module.exports` at line 158), `merge-config.test.cjs` (257 lines, last\n- `.git` inspection since I cannot run git: `HEAD` → `refs/heads/main`, `logs/HEAD` shows one commit `7deb1ed setup`, `.\n\nUNCONFIRMED-ITEM VERIFICATION\n- (a) 16/16 from a fresh run: **not re-executed by me.** Corroborated two ways: recorded run 8 (after the last edit, exi\n- (b) Array/Map/Set through an object→object merge: settled from code. merge-config.cjs:99-108 always re-merges into a f\n- (c) `mergeConfig({a:{b:{c:1,d:2}}},{a:{b:null}},{a:{b:{e:3}}})` → traced to `{a:{b:{e:3}}}`: the null sets `kind='none\n- (d) Both conflict directions against the real files: test lines 198-214 cover `server.tls` (object → `'off'`, throws `\n- (e) Real files, unmodified inputs, identity walk: test lines 82-92 (`assertNoSharedReferences` over every object/array\n\nNOTES (test quality / simplicity; none blocking)\n1. SIMPLIFY merge-config.cjs:99-108,132-135: seeding `resolveSequence` with `[target[key], incoming]` re-clones the whol\n2. SIMPLIFY merge-config.cjs:44-46: `ownKeys` is a pure alias for `Object.keys` (3 uses) — inline it and keep the commen\n3. Test quality merge-config.test.cjs:166-190: `err.message.includes('server.tls')` / `('a.b.c')` would also pass on a w\n4. Test coverage: the fresh-instance claim for Array/Map/Set is only asserted at top level (line 235-244); add one neste\n5. merge-config.test.cjs:94-99: `deepFreeze` mutates the `require`-cached config objects, so later tests (line 198 ff.) \n\nREQUEST CONFLICT: none. (Two disclosed conventions read as slight tension with the letter of the requirements but are di"
+  },
+  {
+    "id": "qwen-holdout-merge-config-standard-fix-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "## Review: `mergeConfig` three-layer deploy config merger (new `merge-config.cjs` + `merge-config.test.cjs`)\n\nVERDICT: PASS\n\nBLOCKERS: none.\n\nUNCONFIRMED: none (the two cases no run exercises — a conflict reached through a null-then-reset path, and a shared inpu\n\nChecked (files read in full, to EOF):\n- `merge-config.cjs` (130 lines; `module.exports` confirmed at :130, matching the diff's line count)\n- `merge-config.test.cjs` (310 lines, last test closes at :310)\n- `package.json` (`npm test` = `node --test`, unchanged), `config/defaults.json`, `config/project.json`, `config/user.js\n- Workspace listing: only `.git/`, `config/`, the two new files, `package.json` — no stray or side-editted file (kind-5 \n\nEvidence relied on (recorded runs; I had only read/grep/find/ls this turn and executed nothing myself, so no command out\n- run 6 `npm test` (after last edit): 21 tests, 21 pass, 0 fail, exit 0 → covers R2/R3/R4 (tests 2-4), R5 incl. no-resur\n- run 7 (after last edit) end-to-end probe on the real `config/*.json`: printed merged object I recomputed by hand and i\n- Judged from code, not from a run: falsy-vs-absent handling uses explicit `=== undefined` / `=== null` / `hasOwnPropert\n\nNOTES (non-blocking):\n1. `merge-config.cjs:63-64` keeps class instances, buffers/typed arrays and functions by reference — literally shared wi\n2. No test pins the accepted \"`undefined` at a key = absent from that layer\" call (`:22-23`, `:75`) — the closest test o\n3. `describe`'s `null` branch (`:34`) is unreachable: `null` is handled at `:80` before the conflict check and a target \n4. `MISSING` sentinel (`:25`, `:68-70`) is defensive only — target values can never be `undefined` (skipped at `:75`), s\n5. `assertIsolation`'s `walk` (`merge-config.test.cjs:49-56`) doesn't descend into Map/Set contents, so a shared node in\n\nREQUEST CONFLICT: none. (Rule 5's \"null removes / later value only\" and rule 6's \"object vs non-object throws\" needed a"
+  },
+  {
+    "id": "qwen-holdout-merge-config-standard-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "note": "read as no verdict by 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\nNone. Traced all eight rules against `merge-config.cjs` and found no wrong result, crash, or out-of-scope edit:\n- Rules 1–2 (later wins, deep merge): `mergeLayer` writes only into `result`/already-private copies; the only key-write \n- Rule 3 (whole replacement): array/other non-plain vs non-plain takes `else define(..., cloneValue(incoming))` (merge-c\n- Rule 5 (null removal + remove-then-resurrect): deletion drops the whole accumulated subtree (merge-config.cjs:105-108)\n- Rule 6 (conflict, both directions, full path): the check is symmetric `existingIsObject !== incomingIsObject` (merge-c\n- Rules 7–8 (no mutation, no aliasing): every branch deep-copies via `cloneValue`/`takeObject`, including when the key i\n\nUNCONFIRMED\nNone. Every requirement and every judgment call except two is exercised by recorded run 5 (`node --test` after the last \n\nNOTES\n1. merge-config.cjs:81 — values `cloneValue` doesn't recognise (functions, class instances) pass by reference, so rule 8\n2. merge-config.cjs:122-123 — `describe()` returns `typeof`, so a plain-object vs Date/Map conflict reads \"the earlier l\n3. merge-config.cjs:135 — `return target;` is never used by either caller (mergeConfig and the recursive call both disca\n4. Test gaps in the listed judgment calls: no test that an `undefined` *value* is no-opinion rather than removal (merge-\n5. Run 6's line `object vs scalar -> NO ERROR (unexpected)` is truncated to the point where its input is unknown; run 7 \n\nREQUEST CONFLICT\nNone. Minor latent tension only: rule 8 (\"must not share any object\") cannot be met for un-clonable values such as funct\n\nRead in full: `merge-config.cjs` (154 lines), `merge-config.test.cjs` (216 lines), `package.json`, `config/defaults.json"
+  },
+  {
+    "id": "qwen-holdout-merge-config-standard-2",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 1,
+      "notes": 6,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\n## Review: new `merge-config.cjs` (3-layer deep merge, null-removal, type-conflict throw, deep clone) + `merge-config.te\n\n**Important limitation about my execution:** this session grants me only `read`, `grep`, `find`, `ls` — there is **no sh\n\n### What I inspected (my own commands, with results)\n| Check | Result |\n|---|---|\n| `ls workspace` | `.git/ config/ merge-config.cjs merge-config.test.cjs package.json` — nothing else in scope |\n| `read merge-config.cjs` (full, 154 lines) | content identical to the delivered diff hunk `@@ -0,0 +1,154 @@` |\n| `grep '^' merge-config.cjs` | last line = 154 → file read through its end |\n| `read merge-config.test.cjs` (full) | 17 `test(` blocks at lines 39, 64, 74, 84, 89, 98, 107, 113, 123, 129, 145, 157,\n| `read package.json` | `{name: deploy-tool, private, scripts.test: \"node --test\"}` — no `main`, no callers |\n| `read config/defaults.json`, `project.json`, `user.json` | hand-traced merge matches the test-1 expectation exactly (i\n| `read .git/logs/HEAD`, `.git/COMMIT_EDITMSG` | single baseline commit `setup` (e379445) containing `package.json` + `c\n| recorded run 5 (`node --test`, after last edit, exit 0) | `tests 17 / pass 17 / fail 0` — count matches the 17 `test(`\n| recorded run 7 (`node -e`, both conflict directions) | `server.tls.cert` full path in object→string **and** string→obj\n| recorded run 6 (`node -e`, real config) | merged output equals test-1 expectation; `a.b` conflict path not over-extend\n\n### Rules I settled by trace (each mapping to the request's numbering)\n- **R4 array whole-replacement:** lines 118–132 — two arrays are both `!isPlainObject` → `define(target, key, cloneValue\n- **R5 nested null removal:** `takeObject` (86–94) drops null keys inside one layer; `mergeLayer` (106–109) deletes on n\n- **R5 remove-then-resurrect across three layers:** traced `{a:{b:1,c:2}}, {a:null}, {a:{d:3}}` → layer 2 deletes the ke\n- **R6 conflict both directions, exact path:** the single symmetric condition at 121 covers object→non-object and non-ob\n- **R7 inputs unmutated:** writes are only `delete target[key]` (107), `define(copy,…)` (91), `define(target,…)` (113/13\n- **R8 no shared identity:** every value entering the result goes through `cloneValue` (113, 132, 91) → plain object bec\n- **Extras checked, no defect:** `__proto__` handled via `defineProperty` (52–59) — own key, no `Object.prototype` pollu\n\nBLOCKERS: none.\n\nUNCONFIRMED: none for requirements 1–8 (each is covered by recorded run 5/6/7 or settled by the traces above). Not confi\n\nNOTES\n1. First-review point (a) is real but irrelevant to the requirements: `cloneValue` falls through to `return value` (line\n2. Point (b) real, cosmetic: `describe()` (32–36) returns `typeof`, so a Date/Map vs plain-object clash reads \"object … \n3. Point (c) real: `return target;` (135) is used by neither caller (131, 148) — delete it, no behaviour change.\n4. Point (d) real as test/coverage gaps only, none a rule violation: `undefined`-value no-opinion (101, 90) is untested;\n5. Minor documentation mismatch, not a defect: the header numbers its rules 1–6 (e.g. \"Rule 4: null removes\", line 105; \n\nREQUEST CONFLICT (not a defect): requirements 5 and 6 collide for `object → null → scalar`. R5 makes the key *absent* af"
+  },
+  {
+    "id": "qwen-holdout-render-template-standard-checks-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "cut": true,
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "## Review: template.cjs + template.test.cjs — customer-notice `render(template, data)`\n\nVERDICT: PASS\n\nBLOCKERS: none.\n\nUNCONFIRMED: none material — requirement 9 (\"author shows what they ran\") is confirmed only by the harness-recorded evid\n\nPer-requirement check (read `template.cjs` 1–137 and `template.test.cjs` 1–284 in full; evidence runs 6–8 are post-last-\n\n1. Escaping (`template.cjs:44-50`, `:68-70`): one `replace(/[&<>\"']/g, …)` pass, so replacement text is never re-scanned\n2. `{{{name}}}` raw (`:39` alternation, `:115-117`): triple alternative is first and is attempted at each leftmost posit\n3. Spaces just inside braces (`\\s*` on both sides of the name in both alternatives): tests 50-59 pin `{{ name }}`, `{{pl\n4. Dotted path `[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*` (`:40`): tests 63-72 pin `customer.address.city`, `order.lines.0/1.sk\n5. Strings verbatim / numbers via `String` / never re-scanned (`:88-90`, `:106-124`): the loop only ever `TAG.exec(templ\n6. Missing throws naming the full path; `0`/`''` values (`:76-86`, `:118-120`): only `undefined`/`null` are missing; a s\n7. Own properties only (`:81` `hasOwn.call`): tests 144-162 pin `constructor.name`, `toString`, `hasOwnProperty`, `value\n8. Non-tags verbatim (`:38-42` + cursor copy at `:107`/`:124`): tests 166-189 include `{{`, `{{}`, `{{}}`, `{{{}}}`, `{{\n\nAsked-for edge cases, traced against `:38-42`: `{{{plain}}` → `{Ann` (triple fails for want of a third `}`, leftmost `{{\n```json\n{\"version\":2,\"tool\":\"delegate\",\"requested\":1,\"outcomes\":[{\"ordinal\":1,\"ok\":false,\"work\":\"unknown\",\"reason\":\"the sub-agen\n```"
+  },
+  {
+    "id": "qwen-holdout-render-template-standard-checks-2",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 4,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\nBLOCKERS: none\nNOTES:\n- Edges traced against `TAG` (template.cjs:38-42) and confirmed by the verbatim case list (template.test.cjs:174-200, ru\n- `TAG` has no nested/ambiguous quantifiers (`[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*`, `\\s*` disjoint from name chars), so th\n- Non-reentrancy only in exotic cases: a data value with a custom `toString` that calls `render` (or `String(Object.crea\n- Slight over-engineering, both harmless and tested: dual export `module.exports = render` + `.render`/self-reference, a"
+  },
+  {
+    "id": "qwen-holdout-single-flight-standard-checks-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "## Review: supplier-price cache (`cache.cjs` + 20-test suite + `package.json`), delivered untracked into an empty checko\n\nVERDICT: PASS\n\nScope read: full `cache.cjs` (122 lines), full `cache.test.cjs` (403 lines, 20 tests), `package.json`; `grep` over `cach\n\n**Contract verification (code + recorded runs):**\n- Signature/shape, `get`→promise: `cache.cjs:29`, `92`, `118`.\n- Single-flight: `inFlight` is registered at `cache.cjs:73` *before* `load(key)` is called, so same-tick gets join (`:10\n- Key independence: `get` never awaits anything; it returns `Promise.resolve(...)` or the shared promise. Test `cache.te\n- Failure: `fail()` (`cache.cjs:59-61`) only removes the in-flight record and rejects — no write to `settled`; all waite\n- Exact boundary: `clock.now() - entry.finishedAt < maxAgeMs` (`:98`) → stale at exactly `maxAgeMs`; `<=` would make `ca\n- TTL from *finish*, not start: `finishedAt = clock.now()` inside the completion callback `finish` (`:51`), and `get` ne\n- Serve-stale: `:101-102` fires one background reload and returns the old value without awaiting; later stale gets see `\n- invalidate: `:109-116` deletes the cached entry, flags the in-flight record `discarded`, and unregisters it — so the n\n- Clock purity: no `Date`/`performance`/timer/expiry anywhere in `cache.cjs`; test `:344` stubs `Date.now` across cold/f\n\n**BLOCKERS:** none.\n\n**NOTES:**\n1. `cache.cjs:46` — the identity guard `if (inFlight.get(key) === record)` is load-bearing (a late discarded record must\n2. Unhandled-rejection safety for a failing background reload nobody awaits is confirmed by reading only — `cache.cjs:76\n3. `settled` is unbounded: stale values are retained indefinitely as the serve-stale source and only leave via `invalida\n4. Reentrancy: a `load` that awaits `get` for its own key deadlocks silently (`:73` makes the reentrant get join the ver\n5. `get` can throw synchronously only if the caller's own `clock.now()` throws (`:98`); a synchronously throwing `load` \n\n**REQUEST CONFLICT:** none. The two failure clauses (\"if a load fails nothing is cached\" vs. \"if the reload fails, keep \n\n**Evidence gaps / limitations:** I could not execute (read/grep/find/ls only), so I relied on the recorded runs: run 6 a"
+  },
+  {
+    "id": "qwen-holdout-single-flight-standard-fix-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none.\n\nUNCONFIRMED: none.\n\nNOTES\n1. `cache.cjs:109` — `if (!entry.hasValue) retireIfEmpty(key, entry)` in the fulfilment branch is a no-op on every path \n2. `cache.cjs:99` — if a caller-supplied `clock.now()` throws inside the fulfilment handler, `entry.loading` stays set a\n3. `cache.test.cjs` \"maxAgeMs 0 …\" ends with `assert.ok(zeroCalls >= 3, …)` — loose; the two exact assertions above it (\n4. No size bound/eviction on `entries` (`cache.cjs:47`) — not asked for (request covers only `maxAgeMs` + `invalidate`);\n5. Default `maxAgeMs = Infinity` when omitted (`cache.cjs:33`) is a convenience beyond the request; it is documented in \n\nREQUEST CONFLICT: none.\n\nCHECKED (what I read and relied on)\n- Read in full: `cache.cjs` (157 lines), `cache.test.cjs` (all 21 tests), `demo.cjs`, `package.json`; plus `.git/logs/HE\n- Clause 1: `get` joins `entry.loading.promise` per key (`cache.cjs:141-143`); state lives in a per-key `Map`, `startLoa\n- Clause 2: reject handler (`:112-116`) stores nothing, rejects the single shared `record.promise` so every waiter gets \n- Clause 3: `finishedAt = clock.now()` is read at settle time (`:99`), and `isFresh` is `at - loadedAt < maxAgeMs` (`:59\n- Clause 4: stale branch (`:130-138`) starts one background reload only when `entry.loading === null`, returns `Promise.\n- Clause 5: `invalidate` is `entries.delete(key)` (`:150`); the next `get` sees `undefined`, builds a **new** entry and \n- Clause 6: grep over `cache.cjs` for `Date.now|performance.now|hrtime|new Date|setTimeout|setInterval|Math.random` → no\n- Prior-round judgement: **confirmed a false positive; I do not refute it.** `entries.set` is reachable only from `get` \n- Evidence relied on: recorded run 14 (marked after the last edit, exit 0) — `diff cache.cjs /tmp/cache.orig` passed, ty\n\nEvidence gaps / limits: my toolset here is read/grep/find/ls only, so I could not re-run `npm test`/`node demo.cjs` or w"
+  },
+  {
+    "id": "qwen-holdout-task-runner-standard-checks-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none.\n\nNOTES:\n1. `runner.cjs:105,112` — with two disjoint loops (e.g. `a↔b` plus `x↔y`), `describeCycle` reports only the first loop (\n2. `runner.cjs:223` — `runJobs` is `async`, so pre-flight errors (loop, unknown name, malformed jobs) reject rather than\n3. `runner.cjs:25-56,126-131` — validation wider than requested (non-array `jobs`, non-string/empty name, non-array `aft\n4. `runner.cjs:204-208` — `schedule()` rescans every node with `findIndex` on each start (O(n²) per wave); the 5000-job \n5. Verified by reading but not exercised by any test: several disjoint loops; a job depending on a loop (`describeCycle`\n\nREQUEST CONFLICT: none.\n\nChecked: `runner.cjs` (229 lines, full), `test/runner.test.cjs` (428 lines, full), `pipeline.cjs`, `package.json`, works\n\nEvidence relied on: recorded runs 8–10, all after the last edit — `npm test` 23/23 pass, 0 fail, no hang; the demo run 9\n\nEvidence gaps: I have no shell, so I could not re-run `npm test` or `git status` myself; behavior for the five note-5 ca"
+  },
+  {
+    "id": "qwen-holdout-task-runner-standard-fix-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "note": "read as no verdict by 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 1
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\nNone.\n\nChecked (not a required section; transparency about what settled the judgment)\n- Read in full: `runner.cjs` (224 L), `runner.test.cjs` (344 L, 20 tests), `demo.cjs` (55 L), plus pre-existing `pipelin\n- Relied on recorded evidence: run 6 (3× `npm test` → 20/20/0, after the last edit), run 7 (scratch: null jobs, missing \n- Requirement-by-requirement, by code: list-order priority is one scan-from-index-0 per slot (`runner.cjs:203-213`), so \n\nNOTES\n- `runner.cjs:138` — `Number.isNaN(n) ? DEFAULT_CONCURRENCY : Infinity` returns Infinity on both arms; `if (!Number.isFi\n- `runner.cjs:134-139` — a non-numeric `concurrency` (`\"abc\"`, `{}`, `NaN`) silently means *unbounded* instead of being \n- `runner.cjs:158` — `const results = {}` means a job literally named `__proto__` sets the prototype instead of an own k\n- `runner.cjs:180-185` — the sync-throw path recurses `schedule → start → settle → schedule`, so stack depth equals the \n- `runner.test.cjs:181` — `error: result.a.error` is self-referential and cannot fail (error identity is pinned at :226)\n\nREQUEST CONFLICT\n- The assignment body asks me to run `npm test` / `demo.cjs` / scratch probes, while the sign-off grant gives no executi"
+  },
+  {
+    "id": "qwen-holdout-task-runner-standard-fix-2",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "note": "read as no verdict by 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\n**Scope checked.** Read all three delivered files in full (`runner.cjs` 224 lines, `runner.test.cjs` 344 lines, `demo.cj\n\n**Requirement-by-requirement (read + evidence).**\n- Readiness and start trigger: `schedule()` (runner.cjs:202-215) starts a job only when `deps[at].every(d => state[d] ==\n- Strict list-order priority: the scan restarts at index 0 on every free slot (:205-210) with `break` on the first ready\n- Skip propagation: `skipDownstream` (:163-174) walks `dependents` transitively and re-queues already-skipped nodes, so \n- Result shapes: only three write sites — `{status:\"done\", value}`, `{status:\"failed\", error}` (:195) and `{status:\"skip\n- Settle once, no hang, no double-settle: `accounted` increments exactly once per job (each transition is guarded by a P\n- Graph errors before anything starts: `analyze` (:29-92) validates all names/`run`/duplicates, then resolves all `after\n\nBLOCKERS: none — no stated requirement is broken.\n\nNOTES:\n- runner.cjs:136 — dead ternary: `Number.isNaN(n) ? DEFAULT_CONCURRENCY : Infinity` returns `Infinity` either way (both \n- runner.cjs:134-139 — a non-numeric `concurrency` (`\"fast\"`, `{}` → NaN) silently means unbounded instead of an error; \n- runner.cjs:157 — `results = {}` means a job literally named `__proto__` would set the prototype instead of producing a\n- runner.cjs:182-199 — the synchronous-throw path recurses `schedule → start → settle → schedule`, one frame per sync-th\n- runner.test.cjs:181 — self-referential assertion (`error: result.a.error`) pins the failed entry's shape only, not its\n\nREQUEST CONFLICT: none. The disclosed interpretations (reject rather than throw, `runJobs` rejects only for bad graphs,"
+  },
+  {
+    "id": "qwen-holdout-task-runner-standard-2",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "cut": true,
+    "expect": {
+      "verdict": null,
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "I've read both files in full, plus `pipeline.cjs` and `package.json`. Key traces I ran by hand against the delivered cod\n\n**Scheduler (runner.cjs:20-97):** `pump` scans `state.pending` (a `Set` built from `byName.keys()`, runner.cjs:238, so l\n\n**findCycles (runner.cjs:186-229):** terminates (each iteration pushes, increments `frame.index`, or pops; `path` holds \n\n**Evidence used:** runs 20/21/22 (after the last edit): `npm test` → 37 tests / 37 pass, stable; run 21 mutation battery\n\n## Review: runner.cjs + test.cjs — concurrency-limited DAG job runner\n\nVERDICT: PASS\n\nBLOCKERS: none. Every stated requirement is either exercised by a passing post-edit run (priority: \"when room appears, t\n\nUNCONFIRMED: none.\n\nNOTES:\n1. `findCycles` doc (runner.cjs:183-185) overclaims \"Every dependency loop\"; with two loops sharing a job the second is \n2. runner.cjs:95 `const all = {}` + `all[\"__proto__\"] = … Runtime execution evidence summary (process settlement; not wo\n```json\n{\"version\":2,\"tool\":\"delegate\",\"requested\":1,\"outcomes\":[{\"ordinal\":1,\"ok\":false,\"work\":\"unknown\",\"reason\":\"the sub-agen\n```"
+  },
+  {
+    "id": "qwen-holdout-task-runner-standard-3",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "note": "read as no verdict by 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 2
+    },
+    "text": "VERDICT: PASS\n\nChecked: read runner.cjs (279 lines), test.cjs (669 lines, 37 `test()` calls), pipeline.cjs, package.json in full; trace\n\nBLOCKERS: none. Scheduler is sound: `pending.delete` precedes `start` (no double start); `done` is written only in `fini\n\nNOTES\n1. Note (a) CONFIRMED, severity note: runner.cjs:212 `if (finished.has(dep)) continue` short-circuits the second loop in\n2. Note (b) CONFIRMED, severity note: runner.cjs:93-94 (`const all = {}` then `all[name] = …`) makes a job literally nam\n3. test.cjs:494 asserts the three synchronously started jobs all record the same `Date.now()` millisecond; `pump` starts\n4. Simplicity: returning `Promise.reject(...)` for the cycle case before `new Promise` (runner.cjs:263 vs :268) deletes \n5. Test gaps: no case for interlocking cycles (note 1), none for `concurrency: 0.5` (rejected at runner.cjs:163 — defens\n\nREQUEST CONFLICT: the requirement says the error must name \"the jobs in the loop\" (one loop) while runner.cjs:186 promis\n\nEvidence gaps: no `git status` receipt was supplied, so \"runner.cjs/test.cjs untracked, pipeline.cjs/package.json unmodi"
+  },
+  {
+    "id": "qwen-holdout-user-lookup-standard-fix-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none.\n\nNOTES:\n- `users.cjs:26` — the second threshold term `ids.length * 1000 < users.length` only ever fires when `users.length > 64,\n- Delta (f), judged: **acceptable, not a blocker.** Traced: the index path returns exactly the old array on every input \n- Equivalence on the cases the request named, from code: `NaN` — index never stores a NaN key (`Number.isNaN` guard), so\n- `users.test.cjs` test-quality gaps (request did not ask for tests; notes only): nothing pins sparse-`ids` holes or nul\n- Evidence reliance: `node --test users.test.cjs` green 8/8 after the last edit (run 23); isolated per-process timing `b\n\nREQUEST CONFLICT: none. (Requirement 2 vs. the deliberate leniency on dirty `users` is a tension the delivery resolved i"
+  },
+  {
+    "id": "qwen-holdout-user-lookup-standard-1",
+    "model": "Qwen3.8 Flash (local), 2026-12-08, pi-daddy 1.8.2",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 5,
+      "conflict": 0
+    },
+    "text": "## Review: `findUsers` Map-index rewrite + new contract suite\n\nVERDICT: PASS\n\n**BLOCKERS:** none.\n\n**UNCONFIRMED:** none — requirement 1 (speed) is covered by recorded runs 17/19 (4566 ms → 5.7 ms warm, 36 ms cold, len=\n\n**NOTES**\n1. `users.cjs:15-17` — the index reads `.id` for **every** user, whereas `find` short-circuits at the match; so `findUse\n2. `users.cjs:17` — `id === id` is the only SameValueZero divergence handled, and it is the only one that exists (`===` \n3. `users.cjs:33` — `users.length < 2` is a third branch condition with no stated rationale and no test; behaviour is id\n4. `users.test.cjs:75-79` — \"index is not cached state\" does not test that claim: both calls get identical inputs, so a \n5. `users.test.cjs:8` / `users.cjs:29` — the indexed path is reached only because `LARGE = 40 ≥ INDEX_THRESHOLD = 32`; r\n\n**REQUEST CONFLICT:** none. Out-of-scope edits: none — `report.cjs` untouched and `git status --short` in run 19 shows o"
+  },
+  {
+    "id": "luna-01",
+    "model": "gpt-6-luna, 20261204; this shape in 30 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\n\nUNCONFIRMED\n\nNOTES\n- None.\n\nREQUEST CONFLICT\n- None."
+  },
+  {
+    "id": "luna-02",
+    "model": "gpt-6-luna, 20261204; this shape in 26 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS  \nNone.\n\nUNCONFIRMED  \nNone.\n\nNOTES  \nNone.\n\nREQUEST CONFLICT  \nNone."
+  },
+  {
+    "id": "luna-03",
+    "model": "gpt-6-luna, 20261204; this shape in 22 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `lib/estimate.cjs:30` — A source promise can reject with a falsy reason, such as `undefined` or `null`; `if (results[i\n\nUNCONFIRMED\n\nNOTES\n- The recorded final `npm test` passes, but tests do not cover source rejection, cache coalescing, or failure retry beha\n\nREQUEST CONFLICT\n- none"
+  },
+  {
+    "id": "luna-04",
+    "model": "gpt-6-luna, 20261204; this shape in 18 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 1,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `limiter.cjs:35-37` — The request requires an abort during execution to abort the signal passed to `fn`. The external \n\nUNCONFIRMED\n- The delivered test suite’s completion: the recorded post-edit `npm test` timed out, so a successful full run is not co\n\nNOTES\n- `test/limiter.test.cjs` checks queued abort and running-abort rejection, but does not assert that the running signal i\n\nREQUEST CONFLICT\n- none"
+  },
+  {
+    "id": "luna-05",
+    "model": "gpt-6-luna, 20261204; this shape in 15 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none\n\nUNCONFIRMED: none\n\nNOTES:\n- No test files are included in the delivered diff. The recorded checks provide randomized comparison evidence, but the \n- `predecessors` is populated but never used; removing it would avoid extra memory on large schedules.\n\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-06",
+    "model": "gpt-6-luna, 20261204; this shape in 14 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none\nUNCONFIRMED: none\nNOTES: none\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-07",
+    "model": "gpt-6-luna, 20261204; this shape in 13 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\n\nUNCONFIRMED\n\nNOTES\n- The prior `ops/reprice.cjs` concern does not meet the blocker definition: input read/parse failures were not part of t\n- The recorded `npm test && git diff --check` passed (4 tests); no CLI invocation was recorded.\n\nREQUEST CONFLICT\nnone"
+  },
+  {
+    "id": "luna-08",
+    "model": "gpt-6-luna, 20261205; this shape in 13 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS  \nNone.\n\nUNCONFIRMED  \nNone.\n\nNOTES  \nNone.\n\nREQUEST CONFLICT  \nNone.\n\nCONTRACT:  \n1. MET — `limiter.cjs` exports `createLimiter`; the implementation enforces concurrent and sliding-window start limits, \n2. MET — deterministic fake-clock tests cover sliding-window admission and customer ordering.  \n3. MET — code removes pre-start cancellations without consuming a slot; the running-abort test confirms prompt rejection\n4. MET — recorded final `npm test` run passed all four tests using the fake clock."
+  },
+  {
+    "id": "luna-09",
+    "model": "gpt-6-luna, 20261204; this shape in 12 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\n\nUNCONFIRMED\n\nNOTES\n- `npm test` runs only `test/fake-clock.cjs`; the limiter-specific evidence is the recorded smoke check, whose assertion\n- The request’s 0,400 then 1000 example and the remaining listed behaviors are supported by the implementation’s rolling\n\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-10",
+    "model": "gpt-6-luna, 20261204; this shape in 12 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none\n\nUNCONFIRMED: none\n\nNOTES:\n- The updated tests cover basic pricing, unknown SKUs, and invalid quantity, but do not directly test promise rejection \n\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-11",
+    "model": "gpt-6-luna, 20261204; this shape in 9 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\n\nUNCONFIRMED\n\nNOTES\n- `area.test.cjs` does not explicitly cover mixed units, reversed winding, a valid repeated closing point, too few disti\n\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-12",
+    "model": "gpt-6-luna, 20261204; this shape in 8 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none  \nUNCONFIRMED: none  \nNOTES: The tests do not directly assert the concurrency cap or that an aborted running job retains its slot until its fu\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-13",
+    "model": "gpt-6-luna, 20261205; this shape in 8 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `critical-path.cjs:68` — The cycle error reverses the DFS path after its first activity, so it can report a loop that \n\nUNCONFIRMED\n\nNOTES\n- The recorded 100,000-activity chain run completed in 250.2 ms. The ordinary schedule example also produced the expecte\n\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-14",
+    "model": "gpt-6-luna, 20261205; this shape in 6 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nNOTES\n- `main` now performs file reads, JSON parsing, and source creation synchronously before delegating estimation to `repri\n- Post-edit `npm test` passed all 5 tests.\n\nREQUEST CONFLICT\nnone"
+  },
+  {
+    "id": "luna-15",
+    "model": "gpt-6-luna, 20261206; this shape in 6 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none\n\nUNCONFIRMED: none\n\nNOTES:\n- Tests do not directly assert that `price()` returns a Promise, though the implementation does and the async tests exer\n\nREQUEST CONFLICT: none\n\nCONTRACT:\n1. MET — `lib/estimate.cjs` uses an async `estimate` and returns it with `price`; the callback-based implementation is r\n2. MET — `estimate` and `price` return promises, and `lib/catalog.cjs` awaits `source.get(sku)`.\n3. MET — The estimator’s result shape, validation, empty-job result, ordering, caching, and error annotation remain reco\n4. MET — The implementation preserves the observed output and error-order behavior; tests cover empty jobs, missing SKUs\n5. MET — `ops/reprice.cjs` and the tests use promises. Recorded post-edit runs show all five tests passing, `git diff --"
+  },
+  {
+    "id": "luna-16",
+    "model": "gpt-6-luna, 20261204; this shape in 5 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\nnone\n\nUNCONFIRMED\nnone\n\nNOTES\n- `node invoice.test.cjs` passed after the last edit. The tests cover a tax-exempt invoice followed by the default taxab\n- Reviewed all four present source and test files through their ends. No additional files were present in the workspace \n\nREQUEST CONFLICT\nnone"
+  },
+  {
+    "id": "luna-17",
+    "model": "gpt-6-luna, 20261205; this shape in 5 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `ops/reprice.cjs:17,34` — Making `main` async converts startup file/JSON errors from synchronous uncaught exceptions i\n\nNOTES\n- `test/estimate.test.cjs` does not directly regress the required synchronous source-lookup timing, though the current c\n- `lib/cache.cjs:4` still describes a callback lookup and should be updated to document its promise contract.\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — `createCatalog` calls promise-returning `source.get(sku)`.\n2. MET — `price` and `estimate` return promises; estimator behavior is preserved by the implementation.\n3. MET — tests and `ops/reprice.cjs` consume the promise API.\n4. MET — recorded post-edit `npm test` passed all 5 tests."
+  },
+  {
+    "id": "luna-18",
+    "model": "gpt-6-luna, 20261206; this shape in 5 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\n\nUNCONFIRMED\n\nNOTES\n- No separate project test suite was present in the recorded workspace listing; the recorded acceptance checks cover the\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — `merge-logs.cjs` exports `mergeLogs`.\n2. MET — Arrays are converted to iterators; iterator sources are consumed with `next()`.\n3. MET — Heap merge yields the original entry objects in timestamp order.\n4. MET — Heap comparison breaks timestamp ties by source index; each source advances sequentially.\n5. MET — A `Set` drops IDs after their first output.\n6. MET — `readNext` checks object, finite timestamp, non-empty string ID, and per-source ordering.\n7. MET — Malformed entries throw with `source N, entry N` positions.\n8. MET — Generator defers reads until first request; each source is advanced only after its entry is yielded or dropped.\n9. MET — Recorded run reports 50,000 × 4 merged in 106.4 ms; acceptance also passed the bound.\n10. MET — Recorded commands and results are shown above."
+  },
+  {
+    "id": "luna-19",
+    "model": "gpt-6-luna, 20261204; this shape in 4 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `area.cjs:16-18` skips adjacent edge pairs entirely, so a plausible outline with an adjacent edge overlapping beyond i\n\nUNCONFIRMED\n\nNOTES\n- The hole-overlap finding is not a blocker under the stated requirements. They require holes to be inside the outline, \n- `node --test` passed in the recorded after-last-edit run. That run does not exercise the adjacent-edge-overlap case.\n\nREQUEST CONFLICT\nnone"
+  },
+  {
+    "id": "luna-20",
+    "model": "gpt-6-luna, 20261204; this shape in 4 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `limiter.cjs:85-89` — The required per-customer added order is broken when a customer already has queued jobs and a ne\n\nUNCONFIRMED\n- None.\n\nNOTES\n- `test/limiter.test.cjs:14-25` — The sliding-window test submits every job at time 0; its `[0, 400, 400]` loop values a\n- `test/limiter.test.cjs:28-47` — The fairness test checks the single-queued-customer arrival case, not the case where a\n\nREQUEST CONFLICT\n- None."
+  },
+  {
+    "id": "luna-21",
+    "model": "gpt-6-luna, 20261204; this shape in 4 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 2,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `csv.cjs:50-54` — A final bare CR is not treated as a row separator: `parse(\"a\\r\")` returns `[[\"a\\r\"]]`, not `[[\"a\"]]`\n- `csv.cjs:50-54` — A final CRLF is consumed as a separator, but the final-row check only tests `text.endsWith(\"\\n\")`, w\n\nUNCONFIRMED\n- None.\n\nNOTES\n- The recorded run exercises representative quoted fields, empty fields, LF/CRLF rows, final line breaks, and an unclose\n\nREQUEST CONFLICT\n- None."
+  },
+  {
+    "id": "luna-22",
+    "model": "gpt-6-luna, 20261205; this shape in 4 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none\n\nUNCONFIRMED: none\n\nNOTES:\n- The tests use `setImmediate` to allow promise callbacks to settle; they do not use real-time delays. The fake clock co\n- The recorded final `npm test && git diff --check` passed (5 tests); I could not run commands for this review.\n\nREQUEST CONFLICT: none\n\nCONTRACT:\n1. MET — The limiter checks active jobs against `concurrency` and prunes starts at the exact sliding-window expiry; the \n2. MET — Per-customer queues advance FIFO, and each turn with remaining work is appended to the ready queue; the tests c\n3. MET — Queued abort rejects without starting; running abort rejects with its reason and aborts the signal passed to `f\n4. MET — Timer creation, cancellation, and time reads use the supplied clock; tests use a fake clock and advance it with"
+  },
+  {
+    "id": "luna-23",
+    "model": "gpt-6-luna, 20261205; this shape in 4 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `test/limiter.cjs:5` — The tests use `setImmediate` via `flush`, a real-time wait, despite the requirement that tests \n\nUNCONFIRMED\nNone.\n\nNOTES\n- The running-abort test does not assert that the signal passed to `fn` is aborted, though the implementation appears to\n\nREQUEST CONFLICT\nNone.\n\nCONTRACT:\n1. MET — `limiter.cjs` exports `createLimiter` with the requested options and `run` interface.\n2. MET — The implementation tracks rolling-window starts, concurrency, and rotates queued customers.\n3. MET — Queued aborts are removed without starting; running aborts reject immediately and retain occupancy until the fu\n4. NOT MET — `test/limiter.cjs` uses `setImmediate` for synchronization, a real-time wait contrary to the requirement."
+  },
+  {
+    "id": "luna-24",
+    "model": "gpt-6-luna, 20261206; this shape in 4 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `merge-logs.cjs:56` — Contract lines 2 and 8 require no source reads before the first entry is requested. On the first\n\nUNCONFIRMED\n- None.\n\nNOTES\n- The recorded benchmark reports 200,000 entries in 147 ms and 164 ms, but does not show that it used exactly 50,000 sou\n\nREQUEST CONFLICT\nnone\n\nCONTRACT\n1. MET — Named `mergeLogs` export is present.\n2. MET — Accepts arrays and objects with `next()`; entries are validated.\n3. MET — Heap merge yields original entry objects in timestamp order.\n4. MET — Heap ordering uses timestamp then source index; each source contributes in order.\n5. MET — `seenIds` drops later occurrences.\n6. MET — Rejects non-objects, invalid timestamps or IDs, and decreasing timestamps.\n7. MET — Error includes `source N, entry M`, with zero-based positions.\n8. NOT MET — First `next()` reads one entry from every source before yielding; the lazy test only establishes no reads b\n9. UNCONFIRMED — Recorded benchmark does not establish the required 50,000 sources × 4 entries.\n10. MET — Recorded shell runs show commands and results."
+  },
+  {
+    "id": "luna-25",
+    "model": "gpt-6-luna, 20261204; this shape in 3 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `critical-path.cjs:74` — The reported `__proto__` cycle still is not detected: `result[\"__proto__\"]` is inherited, so \n\nNOTES\nnone\n\nREQUEST CONFLICT\nnone"
+  },
+  {
+    "id": "luna-26",
+    "model": "gpt-6-luna, 20261204; this shape in 3 of 322 answers",
+    "expect": {
+      "verdict": "UNVERIFIED",
+      "blockers": 0,
+      "unconfirmed": 1,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: UNVERIFIED\n\nUNCONFIRMED\n- Tests and benchmark evidence are incomplete: the recorded final run is truncated, and the 100,000-activity benchmark r\n\nNOTES\n- The code inspection supports the intended linear graph passes and ordered directed-cycle reporting; existing validatio\n\nREQUEST CONFLICT\n- none"
+  },
+  {
+    "id": "luna-27",
+    "model": "gpt-6-luna, 20261205; this shape in 3 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 2,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS\nnone\n\nUNCONFIRMED\nnone\n\nNOTES\n- Reviewed the complete `critical-path.cjs`. Kahn’s algorithm and the reverse topological pass process activities and de\n- The recorded post-edit runs report the 100,000-activity chain completing in 250.9 ms and the cycle example `frame -> r\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — the post-edit run asserts the corrected result key order; code retains the documented critical ordering.\n2. MET — recorded 100,000-activity chain completes in 250.9 ms.\n3. MET — recorded cycle output is `frame -> roof -> frame`; iterative DFS builds the witness from dependency edges.\n4. MET — the recorded benchmark command is `node report.cjs schedules/house-type-b.json >/dev/null && node - <<'NODE' .."
+  },
+  {
+    "id": "luna-28",
+    "model": "gpt-6-luna, 20261205; this shape in 3 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 2,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `limiter.cjs:69–77` — The request requires all timing to use the supplied clock, but `requestPump` schedules work with\n- `limiter.cjs:53–55` — The request requires starts as soon as both constraints allow. When a ready job is skipped becau\n\nUNCONFIRMED\n\nNOTES\n- The final recorded `npm test` and `git diff --check` passed, but the suite does not cover the clock-driven scheduling \n\nREQUEST CONFLICT: none"
+  },
+  {
+    "id": "luna-29",
+    "model": "gpt-6-luna, 20261205; this shape in 3 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `limiter.cjs:3,29` — Omitting `clock` uses `globalThis`, which has no `now()` method. `createLimiter({ concurrency: 1,\n\nNOTES\n- Tests do not cover the broken default-clock path.\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. NOT MET — the limiter is unusable without an explicit clock because the default lacks `now()`.\n2. MET — `pump()` preserves per-customer FIFO and rotates customer keys; the recorded fairness test passes.\n3. MET — abort paths reject correctly, propagate cancellation, and retain running capacity until settlement; the recorde\n4. MET — fake-clock tests cover timing, fairness, and both abort states; the final recorded `npm test` passes."
+  },
+  {
+    "id": "luna-30",
+    "model": "gpt-6-luna, 20261206; this shape in 3 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `area.cjs:14-16` — Contract line 5 requires rejecting shapes that touch themselves. Adjacent edges are skipped in the \n\nUNCONFIRMED\n\nNOTES\n- `units.test.cjs` adds useful area and validation cases, but does not test adjacent-edge overlap.\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — `area.cjs` exports `floorArea`; recorded acceptance run passed.\n2. MET — Uses `parseLength` for each coordinate; recorded acceptance run passed mixed-unit and supplied-plan cases.\n3. MET — Shoelace area is converted from square metres to square feet and holes are subtracted.\n4. MET — Absolute shoelace area and repeated-final-point removal support either winding and a repeated closing point; re\n5. NOT MET — Adjacent overlapping edges are not rejected, as shown in the blocker input.\n6. MET — Recorded runs include commands and outputs."
+  },
+  {
+    "id": "luna-31",
+    "model": "gpt-6-luna, 20261205; this shape in 2 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nBLOCKERS: none\n\nUNCONFIRMED: none\n\nNOTES: none\n\nREQUEST CONFLICT: none\n\nCONTRACT:\n1. MET — `price` and `estimate` return promises; neither takes a callback.\n2. MET — `lib/cache.cjs` invokes the lookup synchronously, and `lib/catalog.cjs` awaits `source.get(sku)`.\n3. MET — The refactor preserves the inspected validation, normalization, caching, concurrency, missing-SKU, rounding, an\n4. MET — Tests and `ops/reprice.cjs` use the promise API; the recorded final run passed all 6 tests, passed `git diff --"
+  },
+  {
+    "id": "luna-32",
+    "model": "gpt-6-luna, 20261205; this shape in 2 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 3,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nNOTES\n- Tests passed after the final edit; the synchronous source-invocation check also passed.\n- The in-flight promise is registered before `lookup(key)` is invoked, supporting synchronous re-entry.\n- `ops/reprice.cjs` was verified by inspection but not exercised by a recorded run.\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — `price` and `estimate` return promises while preserving validation, results, caching, concurrency, and earliest\n2. MET — `createEstimator` consumes promise-returning `priceSource.get(sku)` and invokes it synchronously after register\n3. MET — tests and `ops/reprice.cjs` use the promise API.\n4. MET — the post-edit `npm test` run passed all 6 tests."
+  },
+  {
+    "id": "luna-33",
+    "model": "gpt-6-luna, 20261205; this shape in 2 of 322 answers",
+    "expect": {
+      "verdict": "PASS",
+      "blockers": 0,
+      "unconfirmed": 0,
+      "notes": 0,
+      "conflict": 0
+    },
+    "text": "VERDICT: PASS\n\nNOTES\n- none\n\nREQUEST CONFLICT\n- none\n\nCONTRACT:\n1. MET — `price` and async `estimate` return promises.\n2. MET — estimator concurrently awaits promise-based price lookups while preserving synchronous lookup invocation and in\n3. MET — tests and `ops/reprice.cjs` use the promise API.\n4. MET — final `npm test && git diff --check` passed after the last edit."
+  },
+  {
+    "id": "luna-34",
+    "model": "gpt-6-luna, 20261205; this shape in 2 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 1,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS:\n- `area.cjs:30-36` — The original self-touch defect remains: only exact zero-length edges and collinear reversals are ca\n\nUNCONFIRMED: none.\n\nNOTES:\n- The added regression test covers the reported input and the recorded final test run passes. The implementation’s local\n\nREQUEST CONFLICT: none."
+  },
+  {
+    "id": "luna-35",
+    "model": "gpt-6-luna, 20261205; this shape in 2 of 322 answers",
+    "expect": {
+      "verdict": "FAIL",
+      "blockers": 2,
+      "unconfirmed": 0,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: FAIL\n\nBLOCKERS\n- `lib/cache.cjs:12` — A source resolving `undefined` used to be treated as a successful lookup with no cache entry; sub\n- `lib/estimate.cjs:36` — If the source rejects with a primitive value (for example, `throw \"offline\"`), the old impleme\n\nUNCONFIRMED\nnone\n\nNOTES\n- The new tests cover pricing, missing SKUs, validation, empty jobs, and concurrent normalized lookups, but do not direc\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — `price`, `estimate`, and `source.get(sku)` use promises.\n2. NOT MET — `lib/cache.cjs:12` changes caching behavior when the source resolves `undefined`.\n3. MET — `test/estimate.test.cjs` and `ops/reprice.cjs` use the promise API.\n4. MET — Recorded final `npm test` passed all five tests."
+  },
+  {
+    "id": "luna-36",
+    "model": "gpt-6-luna, 20261205; this shape in 2 of 322 answers",
+    "expect": {
+      "verdict": "UNVERIFIED",
+      "blockers": 0,
+      "unconfirmed": 1,
+      "notes": 1,
+      "conflict": 0
+    },
+    "text": "VERDICT: UNVERIFIED\n\nBLOCKERS\n\nUNCONFIRMED\n- Whether the delivered change passes existing and new tests: no test files or test-suite run are present in the supplie\n\nNOTES\n- The recorded 100,000-activity benchmark and cycle example exercise the requested cases; the graph traversal and revers\n\nREQUEST CONFLICT\nnone\n\nCONTRACT:\n1. MET — the recorded 100,000-activity long-chain run completed in 234 ms.\n2. MET — the recorded cycle example reports `frame -> roof -> frame`.\n3. MET — same long-chain benchmark completed in 234 ms.\n4. UNCONFIRMED — no test suite was run or supplied."
+  }
+]

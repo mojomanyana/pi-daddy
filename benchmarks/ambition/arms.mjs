@@ -57,6 +57,13 @@ export const STRONG_REVIEW_ARMS = [strongReview("standard"), strongReview("ambit
  *   standard-tests-strong  the same, with the planning call and the tests on the run's `--strong-model`
  *                          (PI_DADDY_PLANNER_MODEL); the session and the reviews stay on `--model`.
  *   ambitious-ledger       `standard-ledger`'s features in balanced Ambitious.
+ *   standard-guards        `standard-checks` without any review: `editcheck,brief,answer,nosignoff` and
+ *                          PI_DADDY_AUTO_REVIEW=0, so Standard asks for no sign-off and starts no automatic
+ *                          review. What is left is what pi-daddy does without a reviewer: the command time
+ *                          limit, the edit check, the brief and the answer shape. Measured against
+ *                          `standard-checks`, it shows what the review adds. Added 2026-12-08: on a local model
+ *                          no complete review asked for a change in 27 Standard sessions, and two of the three
+ *                          tasks Standard won over plain Pi were won by the command limit.
  *   standard-profile       PI_DADDY_FEATURES=profile: a decision model (the run's `--decision-model`,
  *                          PI_DADDY_PROFILE_MODEL) reads each request and each reply, and its reading is recorded
  *                          beside what the harness did. It steers nothing.
@@ -68,6 +75,7 @@ const switched = (baseId, suffix, label, env, against = baseId) => {
 const FIX = "fixfirst";
 const FIX_LABEL = "the sign-off hold says to fix reported blockers first";
 const CHECKS = `${FIX},editcheck,brief,answer`;
+const GUARDS = "editcheck,brief,answer,nosignoff";
 const LEDGER = `${CHECKS},ledger`;
 const TESTS = `${LEDGER},oracle,acceptance`;
 export const SWITCH_ARMS = [
@@ -79,6 +87,13 @@ export const SWITCH_ARMS = [
     "fix first, edit check, workspace brief, standard final answer",
     { PI_DADDY_FEATURES: CHECKS },
     "standard-fix",
+  ),
+  switched(
+    "standard",
+    "guards",
+    "edit check, workspace brief, standard final answer; no sign-off and no automatic review",
+    { PI_DADDY_FEATURES: GUARDS, PI_DADDY_AUTO_REVIEW: "0" },
+    "standard-checks",
   ),
   switched(
     "standard",
@@ -242,7 +257,7 @@ export function armEnvironment(arm, { ledgerPath }) {
  * a strong model was named. Naming one without a strong model, or naming a strong model that no selected arm
  * would use, is refused: either would run something other than what was asked for.
  */
-export function selectArms(ids, { strongModel = null, decisionModel = null } = {}) {
+export function selectArms(ids, { strongModel = null, decisionModel = null, withoutBase = false } = {}) {
   const available = (strongModel ? ALL_ARMS : ARMS).filter((arm) => !usesDecisionModel(arm) || decisionModel);
   if (!ids) return [...available];
   const unknown = ids.filter((id) => !ALL_ARMS.some((arm) => arm.id === id));
@@ -262,11 +277,13 @@ export function selectArms(ids, { strongModel = null, decisionModel = null } = {
     );
   }
   // A switch arm is read against its base arm; without that arm in the run its comparison would be silently absent.
+  // --without-base says the run leaves that comparison out on purpose (each arm is still set against --baseline):
+  // on a slow model the chain of base arms can double a run that asks about one arm.
   const alone = selected.filter((arm) => arm.against && !ids.includes(arm.against));
-  if (alone.length) {
+  if (alone.length && !withoutBase) {
     throw new Error(
       alone.map((arm) => `${arm.id} is measured against ${arm.against}`).join("; ") +
-        `: add ${[...new Set(alone.map((arm) => arm.against))].join(", ")} to --arms`,
+        `: add ${[...new Set(alone.map((arm) => arm.against))].join(", ")} to --arms, or give --without-base to run without that comparison`,
     );
   }
   if (strongModel && !needsStrong.length) {

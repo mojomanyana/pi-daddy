@@ -202,6 +202,47 @@ test("Standard arms sign-off by the delivered change: two files or sixty changed
   assert.equal(settleReviewedRequest(dirty, boundary), undefined, "a one-line change beside 160 lines of WIP");
 });
 
+// Breaks if: feature `nosignoff` stops switching the sign-off off, switches it off when it is not named (the default,
+// an empty list, `all`), or leaves the refusal of a worker's own review promising a sign-off that will not come. It
+// exists to measure the guards without the review (2026-12-08); it is no default.
+test("with nosignoff named, a delivered change owes no sign-off review; otherwise the rule stands", async (t) => {
+  const before = process.env.PI_DADDY_FEATURES;
+  t.after(() => {
+    if (before === undefined) delete process.env.PI_DADDY_FEATURES;
+    else process.env.PI_DADDY_FEATURES = before;
+  });
+  const large = async () => {
+    const { cwd } = await checkout();
+    const session = owner();
+    standardRequest(session, cwd);
+    await writeFile(join(cwd, "app.ts"), lines(80, "app") + lines(200, "added"));
+    await writeFile(join(cwd, "lib.ts"), lines(80, "lib") + "b\n");
+    return { cwd, session };
+  };
+  for (const named of ["nosignoff", "editcheck,brief,answer,nosignoff"]) {
+    process.env.PI_DADDY_FEATURES = named;
+    const off = await large();
+    assert.equal(settleReviewedRequest(off.session, boundary), undefined, `${named}: no hold`);
+    assert.equal(finalReviewHold(off.session, off.cwd), undefined);
+    assert.equal(finalReviewAssignment(off.session, "review", off.cwd), undefined, "and no review to assign");
+  }
+  for (const named of ["", "all", "editcheck,brief,answer,fixfirst"]) {
+    process.env.PI_DADDY_FEATURES = named;
+    const on = await large();
+    assert.equal(typeOf(settleReviewedRequest(on.session, boundary)), "pi-daddy-final-review", `"${named}": held`);
+  }
+  // A worker that starts its own review is told the truth in either case.
+  const plain = standardReviewRoundRefusal("delegate", 0);
+  const off = standardReviewRoundRefusal("delegate", 0, true);
+  assert.match(plain, /Daddy asks for one final sign-off review/);
+  assert.match(off, /the sign-off review is switched off in this session/);
+  assert.doesNotMatch(off, /Daddy asks|Daddy starts it/);
+  assert.match(off, /finish the work, run the covering tests and give your final reply/);
+  assert.doesNotMatch(standardReviewRoundRefusal("quick_review", 1, true), /Daddy asks|sign-off/);
+  assert.match(standardReviewRoundRefusal("quick_review", 1, true), /already had 1 review round/);
+  assert.equal(standardReviewRoundRefusal("delegate", 0, false), plain, "unchanged when the switch is not on");
+});
+
 // Breaks if signoffFollowsDelivery (extensions/final-review.ts) stops requiring what the rule relies on. Without a
 // start snapshot the delivery cannot be told from work that was already there (a dirty checkout would be held on a
 // question); without a `review` child the hold asks for a call that cannot run and the request ends BLOCKED.
