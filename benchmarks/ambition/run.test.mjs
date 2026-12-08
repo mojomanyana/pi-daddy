@@ -775,7 +775,18 @@ test("the profile arm's session names the decision model, no other arm's does, a
   );
   assert.equal(
     JSON.parse(
-      readFileSync(join((await runBenchmark(options(t, ["--tasks", "order-total", "--arms", "standard", "--reps", "1"]), nothingLive())).out, "run.json"), "utf8"),
+      readFileSync(
+        join(
+          (
+            await runBenchmark(
+              options(t, ["--tasks", "order-total", "--arms", "standard", "--reps", "1"]),
+              nothingLive(),
+            )
+          ).out,
+          "run.json",
+        ),
+        "utf8",
+      ),
     ).decisionModel,
     null,
   );
@@ -854,7 +865,10 @@ test("the decision model's credential follows the OAuth rules, and openrouter-di
     live("openrouter-direct/typesafe/jev-1.14", [], {}),
     /--decision-model openrouter-direct\/typesafe\/jev-1\.14 needs OPENROUTER_API_KEY in the environment/,
   );
-  await assert.rejects(live("openrouter-direct/typesafe/jev-1.14", [], { OPENROUTER_API_KEY: "" }), /needs OPENROUTER_API_KEY/);
+  await assert.rejects(
+    live("openrouter-direct/typesafe/jev-1.14", [], { OPENROUTER_API_KEY: "" }),
+    /needs OPENROUTER_API_KEY/,
+  );
   const router = {};
   await live("openrouter-direct/typesafe/jev-1.14", [], { OPENROUTER_API_KEY: "k", OTHER_API_KEY: "k" }, router);
   assert.deepEqual(router.standard.auth, { cheap: stored.cheap });
@@ -865,14 +879,34 @@ test("the decision model's credential follows the OAuth rules, and openrouter-di
   // Naming no arm that uses it asks nothing of the environment.
   const unused = {};
   await runBenchmark(
-    options(t, ["--live", "--tasks", "order-total", "--arms", "standard", "--reps", "1", "--model", "cheap/small", "--decision-model", "openrouter-direct/x/y"]),
+    options(t, [
+      "--live",
+      "--tasks",
+      "order-total",
+      "--arms",
+      "standard",
+      "--reps",
+      "1",
+      "--model",
+      "cheap/small",
+      "--decision-model",
+      "openrouter-direct/x/y",
+    ]),
     {
       ...nothingLive(),
       env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos },
       readOperatorAuth: () => stored,
       resolvePi: () => ({ cmd: process.execPath, prefix: ["-e", "0"] }),
       onPlan: (plan) => (unused.key = plan.env.OPENROUTER_API_KEY),
-      launch: async () => ({ exitCode: 0, signal: null, spawnError: null, timedOut: false, wallMs: 1, stderrTail: "", eventsTruncated: false }),
+      launch: async () => ({
+        exitCode: 0,
+        signal: null,
+        spawnError: null,
+        timedOut: false,
+        wallMs: 1,
+        stderrTail: "",
+        eventsTruncated: false,
+      }),
     },
   );
   assert.equal(unused.key, undefined);
@@ -893,7 +927,14 @@ test("a local model added in models.json runs with --link-models and no auth.jso
   const home = scratch(t, "ambition-operator-");
   const modelsPath = join(home, "models.json");
   const models = {
-    providers: { local: { baseUrl: "http://127.0.0.1:1234/v1", api: "openai-completions", apiKey: "$LOCAL_API_KEY", models: [{ id: "qwen-q8" }] } },
+    providers: {
+      local: {
+        baseUrl: "http://127.0.0.1:1234/v1",
+        api: "openai-completions",
+        apiKey: "$LOCAL_API_KEY",
+        models: [{ id: "qwen-q8" }],
+      },
+    },
   };
   writeFileSync(modelsPath, JSON.stringify(models));
   const seen = [];
@@ -948,11 +989,91 @@ test("a local model added in models.json runs with --link-models and no auth.jso
     assert.equal(existsSync(profile), true, "the scratch folder was kept");
     assert.equal(existsSync(join(profile, "models.json")), false, "the link is removed after the session");
   }
-  assert.equal(JSON.parse(readFileSync(modelsPath, "utf8")).providers.local.apiKey, "$LOCAL_API_KEY", "the operator's file is untouched");
+  assert.equal(
+    JSON.parse(readFileSync(modelsPath, "utf8")).providers.local.apiKey,
+    "$LOCAL_API_KEY",
+    "the operator's file is untouched",
+  );
   // Without the flag the run stops before any session, with the way out named.
   await assert.rejects(live([]), /No auth\.json found/);
   await assert.rejects(
     live([], { readOperatorAuth: () => ({ other: { type: "api_key", key: "x" } }) }),
     /Provider "local" not configured in auth\.json\. If it is a local or compatible endpoint.*--link-models/,
+  );
+});
+
+// Breaks if: a run stops recording which packages its ecosystem arms ran (the first run on a local model did not,
+// and its pi-daddy version had to be inferred from the date), the three-arm guards run needs the whole chain of
+// base arms again, or the guards arm's switches stop reaching its session.
+test("a live run records the packages under test, and the guards arm runs without its chain of base arms", async (t) => {
+  const repos = scratch(t, "ambition-repos-");
+  for (const sibling of [
+    "principal-pi-skills",
+    "pi-scout-research",
+    "bookie-pi-skills/packages/pi-extension",
+    "skill-harness/packages/skill-harness",
+  ])
+    mkdirSync(join(repos, sibling), { recursive: true });
+  writeFileSync(
+    join(repos, "principal-pi-skills", "package.json"),
+    JSON.stringify({ name: "principal-pi-skills", version: "9.9.9" }),
+  );
+  const seen = [];
+  const run = (arms, flags = []) =>
+    runBenchmark(
+      options(t, [
+        ...["--live", "--tasks", "order-total", "--arms", arms, "--reps", "1", "--baseline", "plain-pi"],
+        ...["--model", "p/m", ...flags],
+      ]),
+      {
+        ...nothingLive(),
+        env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos },
+        readOperatorAuth: () => ({ p: { type: "api_key", key: "k" } }),
+        resolvePi: () => ({ cmd: process.execPath, prefix: ["-e", "0"] }),
+        onPlan: (plan, cell) => seen.push({ arm: cell.arm.id, env: plan.env }),
+        launch: async () => ({
+          exitCode: 0,
+          signal: null,
+          spawnError: null,
+          timedOut: false,
+          wallMs: 1,
+          stderrTail: "",
+          eventsTruncated: false,
+        }),
+      },
+    );
+  await assert.rejects(
+    run("plain-pi,standard-guards"),
+    /standard-guards is measured against standard-checks.*--without-base/,
+  );
+  assert.equal(seen.length, 0, "nothing started");
+  // Two sessions a run: the stand-in for Pi answers nothing, and a live run stops after two such sessions in a row.
+  const result = await run("plain-pi,standard-guards", ["--without-base"]);
+  await run("plain-pi,standard-checks", ["--without-base"]);
+  assert.deepEqual(seen.map((session) => session.arm).sort(), [
+    "plain-pi",
+    "plain-pi",
+    "standard-checks",
+    "standard-guards",
+  ]);
+  const guards = seen.find((session) => session.arm === "standard-guards").env;
+  assert.equal(guards.PI_DADDY_FEATURES, "editcheck,brief,answer,nosignoff");
+  assert.equal(guards.PI_DADDY_AUTO_REVIEW, "0");
+  const shipped = seen.find((session) => session.arm === "standard-checks").env;
+  assert.equal(shipped.PI_DADDY_FEATURES, "fixfirst,editcheck,brief,answer");
+  assert.equal(shipped.PI_DADDY_AUTO_REVIEW, undefined);
+  const own = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "packages", "pi-daddy", "package.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(result.out, "run.json"), "utf8"));
+  assert.deepEqual(manifest.underTest.slice(0, 3), [
+    { name: "pi-daddy", version: own.version },
+    { name: "principal-pi-skills", version: "9.9.9" },
+    { name: "pi-scout-research", version: "unknown" },
+  ]);
+  const report = readFileSync(join(result.out, "report.md"), "utf8");
+  assert.match(
+    report,
+    new RegExp(
+      `Under test in the ecosystem arms: pi-daddy ${own.version.replaceAll(".", "\\.")}, principal-pi-skills 9\\.9\\.9`,
+    ),
   );
 });

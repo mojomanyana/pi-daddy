@@ -6,11 +6,27 @@
  * The default is a dry run with a scripted stand-in for Pi. `--live` runs real sessions. See README.md.
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ecosystemSettings, selectArms, sessionSeed, usesDecisionModel, usesStrongModel } from "./arms.mjs";
+import {
+  ecosystemSettings,
+  selectArms,
+  sessionSeed,
+  unknownArmFeatures,
+  usesDecisionModel,
+  usesStrongModel,
+} from "./arms.mjs";
 import { FAKE_SUBJECT, defaultBehaviour, fakeScript } from "./dry-run.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import {
@@ -24,6 +40,7 @@ import {
 import {
   ecosystemPackages,
   launchPlan,
+  packageVersions,
   profileSettings,
   operatorAccess,
   readOperatorAuth,
@@ -70,6 +87,17 @@ function prepareLive(options, arms, deps) {
           "checkouts, or pass --ecosystem released to use the packages Pi installed in your profile.",
       );
     }
+    // An arm that names a feature the pi-daddy under test does not know would run as another arm (arms.mjs).
+    const features = join(packages[0], "extensions", "features.ts");
+    const unknown = unknownArmFeatures(arms, existsSync(features) ? readFileSync(features, "utf8") : "");
+    if (unknown.length) {
+      const version = packageVersions([packages[0]])[0].version;
+      throw new Error(
+        `The pi-daddy under test (${version}, ${packages[0]}) does not know a feature an arm names: ` +
+          `${unknown.join("; ")}. It would ignore the name and the arm would run as another arm. Update pi-daddy, or ` +
+          "leave that arm out.",
+      );
+    }
   }
   const operator = operatorAccess(options, {
     readAuth: deps.readOperatorAuth,
@@ -97,6 +125,8 @@ function prepareLive(options, arms, deps) {
   if (version.status !== 0) throw new Error("The Pi CLI is unavailable: `pi --version` did not run");
   return {
     packages,
+    // What the ecosystem arms run: each package's own name and version, for the run record.
+    underTest: arms.some((arm) => arm.ecosystem) ? packageVersions(packages) : null,
     pi,
     piVersion: version.stdout.trim(),
     credential: selected.credential,
@@ -343,6 +373,8 @@ export async function runBenchmark(options, overrides = {}) {
     planned: plan.sessions,
     harness: { ...harnessVersion(), node: process.version, platform: process.platform },
     pi: live ? { version: prepared.piVersion } : null,
+    // The packages the ecosystem arms ran, by name and version; null in a dry run and in a run of plain Pi alone.
+    underTest: live ? (prepared.underTest ?? null) : null,
   });
   deps.log(`Results: ${out}`);
   // Each session's workspace, profile and seeded session file live here, apart from the results. The folder

@@ -28,10 +28,12 @@ import {
   reviewTimeoutOption,
   selectArms,
   sessionSeed,
+  unknownArmFeatures,
 } from "./arms.mjs";
 import {
   cleanChildEnv,
   ecosystemPackages,
+  packageVersions,
   launchPlan,
   piArguments,
   profileSettings,
@@ -728,6 +730,26 @@ test("the guards arm is Standard's shipped features without any review, and can 
   // An unknown arm is still refused, and the arms that need a second model still need it.
   assert.throws(() => selectArms(["plain-pi", "standard-guard"], { withoutBase: true }), /Unknown arm/);
   assert.throws(() => selectArms(["standard-tests-strong"], { withoutBase: true }), /--strong-model/);
+});
+
+// Breaks if: a run can start an arm whose features the pi-daddy under test does not know. That pi-daddy ignores the
+// name, the arm runs as another arm, and the report compares an arm with itself: `standard-guards` on a pi-daddy
+// older than 1.8.4 is Standard with its sign-off.
+test("an arm's features are checked against the feature list of the pi-daddy under test", () => {
+  const source = readFileSync(join(REPOSITORY_ROOT, "packages", "pi-daddy", "extensions", "features.ts"), "utf8");
+  assert.deepEqual(unknownArmFeatures(ALL_ARMS, source), [], "every arm names features this pi-daddy defines");
+  const older = source.replace(/\n  "nosignoff",/, "");
+  assert.notEqual(older, source);
+  assert.deepEqual(unknownArmFeatures(ALL_ARMS, older), ["standard-guards: nosignoff"]);
+  // A pi-daddy with no feature list knows none; an arm that names none is never refused.
+  const named = ALL_ARMS.filter((arm) => arm.env?.PI_DADDY_FEATURES).length;
+  assert.ok(unknownArmFeatures(ALL_ARMS, "").length >= named);
+  assert.deepEqual(unknownArmFeatures(ARMS, ""), []);
+  assert.deepEqual(unknownArmFeatures([{ id: "x", env: { PI_DADDY_FEATURES: "all, editcheck" } }], source), []);
+  assert.deepEqual(packageVersions([join(REPOSITORY_ROOT, "packages", "pi-daddy"), "/nowhere/pi-thing"])[1], {
+    name: "pi-thing",
+    version: "unknown",
+  });
 });
 
 // Breaks if the profile arm stops being Standard plus PI_DADDY_FEATURES=profile, is no longer paired against

@@ -134,6 +134,25 @@ export const SWITCH_ARMS = [
     decisionModel: true,
   },
 ];
+/**
+ * Features an arm names that the pi-daddy under test does not define, as `arm: feature` lines. pi-daddy ignores a
+ * name it does not know, so such an arm would run as another arm and say nothing: `standard-guards` on a pi-daddy
+ * older than 1.8.4 is Standard with its sign-off. `source` is that copy's own `extensions/features.ts`, which
+ * ships as source; without a feature list in it, every named feature is unknown.
+ */
+export function unknownArmFeatures(arms, source) {
+  const list = /export const FEATURES = \[([\s\S]*?)\]/.exec(String(source ?? ""));
+  const known = new Set([...(list?.[1] ?? "").matchAll(/"([a-z]+)"/g)].map((match) => match[1]));
+  known.add("all");
+  return arms.flatMap((arm) =>
+    String(arm.env?.PI_DADDY_FEATURES ?? "")
+      .split(",")
+      .map((name) => name.trim())
+      .filter((name) => name && !known.has(name))
+      .map((name) => `${arm.id}: ${name}`),
+  );
+}
+
 /** Whether an arm needs the run's `--strong-model`: for its reviews, or for its planning call and tests. */
 export const usesStrongModel = (arm) => Boolean(arm.strongReview || arm.strongPlanner);
 /** Whether an arm needs the run's `--decision-model`: the model its request profile asks. */

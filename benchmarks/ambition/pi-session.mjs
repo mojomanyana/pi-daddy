@@ -13,7 +13,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { armEnvironment } from "./arms.mjs";
 import { REPOSITORY_ROOT } from "./tasks.mjs";
 
@@ -109,7 +109,8 @@ export function writeProfile(dir, { settings, ecosystemSettings, credential, lin
   // --link-oauth: one auth file, the operator's own, so a token refresh inside a session updates it instead of
   // spending its refresh token in a copy. The link exposes every provider stored there to the session.
   if (linkAuth) symlinkSync(linkAuth, join(dir, "auth.json"));
-  else if (credential) writeFileSync(join(dir, "auth.json"), JSON.stringify(credential, null, 2) + "\n", { mode: 0o600 });
+  else if (credential)
+    writeFileSync(join(dir, "auth.json"), JSON.stringify(credential, null, 2) + "\n", { mode: 0o600 });
   writeFileSync(join(dir, "settings.json"), JSON.stringify(settings, null, 2) + "\n");
   if (ecosystemSettings) writeFileSync(join(dir, "ecosystem.json"), JSON.stringify(ecosystemSettings, null, 2) + "\n");
 }
@@ -128,7 +129,11 @@ export function readOperatorAuth(path = operatorAuthPath()) {
  * single-use refresh token, so a copy refreshed inside a disposable profile can leave the operator's real
  * profile holding a spent one.
  */
-export function selectProviderCredential(fullAuth, provider, { allowOauthCopy = false, linkOauth = false, source = "auth.json" } = {}) {
+export function selectProviderCredential(
+  fullAuth,
+  provider,
+  { allowOauthCopy = false, linkOauth = false, source = "auth.json" } = {},
+) {
   const stored = fullAuth && typeof fullAuth === "object" ? fullAuth[provider] : undefined;
   if (!stored) throw new Error(`Provider "${provider}" not configured in ${source}`);
   if (stored.type === "oauth" && !allowOauthCopy && !linkOauth) {
@@ -190,7 +195,8 @@ export function modelAccess(model, { auth, models = null, env = {}, allowOauthCo
   const added = addedProvider(models, provider);
   if (!auth?.[provider]) {
     if (added) return { credential: {}, keep: added.keep, models: true };
-    if (provider === LLAMA_PROVIDER && env.LLAMA_BASE_URL) return { credential: {}, keep: LLAMA_VARIABLES, models: false };
+    if (provider === LLAMA_PROVIDER && env.LLAMA_BASE_URL)
+      return { credential: {}, keep: LLAMA_VARIABLES, models: false };
     if (!models)
       throw new Error(
         `Provider "${provider}" not configured in auth.json. If it is a local or compatible endpoint from your ` +
@@ -205,7 +211,10 @@ export function modelAccess(model, { auth, models = null, env = {}, allowOauthCo
  * The operator's side of a live run, read once: how to reach each model, and which of the operator's own files
  * every disposable profile links to. A run on a local model alone needs no auth.json at all.
  */
-export function operatorAccess(options, { readAuth = readOperatorAuth, readModels = readOperatorModels, authPath, modelsPath, env = {} } = {}) {
+export function operatorAccess(
+  options,
+  { readAuth = readOperatorAuth, readModels = readOperatorModels, authPath, modelsPath, env = {} } = {},
+) {
   // --models-file names a models.json of the run's own (a machine with no Pi profile, or an endpoint the profile
   // does not hold) and is linked like the operator's.
   modelsPath = options.modelsFile ?? modelsPath;
@@ -248,6 +257,18 @@ export function operatorAccess(options, { readAuth = readOperatorAuth, readModel
  * with its four sibling checkouts (PI_ECOSYSTEM_REPOS, or the folder holding this repository), or the released
  * copies Pi installed under the operator's profile.
  */
+/** Name and version of each package folder, from its own package.json; "unknown" where that cannot be read. */
+export function packageVersions(paths) {
+  return paths.map((path) => {
+    try {
+      const { name, version } = JSON.parse(readFileSync(join(path, "package.json"), "utf8"));
+      return { name: String(name ?? basename(path)), version: String(version ?? "unknown") };
+    } catch {
+      return { name: basename(path), version: "unknown" };
+    }
+  });
+}
+
 export function ecosystemPackages(kind, { env = process.env, home = homedir(), repository = REPOSITORY_ROOT } = {}) {
   if (kind === "released") {
     const root = join(home, ".pi", "agent", "npm", "node_modules");
