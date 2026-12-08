@@ -1,5 +1,13 @@
 # Changelog — pi-daddy
 
+## 1.8.4 - 2026-12-08
+
+- A new switch, `nosignoff`, for measuring what Standard does without its sign-off review. While it is named (`PI_DADDY_FEATURES`, or Quality features in the dashboard), a delivered change in Standard owes no sign-off review, whatever its size; the command time limit, the edit check, the workspace brief and the answer shape stay as they are. Nothing independent then checks the work, so it is off unless named itself (`all` does not name it), it is no default and no recommendation. It exists because no run could ask what the review adds: on a local model Standard passed all 27 held-out sessions against 6 of 9 for plain Pi, no complete review asked for a change, and two of the three tasks were won by the command time limit.
+
+- Benchmark: `standard-guards` is Standard as it ships without any review, read against `standard-checks`. `--without-base` runs an arm without its chain of base arms (`--arms plain-pi,standard-checks,standard-guards --without-base` is 27 sessions on the held-out set where the chain made 45). A live run refuses an arm that names a feature the pi-daddy under test does not define, and records the name and version of every package under test; the report prints them.
+
+- Review answers are now checked against real ones. A corpus of 53 sign-off answers that models wrote in benchmark runs, each with how it is to be read, is replayed through the reader in the unit tests. The three releases before this one each changed the reader from a few hand-written cases, and 1.8.2 dropped two real passes; that corpus would have shown it. Nothing in how an answer is read changes in this release.
+
 ## 1.8.3 - 2026-12-08
 
 - A sign-off review that finds no blockers and then explains itself is a pass again. A review section ran to the next section heading, so a reviewer that wrote `BLOCKERS: none.` and went on, under no heading, with what it had traced or checked was read as a PASS that lists blockers, which is no verdict. The worker was asked for a second review, and when that one answered the same way the delivery settled BLOCKED after two reviews that passed it. In a 36-session run on a local model this dropped six of fourteen complete PASS reviews and blocked three correct deliveries. A section that opens by saying it is empty ("none", "n/a", "nothing", "no blockers", alone or with the reason after it) is now empty and ends there. A finding such as "None of the error paths release the slot" is still a blocker.
