@@ -1,5 +1,17 @@
 # Changelog — pi-daddy
 
+## 1.8.5 - 2026-12-10
+
+- Standard's sign-off works again in a repository with nothing tracked. Daddy pins the working copy as a request finds it, and that step failed under Git 2.45 and newer whenever no file was tracked yet: a new project, or a folder with one empty commit. The request then ran by an older rule with nothing said: a delivered change was not sent for sign-off unless the worker had started a review itself, and automatic reviews compared with the last commit. In four benchmark runs on one machine, none of 33 Standard sessions that started from an empty repository was asked for sign-off by its change, and 23 of them delivered two files or 60 lines or more. On a machine with an older Git nothing was wrong. Expect Standard to ask for a sign-off review in new projects where it did not before.
+
+- When the working copy still cannot be pinned inside a Git repository, the request's health line now says so and what it changed. A folder with no Git is not flagged.
+
+- A shell timeout named in milliseconds no longer switches the command time limit off. Pi counts a `bash` timeout in seconds; a hosted model named a value of 10,000 or more on 75 of its 275 shell calls, most often `120000` for two minutes, which Pi reads as 33 hours, and a call that names its own timeout is left alone. Two sessions lost their task to a test run that never returned. A named timeout of 10,000 or more is now read as milliseconds and replaced by that many seconds, and a command stopped at that limit is told so. Smaller values are left alone as before. `PI_DADDY_COMMAND_TIMEOUT=0` turns this off with the limit.
+
+- The `nosignoff` switch now holds where sign-off follows a review as well: a worker's own review no longer arms a sign-off in a Standard session that names the switch. In its first live run that happened in two of nine sessions.
+
+- Benchmark: a run records the machine's Git version and the report prints it with Node's. Results from machines with different Git versions were not comparable for the reason above, and no report said the machines differed.
+
 ## 1.8.4 - 2026-12-08
 
 - A new switch, `nosignoff`, for measuring what Standard does without its sign-off review. While it is named (`PI_DADDY_FEATURES`, or Quality features in the dashboard), a delivered change in Standard owes no sign-off review, whatever its size; the command time limit, the edit check, the workspace brief and the answer shape stay as they are. Nothing independent then checks the work, so it is off unless named itself (`all` does not name it), it is no default and no recommendation. It exists because no run could ask what the review adds: on a local model Standard passed all 27 held-out sessions against 6 of 9 for plain Pi, no complete review asked for a change, and two of the three tasks were won by the command time limit.
