@@ -640,6 +640,46 @@ test("a complete UNVERIFIED asks for evidence and adds one review; a PASS after 
   assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
 });
 
+// Breaks if feature `probes` (decision 2026-12-10) stops changing what the sign-off asks and what the evidence round
+// says, or starts to change either when it is not named: behaviour confirmed only by a run, a probe per behaviour
+// no run shows, run as written in the evidence round, and judged from its run by the review after it.
+test("with probes named, the review writes probes, the worker runs them as written, the next review judges the runs", async (t) => {
+  const saved = process.env.PI_DADDY_FEATURES;
+  t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
+  const probe =
+    '- "A null in any layer means remove that key" — run: node -e "console.log(JSON.stringify(require(\'./app\')))"' +
+    " — expect: {}";
+  const unverified = `VERDICT: UNVERIFIED\n\nBLOCKERS\nnone\n\nUNCONFIRMED\n${probe}\n\nNOTES\nnone`;
+  for (const named of ["", "fixfirst,editcheck,brief,answer", "probes", "fixfirst,editcheck,brief,answer,probes"]) {
+    process.env.PI_DADDY_FEATURES = named;
+    const on = named.split(",").includes("probes");
+    const { session, call } = await heldRequest();
+    const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
+    const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+    const hold = contentOf(settleReviewedRequest(session, boundary));
+    const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
+    const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+    const label = `"${named}"`;
+    // The complete review: how it answers and what a blocker is.
+    assert.equal(/Under UNCONFIRMED write one probe for each such behaviour/.test(first), on, label);
+    assert.equal(/reading the code confirms what is not behaviour/.test(first), on, label);
+    assert.equal(/an input the request covers: an input its words describe/.test(first), on, label);
+    assert.equal(/even if the request does not list that input/.test(first), !on, label);
+    // The evidence round: the probe comes back whole, to be run exactly as written.
+    assert.ok(hold.includes(probe), `${label}: the probe reaches the worker whole`);
+    assert.equal(
+      /Run each probe's command exactly as written, one at a time, and show its output/.test(hold),
+      on,
+      label,
+    );
+    assert.equal(/Run what shows these \(a test or a short script\) first/.test(hold), !on, label);
+    // The review after it: an output that differs from the expectation is a blocker.
+    assert.match(second, /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\]/);
+    assert.equal(/A probe whose output differs from its expectation is a blocker/.test(second), on, label);
+    assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed", label);
+  }
+});
+
 // Breaks if a second complete UNVERIFIED ends BLOCKED again, or settles without saying what was not confirmed, or
 // leaves an acceptance receipt. The decision: reviewed and unconfirmed is neither a pass nor a block.
 test("a second complete UNVERIFIED settles the delivery as reviewed and unconfirmed, not BLOCKED", async () => {

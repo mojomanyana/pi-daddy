@@ -2,6 +2,7 @@ import { registerProjectMemoryOwner } from "./project-memory-owner.ts";
 import { mcpIsRelevant, mcpPinSummary } from "./child-mcp-host.ts";
 import { registerWorkMode } from "./work-mode.ts";
 import { registerCommandLimit } from "./command-limit.ts";
+import { registerModelSilence } from "./model-silence.ts";
 import { registerQuality } from "./quality.ts";
 import { registerRequestProfile } from "./request-profile.ts";
 import { registerTournamentTools } from "./tournament.ts";
@@ -95,6 +96,8 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   session.currentThinking = typeof pi.getThinkingLevel === "function" ? () => pi.getThinkingLevel() : undefined;
   // First, so every later tool_call handler sees the arguments the command will run with.
   registerCommandLimit(pi);
+  // Before work mode and the quality features, whose settle handlers ask whether a stop it made is continuing.
+  registerModelSilence(pi, session);
   registerActivityTimeline(pi, session);
   // Once per instance, unlike the delegation tools, which session_start registers again (2026-11-17).
   registerChildUsageReport(pi, session);

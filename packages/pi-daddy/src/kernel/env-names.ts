@@ -63,6 +63,11 @@ export const ENV_PLANNER_MODEL = "PI_DADDY_PLANNER_MODEL";
  * 2026-12-07). Unset: 300. `0` or `off`: no limit.
  */
 export const ENV_COMMAND_TIMEOUT = "PI_DADDY_COMMAND_TIMEOUT";
+/**
+ * Seconds a model call may send nothing before Daddy stops it and asks again (extensions/model-silence.ts,
+ * 2026-12-10). Unset: 600. `0` or `off`: no limit.
+ */
+export const ENV_MODEL_SILENCE = "PI_DADDY_MODEL_SILENCE";
 /** `provider/model` of the decision model the request profile asks; unset: the classifier chosen in the dashboard. */
 export const ENV_PROFILE_MODEL = "PI_DADDY_PROFILE_MODEL";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";

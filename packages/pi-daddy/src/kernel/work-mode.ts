@@ -286,3 +286,14 @@ export function workModeGuidance(
   lines.push("Prove every requirement with actual test/command output; keep reporting concise.");
   return lines.join("\n");
 }
+
+/** Adds the guidance as one structured system-prompt section (preserves Pi 1.6 prompt-diff prefix caching). */
+export function injectWorkModeGuidance(systemPromptOptions: unknown, guidance: string): void {
+  const opts = systemPromptOptions as { forceSystemPrompt?: string; sections?: Record<string, string> } | undefined;
+  if (!opts) return;
+  if (opts.forceSystemPrompt !== undefined) {
+    opts.forceSystemPrompt += `\n\n<pi-daddy-work-mode>\n${guidance}\n</pi-daddy-work-mode>`;
+  } else {
+    opts.sections = { ...(opts.sections ?? {}), "pi-daddy-work-mode": guidance };
+  }
+}

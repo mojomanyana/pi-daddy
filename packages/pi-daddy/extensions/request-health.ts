@@ -16,6 +16,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ContractSummary } from "./request-contract.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
+import { MODEL_SILENCE_ENTRY } from "./model-silence.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
@@ -64,6 +65,8 @@ export interface RequestHealth {
   contract?: ContractSummary;
   /** The acceptance tests' last recorded run (extensions/quality.ts, 2026-12-06). */
   tests?: { ran: boolean; passed: number; failed: number; skipped: number };
+  /** Model calls Daddy stopped because they sent nothing for the limit (model-silence.ts, 2026-12-10). */
+  silenceStops?: number;
   flags: string[];
 }
 
@@ -163,6 +166,8 @@ export function requestHealth(
         if (data.purpose === "cold-review") health.reviews.cold++;
         add(data.usageUnavailable ? undefined : cost(data.usage));
       }
+    } else if (entry?.type === "custom" && entry.customType === MODEL_SILENCE_ENTRY) {
+      health.silenceStops = (health.silenceStops ?? 0) + 1;
     } else if (entry?.type === "custom" && entry.customType === REVIEW_UNAVAILABLE_ENTRY) {
       health.reviews.unavailable++;
     } else if (entry?.type === "custom" && entry.customType === ACCEPTANCE_ENTRY) {
@@ -200,6 +205,8 @@ export function requestHealth(
   if (contract && "notMet" in contract && contract.notMet)
     flags.push(`${plural(contract.notMet, "contract line")} not met`);
   if (snapshotFailed) flags.push(SNAPSHOT_FAILED_FLAG);
+  if (health.silenceStops)
+    flags.push(`Daddy stopped ${plural(health.silenceStops, "model call")} that sent nothing for the limit`);
   return health;
 }
 

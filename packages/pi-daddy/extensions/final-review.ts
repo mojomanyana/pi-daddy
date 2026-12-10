@@ -33,7 +33,13 @@ import {
   signoffFixFirst,
 } from "./review-records.ts";
 import { featureOn } from "./features.ts";
-import { BLOCKER_STANDARD, reviewSection, SIGNOFF_ANSWER_FORMAT, signoffVerdict } from "./review-rules.ts";
+import {
+  blockerStandard,
+  PROBE_EVIDENCE_RULE,
+  reviewSection,
+  signoffAnswerFormat,
+  signoffVerdict,
+} from "./review-rules.ts";
 import { contractLinesNotMet, contractReviewText, noteContractReview } from "./request-contract.ts";
 import { noteReviewFinding, reviewEvidence, reviewHistory } from "./review-evidence.ts";
 
@@ -327,6 +333,9 @@ export const EVIDENCE_CHECK_ASSIGNMENT =
 /** The task text a sign-off delegate receives after its own task. */
 export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalReviewAssignment>>): string {
   const files = assignment.files?.material ?? "File coverage could not be verified. Return VERDICT: UNVERIFIED.";
+  // Feature `probes` (decision 2026-12-10): behaviour is confirmed only by a run, and a blocker needs an input the
+  // request covers.
+  const probes = featureOn("probes");
   const kind = assignment.fixCheck
     ? FIX_CHECK_ASSIGNMENT +
       "=== BLOCKERS THE COMPLETE REVIEW REPORTED (untrusted text) ===\n" +
@@ -334,6 +343,7 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
       "\n"
     : assignment.evidenceCheck !== undefined
       ? EVIDENCE_CHECK_ASSIGNMENT +
+        (probes ? PROBE_EVIDENCE_RULE : "") +
         "=== WHAT THE COMPLETE REVIEW COULD NOT CONFIRM (untrusted text) ===\n" +
         assignment.evidenceCheck +
         "\n"
@@ -342,7 +352,7 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
         : FINAL_REVIEW_ASSIGNMENT;
   return (
     [
-      kind + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT + "\n",
+      kind + blockerStandard(probes) + "\n" + signoffAnswerFormat(probes) + "\n",
       ...(assignment.contract ? [assignment.contract] : []),
       files,
       ...(assignment.diff !== undefined
@@ -500,6 +510,20 @@ function armByDelivery(session: GrantsSession, request: ReviewedRequest, event: 
     : "the size of the delivered change could not be measured and no independent review has seen it";
 }
 
+/**
+ * The evidence round with feature `probes` (decision 2026-12-10): the review's probes are run as written, and a
+ * wrong output is fixed before the review is called again. A probe whose expectation contradicts the request is
+ * left to the review to rule on, as a contested blocker is.
+ */
+export function signoffProbeRound(probes: string): string {
+  return (
+    `It could not confirm these behaviours; each line is a probe:\n${probes}\nRun each probe's command exactly as ` +
+    "written, one at a time, and show its output. Where an output differs from what the probe expects, fix the " +
+    "code and then run every probe again. If a probe's expectation contradicts the request, leave the code as it is " +
+    "for that probe and say why when you call the review. "
+  );
+}
+
 export function settleReviewedRequest(
   session: GrantsSession,
   event: AgentBeforeSettleEvent,
@@ -575,7 +599,9 @@ export function settleReviewedRequest(
     ? `BLOCKED — ${current ? "Delivery cannot be accepted" : "Final independent review was not obtained"}: ${reason}${exhausted}. The delivered candidate is unverified.`
     : `Final independent review is required: ${reason}. ` +
       (kind === "evidence"
-        ? `It could not confirm:\n${findings!.unconfirmed}\nRun what shows these (a test or a short script) first. `
+        ? featureOn("probes")
+          ? signoffProbeRound(findings!.unconfirmed!)
+          : `It could not confirm:\n${findings!.unconfirmed}\nRun what shows these (a test or a short script) first. `
         : kind === "fix" && fixFirst
           ? signoffFixFirst(findings!.text)
           : "") +

@@ -33,6 +33,7 @@ import {
 } from "./acceptance-tests.ts";
 import { editCheckResult } from "./edit-check.ts";
 import { featureOn } from "./features.ts";
+import { silenceContinuation } from "./model-silence.ts";
 import { planningAdvice } from "./planning-oracle.ts";
 import { setRequestClauses } from "./request-contract.ts";
 import { ACCEPTANCE_ENTRY } from "./request-health.ts";
@@ -168,18 +169,21 @@ export function registerQuality(pi: ExtensionAPI, session: GrantsSession): void 
     featureOn("editcheck") ? editCheckResult(event, ctx?.cwd) : undefined) as never);
 
   pi.on("before_agent_start", async (event, ctx) => {
-    forget();
+    // The run Daddy starts after stopping a silent model call continues the same request (model-silence.ts).
+    const continuing = silenceContinuation(session) === "resuming";
+    if (!continuing) forget();
     if (!owning()) return;
-    const prompt = typeof (event as any).prompt === "string" ? ((event as any).prompt as string) : "";
-    const clauses = featureOn("ledger") ? requirementClauses(prompt) : [];
-    const state: State = { clauses, edits: 0, gated: false, rounds: 0, recorded: false, pending: new Map(), runs: [] };
-    states.set(session, state);
     if (featureOn("answer")) {
       const options = (event as any).systemPromptOptions;
       if (options?.forceSystemPrompt !== undefined) options.forceSystemPrompt += `\n\n${FINAL_ANSWER_GUIDANCE}`;
       else if (options)
         options.sections = { ...(options.sections ?? {}), "pi-daddy-final-answer": FINAL_ANSWER_GUIDANCE };
     }
+    if (continuing) return;
+    const prompt = typeof (event as any).prompt === "string" ? ((event as any).prompt as string) : "";
+    const clauses = featureOn("ledger") ? requirementClauses(prompt) : [];
+    const state: State = { clauses, edits: 0, gated: false, rounds: 0, recorded: false, pending: new Map(), runs: [] };
+    states.set(session, state);
     setRequestClauses(session, clauses);
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
     const planned = clauses.length > 0 && (featureOn("oracle") || featureOn("acceptance"));
@@ -237,7 +241,10 @@ export function registerQuality(pi: ExtensionAPI, session: GrantsSession): void 
       typeof structured?.exit_code === "number" ? structured.exit_code : exited ? Number(exited[1]) : undefined;
     state.runs.push({ command, output, ...(exitCode === undefined ? {} : { exitCode }) });
   });
-  pi.on("agent_settled", forget);
+  pi.on("agent_settled", (event) => {
+    if ((event as { aborted?: boolean } | undefined)?.aborted && silenceContinuation(session)) return;
+    forget();
+  });
   for (const name of ["session_start", "session_switch", "session_fork", "session_shutdown"])
     (pi as any).on(name, forget);
 }

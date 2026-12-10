@@ -1,5 +1,15 @@
 # Changelog — pi-daddy
 
+## 1.8.6 - 2026-12-10
+
+- A model call that sends nothing for 10 minutes is now stopped and asked again. In one benchmark session a model call never answered and the session waited until it was killed half an hour later; Pi's own 5-minute limit on the provider's stream did not reach that wait. Daddy watches each model call from the turn's start until its answer ends, stops one that has sent nothing for the limit, and starts a continuation that tells the model what happened. The continuation is the same request: the changes made before the stop, the sign-off review they owe and the health line carry across. At most two continuations a request; a third silent call ends the request with the reason. Time spent running a tool is not watched. `PI_DADDY_MODEL_SILENCE` sets the seconds; `0` or `off` turns it off.
+
+- The request's health line says when a model call was stopped for silence.
+
+- A new switch, `probes`, for measuring reviews that have each behaviour run before they pass it. In the last benchmark run the sign-off review changed no result in 17 reviewed sessions: it signed off all 4 wrong deliveries, each of which broke a plain sentence of its request that one input would show, and in 5 of its 8 FAIL answers asked for fixes to work that was already right, on inputs the request never mentioned. With `probes` named, a review confirms behaviour only by a run, writes a probe for each behaviour no run shows (the request's sentence, one command, the expected output) that the worker runs exactly as written before the next review, and counts a blocker only on an input the request covers. Off unless named; `all` names it. It is no default until a measurement says so.
+
+- Benchmark: `standard-probes` is Standard as it ships with `probes`, read against `standard-checks`.
+
 ## 1.8.5 - 2026-12-10
 
 - Standard's sign-off works again in a repository with nothing tracked. Daddy pins the working copy as a request finds it, and that step failed under Git 2.45 and newer whenever no file was tracked yet: a new project, or a folder with one empty commit. The request then ran by an older rule with nothing said: a delivered change was not sent for sign-off unless the worker had started a review itself, and automatic reviews compared with the last commit. In four benchmark runs on one machine, none of 33 Standard sessions that started from an empty repository was asked for sign-off by its change, and 23 of them delivered two files or 60 lines or more. On a machine with an older Git nothing was wrong. Expect Standard to ask for a sign-off review in new projects where it did not before.

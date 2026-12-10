@@ -34,6 +34,73 @@ export const BLOCKER_STANDARD = [
     "module. Note, not a blocker: a helper that formats a person's age is not checked against an age of 10**20.",
 ].join("\n");
 
+/**
+ * The definition of a blocker with feature `probes` (decision 2026-12-10). Rule 3 covers only inputs the request
+ * covers, and every blocker quotes what it breaks. What forced it: in the gpt-6-luna run of 2026-12-10, 5 of the 8
+ * sign-off reviews that answered FAIL did so on deliveries the task's verifier passed, each time on an input the
+ * request did not cover, and each cost a fix round and a second review; meanwhile the 4 deliveries that were wrong
+ * all broke a plain sentence of their request and all were signed off.
+ */
+export const PROBE_BLOCKER_STANDARD = [
+  "What counts as a blocker. A finding is a blocker only if it does one of these five things:",
+  "1. It breaks something the request states, including its examples.",
+  "2. It breaks existing behaviour that code, tests or callers rely on.",
+  "3. It gives a wrong result or crashes on an input the request covers: an input its words describe, one of its " +
+    "examples, or data in the project that the request names.",
+  "4. It risks security or data: it leaks a secret, lets untrusted input run commands or reach files it should " +
+    "not, or deletes or corrupts data.",
+  "5. It makes a change the request did not ask for and does not need: an edit to another file, a change to " +
+    "existing behaviour or output, or a clean-up outside the request's scope. Tests for the change and updates the " +
+    "change requires of its callers are within scope.",
+  "Give each blocker its source. For (1) and (3), quote the request's sentence word for word and give the concrete " +
+    "input and the wrong output; for (2), (4) and (5), give the file and line.",
+  "Everything else is a note, not a blocker: an input the request does not cover (a value of another kind than the " +
+    "request describes, an argument it says is given left out, a setting it never mentions pushed to an extreme), " +
+    "hardening, style, and tests the request did not ask for. Notes never fail a review.",
+  "If the request contradicts itself or the existing code, say so under REQUEST CONFLICT. A conflict is not a " +
+    "defect of the code and does not fail the review on its own.",
+  "Examples. Blocker (1): the request says temperatures are rounded to one decimal and toFahrenheit(21.05) " +
+    "returns 69.89. Blocker (2): the change renames the exported loadConfig to readConfig while scripts/deploy.js " +
+    "still calls loadConfig. Blocker (3): the request says the function cleans up addresses typed into the sign-up " +
+    'form, and normalizeEmail(" Ann@Example.com ") keeps the spaces. Blocker (5): asked to add a CSV export, the ' +
+    "change also renames variables across the billing module. Note, not a blocker: a function the request says " +
+    "takes a list of names is not checked against being called with a number.",
+].join("\n");
+
+/**
+ * How a sign-off review answers with feature `probes` (decision 2026-12-10): reading confirms no behaviour; a
+ * behaviour no run in the evidence shows becomes a probe for the worker to run. The 4 wrong deliveries of the
+ * 2026-12-10 run were each exposed by one input taken from a sentence of their request, and the reviewer, which
+ * cannot run anything, passed all 4 by reading the code and the worker's own thin runs.
+ */
+export const PROBE_SIGNOFF_ANSWER_FORMAT = [
+  "Answer with one of these first lines, exactly:",
+  "VERDICT: PASS when you found no blocker and every behaviour the request asks for is confirmed. A behaviour is " +
+    "confirmed only by a run in the evidence that exercises it with a concrete input and shows the output the " +
+    "request requires; reading the code confirms what is not behaviour (a file exists, a name is exported, nothing " +
+    "else was changed), never what the code does. A run confirms only the inputs it ran.",
+  "VERDICT: FAIL when you found at least one blocker, by reading the code or from a run in the evidence.",
+  "VERDICT: UNVERIFIED when you found no blocker but a behaviour the request asks for is not confirmed by a run.",
+  "Under UNCONFIRMED write one probe for each such behaviour, one line each, in this form: " +
+    '- "the request\'s sentence, quoted" — run: one shell command that runs the delivered code on a concrete ' +
+    "input the request covers and prints the result — expect: the exact output the request requires. Take inputs " +
+    "and expected outputs from the request's own words and examples. The worker will run each probe exactly as " +
+    "written, so make each command complete and runnable from the checkout's top folder.",
+  "Then these sections: BLOCKERS (FAIL only, one line each with its source), UNCONFIRMED (UNVERIFIED only, the " +
+    "probes), NOTES (at most 5, one line each, or none), REQUEST CONFLICT (or none). A partial review cannot pass.",
+].join("\n");
+
+/** With feature `probes`, how a review that checks the probes' runs judges them (final-review.ts). */
+export const PROBE_EVIDENCE_RULE =
+  "The items below are probes. For each, find the run of its command in the evidence, the last one after the last " +
+  "change to the code. A probe whose output differs from its expectation is a blocker: quote the probe and the " +
+  "output. A probe the worker contested is judged by the definition of a blocker against the request. A probe " +
+  "with no recorded run stays unconfirmed.\n";
+
+/** The blocker definition and the sign-off answer form, with or without feature `probes`. */
+export const blockerStandard = (probes: boolean) => (probes ? PROBE_BLOCKER_STANDARD : BLOCKER_STANDARD);
+export const signoffAnswerFormat = (probes: boolean) => (probes ? PROBE_SIGNOFF_ANSWER_FORMAT : SIGNOFF_ANSWER_FORMAT);
+
 /** How the cold review answers: PASS or FAIL, then its sections. */
 export const COLD_REVIEW_ANSWER_FORMAT = [
   "Answer in this form. The first line is exactly VERDICT: PASS or VERDICT: FAIL; FAIL only when there is at " +

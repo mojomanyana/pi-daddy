@@ -14,6 +14,8 @@
  *   profile     a decision model's reading of each request and reply, recorded and never acted on (request-profile.ts)
  *   fixfirst    the sign-off hold says to fix the blockers a review reported before the review is called again
  *   nosignoff   Standard asks for no sign-off review of the delivered change; everything else stays (final-review.ts)
+ *   probes      reviews confirm behaviour only by a run, write a probe for each behaviour no run shows, and count a
+ *               blocker only on an input the request covers (review-rules.ts, final-review.ts)
  */
 import { statSync } from "node:fs";
 import { ecosystemConfigPath, readEcosystemConfig, saveEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
@@ -29,6 +31,7 @@ export const FEATURES = [
   "profile",
   "fixfirst",
   "nosignoff",
+  "probes",
 ] as const;
 export type Feature = (typeof FEATURES)[number];
 
@@ -56,6 +59,7 @@ export const FEATURE_NOTES: Record<Feature, string> = {
   profile: "A decision model reads each request in shadow (sends it to that model's provider)",
   fixfirst: "After a FAIL sign-off, fix the blockers before the review is called again",
   nosignoff: "Standard asks for no sign-off review of a delivered change (faster; nothing independent checks the work)",
+  probes: "Reviews have each requirement run with a concrete input before they pass it (usually one more round)",
 };
 
 export type FeatureSource = "environment" | "settings" | "default";
