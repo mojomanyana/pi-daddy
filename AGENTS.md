@@ -219,6 +219,47 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-10 — The first probes run: one mark of three; the review is given the user's words and the probes' runs
+
+The gpt-6-luna run of pi-daddy 1.8.6 (72 sessions, held-out set, 36 pairs of `standard-checks` and
+`standard-probes`) against the marks of the entry below: (1) passed 33 against 31, met; (2) the sign-off approved 1
+of its 3 failed deliveries against 2 of 5, 33% where at most 20% was needed, missed; (3) reviewed sessions took
+155.5 s against 117.7 s, 1.32 times where 1.3 was the limit, missed. `probes` stays a named switch. Both extra
+passes were correct before any review ran, so they are not the review's.
+
+Every reviewed session of both arms was rebuilt as its first review saw it and as delivered (32 of 32 end states
+match the delivered files and reproduce the recorded verifier results). A review turned a failing delivery into a
+passing one in 1 of 16 `probes` sessions and 0 of 16 `standard-checks` sessions (and 0 of 17 in the guards run):
+the probe made the worker run the one case it had skipped, and its fix passed. FAIL on correct work fell from 5 of
+6 FAILs to 1 of 3. The extra round moved to UNVERIFIED instead: 11 of 16 first answers. The one wrong delivery
+signed off broke part of a sentence that neither the worker's runs nor the review's probe exercised.
+
+Two faults of the setup, not of the model, explain most of the UNVERIFIED rounds and the miss:
+
+- The review never saw the user's words. Without a `Done when:` list a sign-off review gets only the task the
+  worker writes, which summarises the request; every request sentence a review quoted in the run was the worker's
+  paraphrase, and the miss was in the part the paraphrase dropped. With `probes` named, every sign-off review is
+  now also given the request as the user typed it (`originalRequestSection`, `extensions/review-rules.ts`; at most
+  8,000 characters, the rest counted), and the blocker rule and the probe form quote it, not the summary. Work mode
+  passes the typed prompt to `beginReviewedRequest`.
+- The review could not see the probes' runs. The evidence showed the last 5 runs within 4,000 characters, each
+  command cut at 300; probe commands ran to 860 characters. Of 51 probes asked for, 20 were visible only cut and 18
+  not at all, and reviews asked again for probes the worker had already run (two correct deliveries ended
+  "reviewed, unconfirmed" that way). And the probe list itself was cut at 2,000 characters. With `probes` named,
+  the review after a probe round is shown a PROBE RUNS section first: for each probe, the last run whose command
+  contains the probe's command (spacing aside, a written `\n` read as a line break), command and output in full,
+  or that no run of it was recorded (`reviewEvidence`, `probeCommands`, `extensions/review-evidence.ts`); those
+  runs are not repeated among the last five. The list is kept to 8,000 characters. Fed the run's own sessions, the
+  new section shows a run in full for 36 of the 45 probes of a probe round, against 13 of 51 before; most of the
+  other 9 were run merged into one script, which the rule now lets a review accept when another run shows the same
+  input and the expected output.
+- One sentence added to the probe form: when a sentence covers several cases (every, any, each, either), a run of
+  one case confirms that case only.
+
+The same marks apply to the next run of `standard-probes` on this model class; the first run's result stands.
+Pinned by `test/review-probes.test.ts`, `test/final-review.test.ts` and `test-integration/pi-sdk/standard-signoff.it.ts`
+(the request reaches the review through Pi's real request path only with the switch).
+
 ### 2026-12-10 — Reviews that have behaviour run before they pass it: feature `probes`, under measurement
 
 The gpt-6-luna guards run on pi-daddy 1.8.5 (36 valid pairs; see the entry of 2026-12-10 on the three faults) kept
@@ -253,14 +294,14 @@ Feature `probes` (`extensions/features.ts`; off unless named; `all` names it):
 
 The benchmark's `standard-probes` arm is `standard-checks` with `probes`, read against `standard-checks`.
 
-Marks proposed, to be fixed before the first run is read: `probes` becomes Standard's default on a model class
+Marks, fixed when the first run started (2026-12-10; outcome in the entry above): `probes` becomes Standard's default on a model class
 when, over at least 27 paired sessions on the held-out set, (1) `standard-probes` passes no fewer sessions than
 `standard-checks`; (2) of each arm's failed deliveries, the share its sign-off approved is at most half of
 `standard-checks`' share, or neither arm approved a failed delivery; and (3) the mean wall time of the sessions
 that had a sign-off review is at most 1.3 times `standard-checks'`.
 
-Not established: any live session with the switch on; whether a model writes probes that are right more often
-than the reviews were.
+Not established when decided: any live session with the switch on; whether a model writes probes that are right
+more often than the reviews were.
 
 Pinned by `test/final-review.test.ts`, `test/review-probes.test.ts`, `test/feature-settings.test.ts` and the
 benchmark's `pi-session.test.mjs`.

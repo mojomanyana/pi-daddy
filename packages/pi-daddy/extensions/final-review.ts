@@ -35,13 +35,14 @@ import {
 import { featureOn } from "./features.ts";
 import {
   blockerStandard,
+  originalRequestSection,
   PROBE_EVIDENCE_RULE,
   reviewSection,
   signoffAnswerFormat,
   signoffVerdict,
 } from "./review-rules.ts";
 import { contractLinesNotMet, contractReviewText, noteContractReview } from "./request-contract.ts";
-import { noteReviewFinding, reviewEvidence, reviewHistory } from "./review-evidence.ts";
+import { noteReviewFinding, probeCommands, reviewEvidence, reviewHistory } from "./review-evidence.ts";
 
 const MAX_CONTINUATIONS = 3;
 /**
@@ -77,6 +78,8 @@ interface ReviewReceipt {
 }
 interface ReviewedRequest {
   cwd: string;
+  /** The user's request as typed; with feature `probes` every sign-off review is given it (decision 2026-12-10). */
+  prompt?: string;
   /** Working-copy tree the request started from (HEAD's tree when no snapshot could be taken). */
   base?: string;
   head?: string;
@@ -127,11 +130,13 @@ export function beginReviewedRequest(
   cwd: string,
   start: RequestSnapshot | undefined = requestSnapshot(session, cwd),
   standard = false,
+  prompt?: string,
 ): void {
   requests.delete(session);
   if (session.depth !== 0 || session.ownExecutionId) return;
   requests.set(session, {
     cwd: canonical(cwd) ?? cwd,
+    ...(prompt ? { prompt } : {}),
     base: start?.tree ?? reviewCandidateBase(cwd),
     head: reviewCandidateCommit(cwd),
     ...(start ? { start } : {}),
@@ -280,7 +285,9 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
     base = request.base;
     files = finalReviewFiles(request.cwd, base);
   }
-  const evidence = reviewEvidence(session);
+  // Feature `probes` (decision 2026-12-10, second): the user's own words, and the runs of the last review's probes.
+  const probes = featureOn("probes");
+  const evidence = reviewEvidence(session, probes && findings?.unconfirmed ? probeCommands(findings.unconfirmed) : []);
   const history = reviewHistory(session);
   const diff = files ? deliveryDiff(request.cwd, base) : undefined;
   // The request's contract (decision 2026-12-05): a complete review judges each line; a narrower check sees them.
@@ -294,6 +301,7 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
     ...(findings?.unconfirmed !== undefined ? { evidenceCheck: findings.unconfirmed } : {}),
     ...(findings && findings.text === undefined && findings.unconfirmed === undefined ? { changeCheck: true } : {}),
     preexisting: preexistingWorkNotice(request.start),
+    ...(probes && request.prompt ? { original: originalRequestSection(request.prompt) } : {}),
     ...(contract ? { contract } : {}),
     ...(evidence ? { evidence } : {}),
     ...(history ? { history } : {}),
@@ -353,6 +361,7 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
   return (
     [
       kind + blockerStandard(probes) + "\n" + signoffAnswerFormat(probes) + "\n",
+      ...(assignment.original ? [assignment.original] : []),
       ...(assignment.contract ? [assignment.contract] : []),
       files,
       ...(assignment.diff !== undefined
@@ -452,9 +461,10 @@ export function startIndependentReview(
         // No blocker, something unconfirmed (2026-12-04). The first such answer asks for a round to produce
         // evidence and adds one review for it; the next settles the candidate as reviewed and unconfirmed.
         const listed = reviewSection(answer, "UNCONFIRMED").join("\n");
+        // With feature `probes` the list is commands: kept whole up to 8,000 characters, where 2,000 cut probes off.
         const items = (listed || answer.split("\n").slice(1).join("\n").trim() || "(the reviewer named nothing)").slice(
           0,
-          2_000,
+          featureOn("probes") ? 8_000 : 2_000,
         );
         if (reviewed) request.findings = { base: reviewed, unconfirmed: items };
         if (request.evidenceRound) request.unconfirmedSettle = { candidate: start.identity, items };

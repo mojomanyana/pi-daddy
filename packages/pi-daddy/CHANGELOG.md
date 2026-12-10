@@ -1,5 +1,11 @@
 # Changelog — pi-daddy
 
+## 1.8.7 - 2026-12-10
+
+- With `probes` named, every sign-off review is given the user's request word for word, as ORIGINAL REQUEST, and quotes it in blockers and probes. Until now the review saw only the worker's own summary of the request: in the first probes run every sentence a review quoted was the worker's paraphrase, and the one wrong delivery signed off broke a part the paraphrase had dropped.
+- With `probes` named, the review after a probe round sees the last run of each probe in full, or that none was recorded. Before, it saw the last five runs with commands cut at 300 characters, so of 51 probes 20 were visible only cut and 18 not at all, and reviews asked again for probes already run. The probe list is no longer cut at 2,000 characters.
+- First probes run (gpt-6-luna, 72 sessions): one of the three pass marks met, so `probes` stays a switch. A review fixed a wrong delivery for the first time (1 of 16 sessions), and FAIL on correct work fell from 5 of 6 to 1 of 3.
+
 ## 1.8.6 - 2026-12-10
 
 - A model call that sends nothing for 10 minutes is now stopped and asked again. In one benchmark session a model call never answered and the session waited until it was killed half an hour later; Pi's own 5-minute limit on the provider's stream did not reach that wait. Daddy watches each model call from the turn's start until its answer ends, stops one that has sent nothing for the limit, and starts a continuation that tells the model what happened. The continuation is the same request: the changes made before the stop, the sign-off review they owe and the health line carry across. At most two continuations a request; a third silent call ends the request with the reason. Time spent running a tool is not watched. `PI_DADDY_MODEL_SILENCE` sets the seconds; `0` or `off` turns it off.

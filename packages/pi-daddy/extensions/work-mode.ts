@@ -429,7 +429,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       const active = (pi as any).getActiveTools;
       const callable = typeof active !== "function" || active().includes("delegate");
       const standard = Boolean(state && !state.inherited && selected?.mode === "standard" && callable);
-      if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard);
+      if (ctx?.cwd)
+        beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard, lastPrompt);
       // What this request runs, for both reviews; only the owning parent keeps a record (decision 2026-12-04).
       beginReviewEvidence(session);
       pendingRemarks = undefined;
