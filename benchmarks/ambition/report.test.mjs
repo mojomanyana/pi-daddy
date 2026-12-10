@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   buildReport,
+  machineNote,
   pairOutcomes,
   profileSummary,
   renderMarkdown,
@@ -854,4 +855,19 @@ test("a run that set the review time limit says so beside its model; another run
   assert.equal(unset.run.reviewTimeoutSec, null);
   assert.equal(reviewTimeoutNote(unset.run), "");
   assert.doesNotMatch(renderMarkdown(unset), /automatic cold review to/);
+});
+
+// Breaks if: a report stops naming the machine's Git and Node. On 2026-12-10 the same tasks got another review rule
+// from pi-daddy on a machine with a newer Git, and nothing in four reports said the machines differed.
+test("a run that recorded its Git names the machine beside the model; an older run says nothing", () => {
+  const data = (harness) => ({
+    manifest: { ...manifest([task("t1", "working")], ["standard", "ambitious"], 1), harness },
+    sessions: [session("t1", "standard", 1), session("t1", "ambitious", 1)],
+  });
+  const recorded = buildReport(data({ commit: "abc", dirty: false, node: "v26.7.0", platform: "linux", git: "2.52.0" }));
+  assert.equal(machineNote(recorded.run), " Machine: Node v26.7.0, Git 2.52.0.");
+  assert.match(renderMarkdown(recorded), /the same for every arm\. Machine: Node v26\.7\.0, Git 2\.52\.0\./);
+  const older = buildReport(data({ commit: "abc", dirty: false, node: "v24.14.0", platform: "linux" }));
+  assert.equal(machineNote(older.run), "");
+  assert.doesNotMatch(renderMarkdown(older), /Machine:/);
 });

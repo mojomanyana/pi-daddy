@@ -65,6 +65,13 @@ test("a command without a timeout is stopped at the default limit by real Pi, an
 
     const off = await run("off", { command: "sleep 2 && echo slept" });
     assert.match(off.said, /slept/);
+
+    // A timeout that can only be milliseconds (decision 2026-12-10): real Pi stops the command after ten seconds,
+    // not after ten thousand, and the worker is told how its number was read.
+    const millis = await run(undefined, { command: "sleep 40", timeout: 10000 });
+    assert.match(millis.said, /timed out after 10 seconds/);
+    assert.match(millis.said, /\[pi-daddy\] This command named a timeout of 10000\. Pi counts a timeout in seconds/);
+    assert.ok(millis.ms < 30_000, `stopped after ${millis.ms} ms, not after the command's 40 seconds`);
   } finally {
     for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
   }

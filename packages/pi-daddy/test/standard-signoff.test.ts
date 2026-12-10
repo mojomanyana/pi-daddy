@@ -231,6 +231,26 @@ test("with nosignoff named, a delivered change owes no sign-off review; otherwis
     const on = await large();
     assert.equal(typeOf(settleReviewedRequest(on.session, boundary)), "pi-daddy-final-review", `"${named}": held`);
   }
+  // Where sign-off cannot follow the delivery (here: no Git, so no start snapshot) a review that ran arms it. With
+  // the switch named, a Standard request owes none there either (2026-12-10): in the switch's first live run a
+  // worker's own quick_review armed a sign-off in two of nine sessions. Ambitious keeps its rule under the switch.
+  const unversioned = async (standard: boolean, by: "noted" | "started") => {
+    const bare = await tempDir("standard-signoff-off-");
+    const session = owner();
+    beginReviewedRequest(session, bare, beginRequestSnapshot(session, bare), standard);
+    assert.equal(signoffFollowsDelivery(session), false);
+    await writeFile(join(bare, "a.ts"), lines(80));
+    if (by === "noted") noteReviewRequest(session, "review", bare);
+    else startIndependentReview(session, "review", bare, ["tool:read"], "exec:worker-review");
+    return settleReviewedRequest(session, boundary);
+  };
+  for (const by of ["noted", "started"] as const) {
+    process.env.PI_DADDY_FEATURES = "editcheck,brief,answer,nosignoff";
+    assert.equal(await unversioned(true, by), undefined, `switch named, Standard, review ${by}: no hold`);
+    assert.ok(await unversioned(false, by), `switch named, not Standard, review ${by}: the rule stands`);
+    process.env.PI_DADDY_FEATURES = "editcheck,brief,answer";
+    assert.ok(await unversioned(true, by), `switch not named, Standard, review ${by}: the rule stands`);
+  }
   // A worker that starts its own review is told the truth in either case.
   const plain = standardReviewRoundRefusal("delegate", 0);
   const off = standardReviewRoundRefusal("delegate", 0, true);

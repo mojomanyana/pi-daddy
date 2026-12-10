@@ -66,6 +66,21 @@ export function harnessVersion() {
   }
 }
 
+/**
+ * The Git the sessions find on PATH, as `git --version` names it ("2.43.0"), or "unknown". Recorded because
+ * pi-daddy's behaviour has depended on it: under Git 2.45 and newer its request snapshot was lost in every
+ * repository with nothing tracked, which took the sign-off from the from-scratch tasks on one machine and not on
+ * another (2026-12-10).
+ */
+export function gitVersion(run) {
+  const git = run ?? ((args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+  try {
+    return /\bgit version (\S+)/.exec(git(["--version"]))?.[1] ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
 export function selectTasks(ids, tiers = null, tasks = loadTasks()) {
   const unknown = (ids ?? []).filter((id) => !tasks.some((task) => task.id === id));
   if (unknown.length)
@@ -371,7 +386,7 @@ export async function runBenchmark(options, overrides = {}) {
     tasksDigest: tasksDigest(tasks),
     arms: arms.map((arm) => arm.id),
     planned: plan.sessions,
-    harness: { ...harnessVersion(), node: process.version, platform: process.platform },
+    harness: { ...harnessVersion(), node: process.version, platform: process.platform, git: gitVersion() },
     pi: live ? { version: prepared.piVersion } : null,
     // The packages the ecosystem arms ran, by name and version; null in a dry run and in a run of plain Pi alone.
     underTest: live ? (prepared.underTest ?? null) : null,

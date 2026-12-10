@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
 import {
   DEFAULT_COMMAND_TIMEOUT_SEC,
+  MILLISECOND_TIMEOUT_FROM,
   commandLimitNote,
   commandTimeoutSec,
+  millisecondTimeoutNote,
   registerCommandLimit,
 } from "../extensions/command-limit.ts";
 
@@ -80,4 +82,45 @@ test("a command stopped at the default limit is told so once; any other result i
   pi.call("bash", { command: "false" }, "failed");
   assert.equal(pi.result("failed", "Command exited with code 1"), undefined);
   assert.equal(pi.result("never-seen", "Command timed out after 300 seconds"), undefined);
+});
+
+test("a named timeout that can only be milliseconds is read as milliseconds, and the worker is told when it bites", () => {
+  // Breaks if: a model that counts in milliseconds can again switch the limit off without meaning to. In the guards
+  // run of 2026-12-09 gpt-6-luna named 120000 on `npm test`; Pi took it for 33 hours and two sessions hung until
+  // the benchmark ended them. Also breaks if a limit named in seconds is touched, however long.
+  delete process.env.PI_DADDY_COMMAND_TIMEOUT;
+  const pi = wired();
+  assert.equal(MILLISECOND_TIMEOUT_FROM, 10_000);
+  // The values that model named, beside its 10, 30 and 120.
+  for (const [named, read] of [
+    [10000, 10],
+    [100000, 100],
+    [120000, 120],
+    [200000, 200],
+    ["120000", 120],
+    [10499, 10],
+  ])
+    assert.equal(pi.call("bash", { command: "npm test", timeout: named }).timeout, read, String(named));
+  assert.equal(pi.call("powershell", { command: "npm test", timeout: 120000 }).timeout, 120);
+  // Seconds are the caller's own choice, up to the last value below the threshold; so is anything that is no number.
+  for (const own of [1, 10, 120, 900, 1800, 3600, 9999, "soon"])
+    assert.equal(pi.call("bash", { command: "npm test", timeout: own }).timeout, own, String(own));
+  assert.deepEqual(pi.call("read", { path: "a.txt", timeout: 120000 }), { path: "a.txt", timeout: 120000 });
+
+  pi.call("bash", { command: "npm test", timeout: 120000 }, "ms");
+  const noted = pi.result("ms", "Command timed out after 120 seconds");
+  assert.equal(noted.content[1].text, "\n" + millisecondTimeoutNote(120000, 120));
+  assert.match(noted.content[1].text, /named a timeout of 120000\. Pi counts a timeout in seconds/);
+  assert.match(noted.content[1].text, /read as milliseconds and the command was stopped after 120 seconds/);
+  assert.doesNotMatch(noted.content[1].text, /named no timeout/);
+  assert.equal(pi.result("ms", "Command timed out after 120 seconds"), undefined, "once per call");
+  // A command that finished inside the limit, or failed for another reason, is told nothing.
+  pi.call("bash", { command: "npm test", timeout: 120000 }, "quick");
+  assert.equal(pi.result("quick", "ok", false), undefined);
+  pi.call("bash", { command: "false", timeout: 10000 }, "failed");
+  assert.equal(pi.result("failed", "Command exited with code 1"), undefined);
+
+  // With the limit switched off nothing is read or changed.
+  process.env.PI_DADDY_COMMAND_TIMEOUT = "off";
+  assert.equal(pi.call("bash", { command: "npm test", timeout: 120000 }).timeout, 120000);
 });
