@@ -236,6 +236,41 @@ test("Standard with nosignoff named: a two-file change settles with no hold, and
   }
 });
 
+// Breaks if, with feature `probes` named, the user's request stops reaching the sign-off review through Pi's real
+// request path (work-mode.ts passes the typed prompt to beginReviewedRequest; final-review.ts gives it to the review
+// as ORIGINAL REQUEST), or if it reaches the review without the switch. Decision 2026-12-10, second.
+test("Standard with probes named: the sign-off review is given the user's request word for word", async (t) => {
+  const before = process.env.PI_DADDY_FEATURES;
+  t.after(() => {
+    if (before === undefined) delete process.env.PI_DADDY_FEATURES;
+    else process.env.PI_DADDY_FEATURES = before;
+  });
+  const prompt = "Build floor area for rooms with negative widths clamped to zero";
+  for (const features of ["fixfirst,editcheck,brief,answer", "fixfirst,editcheck,brief,answer,probes"]) {
+    process.env.PI_DADDY_FEATURES = features;
+    const s = await standard((index, write) => {
+      if (index === 0) {
+        write("area.ts", AREA);
+        write("rooms.ts", ROOMS);
+        return textStep("Size: medium\nBuilt floor area across two files; tests pass.");
+      }
+      if (index === 1) return toolStep("delegate", review, "signoff-1");
+      return textStep("The sign-off review passed. Done.");
+    });
+    try {
+      await s.f.session.prompt(prompt);
+      assert.deepEqual(s.ran, ["signoff-1"], features);
+      const on = features.endsWith("probes");
+      assert.equal(s.assigned[0].includes(`=== ORIGINAL REQUEST (the user's words`), on, features);
+      assert.equal(s.assigned[0].includes(prompt), on, features);
+      assert.equal(s.last(), "pi-daddy-final-review-passed", features);
+      assert.equal(s.f.errors.length, 0, text(s.f.errors));
+    } finally {
+      await s.close();
+    }
+  }
+});
+
 // Breaks if the arming threshold drops below two files and 60 changed lines (the two constants in
 // src/kernel/work-mode.ts that armByDelivery compares with).
 test("Standard: a one-file small change settles with no hold and no review", async () => {

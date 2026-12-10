@@ -25,6 +25,7 @@ import {
   startIndependentReview,
 } from "../extensions/final-review.ts";
 import { SIGNOFF_BLOCKERS_SHOWN, signoffCallInstruction, signoffFixFirst } from "../extensions/review-records.ts";
+import { beginReviewEvidence, noteToolEnd, noteToolStart } from "../extensions/review-evidence.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import type { DelegationOutcome } from "../extensions/execute-child.ts";
 import { reviewCandidateBase } from "../extensions/review-candidate.ts";
@@ -438,10 +439,10 @@ const CONFLICT = 'Operation identity conflict with retained request: operation "
 const contentOf = (result: ReturnType<typeof settleReviewedRequest>) =>
   (result?.entries?.at(-1) as { content: string }).content;
 /** A held request whose two-file delivery awaits sign-off, and one sign-off call as the hooks and the tool make it. */
-async function heldRequest() {
+async function heldRequest(prompt?: string) {
   const cwd = await checkout(),
     session = owner();
-  beginReviewedRequest(session, cwd);
+  beginReviewedRequest(session, cwd, undefined, false, prompt);
   await writeFile(join(cwd, "app"), "delivered");
   await writeFile(join(cwd, "lib"), "library");
   noteReviewRequest(session, "review", cwd);
@@ -677,6 +678,52 @@ test("with probes named, the review writes probes, the worker runs them as writt
     assert.match(second, /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\]/);
     assert.equal(/A probe whose output differs from its expectation is a blocker/.test(second), on, label);
     assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed", label);
+  }
+});
+
+// Breaks if, with probes named, a sign-off review again judges only the worker's summary of the request, or the
+// review after a probe round cannot see the probes' runs or gets the probe list cut at 2,000 characters (decision
+// 2026-12-10, second). Without the switch none of it may change.
+test("with probes named, every sign-off sees the user's request word for word and the probes' runs in full", async (t) => {
+  const saved = process.env.PI_DADDY_FEATURES;
+  t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
+  const request = "Write app so that an empty list prints nothing at all.\nShow me what you ran.";
+  const command = (n: number) => `node -e "require('./app')([${n}]); ${"/* padding */ ".repeat(30)}"`;
+  const probes = [1, 2, 3, 4, 5].map(
+    (n) => `- "an empty list prints nothing at all" — run: \`${command(n)}\` — expect: ${n}`,
+  );
+  const unverified = `VERDICT: UNVERIFIED\n\nBLOCKERS\nnone\n\nUNCONFIRMED\n${probes.join("\n")}\n\nNOTES\nnone`;
+  assert.ok(probes.join("\n").length > 2_000, "the list is longer than the old cut");
+  for (const named of ["fixfirst,editcheck,brief,answer", "fixfirst,editcheck,brief,answer,probes"]) {
+    process.env.PI_DADDY_FEATURES = named;
+    const on = named.endsWith("probes");
+    const { session, call } = await heldRequest(request);
+    beginReviewEvidence(session);
+    const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
+    const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+    settleReviewedRequest(session, boundary);
+    // The worker runs the first four probes; the fifth never runs.
+    for (const n of [1, 2, 3, 4]) {
+      noteToolStart(session, `p${n}`, "bash", { command: command(n) });
+      noteToolEnd(session, `p${n}`, { content: [{ type: "text", text: String(n) }] }, false);
+    }
+    const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
+    const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+    const label = `"${named}"`;
+    for (const task of [first, second]) {
+      assert.equal(task.includes("=== ORIGINAL REQUEST (the user's words"), on, label);
+      assert.equal(task.includes(request), on, label);
+    }
+    assert.equal(second.includes(probes[4]), on, `${label}: the fifth probe, past 2,000 characters`);
+    assert.equal(second.includes("=== PROBE RUNS:"), on, label);
+    assert.equal(
+      second.includes(
+        `--- probe 4 · run 4 of 4 · no write or edit tool ran in this request · exit 0 ---\n$ ${command(4)}\n4`,
+      ),
+      on,
+      label,
+    );
+    assert.equal(second.includes("--- probe 5 · no recorded run of its command ---"), on, label);
   }
 });
 
