@@ -56,7 +56,6 @@ test("a real chain completes its admitted first child but OFF refuses the next s
           JSON.stringify({
             defaultProjectTrust: "always",
             enableAnalytics: false,
-            enableInstallTelemetry: false,
             compaction: { enabled: false },
             retry: { enabled: false },
             cacheWarming: "off",

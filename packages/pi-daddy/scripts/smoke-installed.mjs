@@ -18,7 +18,10 @@ const pkgDir = new URL("..", import.meta.url).pathname;
 const packageVersion = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).version;
 // Pi 1.4 pins its internal package family. Fresh Pi 1.0.4 installs have broad internal ranges;
 // the lockfile-backed integration tier still tests 1.0.4 separately.
-const smokePiVersion = "1.6.1";
+// The Pi the package is developed and tested against: its own devDependency, one place to change it.
+const smokePiVersion = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8")).devDependencies[
+  "@earendil-works/pi-coding-agent"
+];
 const work = mkdtempSync(join(tmpdir(), "grants-smoke-"));
 const managed = mkdtempSync(join(tmpdir(), "grants-managed-smoke-"));
 let completed = false;
@@ -90,7 +93,6 @@ ${managedInit.stderr}`);
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       packages: [managedPackage],
     }),
   );
@@ -284,7 +286,7 @@ ${managedInit.stderr}`);
     copyFileSync(join(pkgDir, "test-integration", "pi-sdk", fixture), join(work, fixture));
   mkdirSync(join(work, ".capture-agent"));
   writeFileSync(join(work, ".capture-agent", "settings.json"), JSON.stringify({
-    defaultProjectTrust:"always",enableAnalytics:false,enableInstallTelemetry:false,compaction:{enabled:false},retry:{enabled:false},cacheWarming:"off"
+    defaultProjectTrust:"always",enableAnalytics:false,compaction:{enabled:false},retry:{enabled:false},cacheWarming:"off"
   }));
   writeFileSync(join(work,"captured-probe.mjs"),[
     'import assert from "node:assert/strict";',

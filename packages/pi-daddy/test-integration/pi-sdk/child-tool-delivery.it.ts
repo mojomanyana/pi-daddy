@@ -21,7 +21,6 @@ test("native Pi origins admit builtins and Daddy tools, preserve selected prompt
       JSON.stringify({
         defaultProjectTrust: "always",
         enableAnalytics: false,
-        enableInstallTelemetry: false,
         retry: { enabled: false },
         cacheWarming: "off",
       }),

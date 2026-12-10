@@ -950,7 +950,7 @@ environment. The pin lasts one root session: a child that can write files can ch
 pins, and Pi itself starts whatever the file names. Each child starts its own server process. A server that
 connected and later dies is reconnected by Pi from the entry the child read; a call that then fails is an error
 result the child's model sees, and the child continues. A server that ignores a closed stdin may outlive a
-child that was killed. Only Pi 1.6.1 was run.
+child that was killed. Run on Pi 1.6.1 and 1.9.0.
 
 ### Optional retained-result consumers
 

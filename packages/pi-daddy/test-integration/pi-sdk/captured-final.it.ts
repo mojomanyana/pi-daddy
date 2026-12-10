@@ -18,7 +18,6 @@ for (const scenario of ["success", "nested", "retry", "error", "stop-then-error"
         JSON.stringify({
           defaultProjectTrust: "always",
           enableAnalytics: false,
-          enableInstallTelemetry: false,
           retry: { enabled: scenario === "retry", maxRetries: 1, baseDelayMs: 1, maxDelayMs: 10 },
           compaction: { enabled: false },
           cacheWarming: "off",

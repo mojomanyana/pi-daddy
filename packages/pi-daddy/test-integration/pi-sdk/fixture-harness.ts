@@ -17,7 +17,11 @@ import type { Request, Step } from "./scripted-provider.ts";
 
 type Settings = NonNullable<Parameters<typeof SettingsManager.inMemory>[0]>;
 
-export function assertVersion(expected = "1.6.1") {
+/** The Pi these tests qualify: the coding agent this folder's package.json pins, one place to change it. */
+export const QUALIFIED_PI: string = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"))
+  .dependencies["@earendil-works/pi-coding-agent"];
+
+export function assertVersion(expected = QUALIFIED_PI) {
   for (const name of ["pi-coding-agent", "pi-agent-core", "pi-ai"]) {
     const packagePath = join(fileURLToPath(import.meta.resolve(`@earendil-works/${name}`)), "../../package.json");
     const pkg = JSON.parse(readFileSync(packagePath, "utf8"));
@@ -48,7 +52,6 @@ export async function createFixture(
       defaultModel: MODEL,
       defaultThinkingLevel: "high",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       cacheWarming: "off",
       compaction: { enabled: false },
       retry: { enabled: false },

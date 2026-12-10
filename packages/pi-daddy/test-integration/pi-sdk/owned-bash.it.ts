@@ -20,7 +20,6 @@ for (const mode of ["ordinary", "detached", "late-fork", "resistant-preview-serv
         JSON.stringify({
           defaultProjectTrust: "always",
           enableAnalytics: false,
-          enableInstallTelemetry: false,
           retry: { enabled: false },
           compaction: { enabled: false },
           cacheWarming: "off",

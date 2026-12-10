@@ -42,7 +42,6 @@ test("quick_review and the cold review record their usage, and the benchmark's r
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       cacheWarming: "off",
       compaction: { enabled: false },
       retry: { enabled: false },
