@@ -53,7 +53,12 @@ import {
   reviewEvidence,
   reviewHistory,
 } from "./review-evidence.ts";
-import { beginRequestSnapshot, forgetRequestSnapshot, requestSnapshot } from "./request-snapshot.ts";
+import {
+  beginRequestSnapshot,
+  forgetRequestSnapshot,
+  requestSnapshot,
+  snapshotFailedInRepository,
+} from "./request-snapshot.ts";
 import {
   COLD_REVIEW_BLOCKERS_MESSAGE,
   COLD_REVIEW_NOTES_MESSAGE,
@@ -696,6 +701,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         Date.now() - requestStart.at,
         signoffReviewsRun(session),
         contractSummary(session),
+        snapshotFailedInRepository(session),
       );
       recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
     }

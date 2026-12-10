@@ -12,7 +12,7 @@
  */
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -28,8 +28,38 @@ const REVIEW_SKILL =
   "---\nname: review\ndescription: Use to review code before it lands.\nallowed-tools: read, grep, find, ls\n---\n" +
   "Review the change against the request.\n";
 
-/** One Standard request ("write two files") through the CLI; the custom entries it appended, in order. */
-async function standardRequest(t: test.TestContext, reviewSkill: string | undefined) {
+/**
+ * A `git` that answers as Git 2.45 and newer do when `add -u` is given a pathspec that matches no tracked file, and
+ * is the machine's own Git otherwise (decision 2026-12-10). Returns the directory to put first on PATH.
+ */
+function git245(root: string): string {
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const bin = join(root, "git-2-45");
+  mkdirSync(bin);
+  writeFileSync(
+    join(bin, "git"),
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "add" ] && [ "$2" = "-u" ] && [ "$#" -gt 2 ]; then',
+      `  if [ -z "$("${real}" ls-files --cached | head -c 1)" ]; then`,
+      "    echo \"error: pathspec '.' did not match any file(s) known to git\" >&2",
+      "    exit 128",
+      "  fi",
+      "fi",
+      `exec "${real}" "$@"`,
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(bin, "git"), 0o755);
+  return bin;
+}
+
+/**
+ * One Standard request ("write two files") through the CLI; the custom entries it appended, in order. `fromScratch`
+ * starts in a repository whose one commit is empty, as a benchmark task with no starting files does, under the Git
+ * of `git245`.
+ */
+async function standardRequest(t: test.TestContext, reviewSkill: string | undefined, fromScratch = false) {
   const root = mkdtempSync(join(tmpdir(), "daddy-standard-signoff-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agent = join(root, "agent"),
@@ -66,16 +96,17 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd });
   git("init", "-q");
-  writeFileSync(join(cwd, "README.md"), "fixture\n");
+  if (!fromScratch) writeFileSync(join(cwd, "README.md"), "fixture\n");
   git("add", ".");
-  git("commit", "-qm", "start");
+  git("commit", "-q", "--allow-empty", "-m", "start");
+  const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
   // No session file is seeded: a new session is in Standard.
   const args = [cli, "-p", "--mode", "json", "--approve", "--no-extensions", "-e", provider, "-e", daddy];
   args.push("--provider", PROVIDER, "--model", MODEL, "Write a.mjs and b.mjs");
   const child = spawn(process.execPath, args, {
     cwd,
     env: {
-      PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+      PATH: fromScratch ? `${git245(root)}:${path}` : path,
       HOME: root,
       PI_CODING_AGENT_DIR: agent,
       PI_OFFLINE: "1",
@@ -110,6 +141,7 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
   const health = appended.filter((event) => event.entry.customType === "pi-daddy-request-health");
   assert.equal(health.length, 1, stderr);
   return {
+    flags: health[0].entry.data?.flags as string[],
     types: appended
       .map((event) => event.entry.customType as string)
       .filter((type) => type !== "pi-daddy-request-health"),
@@ -129,6 +161,16 @@ test("Standard with a review definition: a two-file change is held once for sign
   assert.match(run.hold, /this request changed 2 files \(100 lines added or removed\) and no independent review/);
   assert.match(run.hold, /delegate with agent "review" and a task, and no other argument/);
   assert.deepEqual(run.settled, { type: "agent_settled", aborted: false });
+});
+
+// Breaks if the request snapshot (extensions/request-snapshot.ts) is lost again in a repository with nothing tracked
+// under Git 2.45 and newer: the request then has no start to measure from, nothing is held, and the session ends
+// with no review entry at all. That is what 33 live Standard sessions of from-scratch tasks did (2026-12-10).
+test("Standard in a repository with nothing tracked, under Git 2.45's `add -u`: the change is still held", async (t) => {
+  const run = await standardRequest(t, REVIEW_SKILL, true);
+  assert.deepEqual(run.types, ["pi-daddy-final-review", "pi-daddy-final-review-blocked"], run.stderr);
+  assert.match(run.hold, /this request changed 2 files \(100 lines added or removed\) and no independent review/);
+  assert.ok(!run.flags.some((flag) => /could not be snapshotted/.test(flag)), run.flags.join("; "));
 });
 
 // Breaks if signoffFollowsDelivery stops requiring a `review` definition that declares `allowed-tools`.

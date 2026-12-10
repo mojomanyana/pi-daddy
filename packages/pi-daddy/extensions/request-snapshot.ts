@@ -73,7 +73,10 @@ export function captureWorkingTree(cwd: string): { root: string; tree: string } 
       bytes += lstatSync(join(root, path)).size;
       if (bytes > MAX_UNTRACKED_BYTES) return undefined;
     }
-    git(root, ["add", "-u", "--", "."], env);
+    // No pathspec: `add -u` then updates every tracked file of the working tree, which is what `-- .` asked for at
+    // the top level. With a pathspec, Git 2.45 and newer fail when it matches no tracked file, which is every
+    // repository with nothing tracked yet, and the snapshot was lost there (2026-12-10).
+    git(root, ["add", "-u"], env);
     if (untracked.length)
       git(root, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], env, untracked.join("\0"));
     const tree = git(root, ["write-tree"], env).trim();
@@ -97,11 +100,29 @@ export function captureRequestSnapshot(cwd: string): RequestSnapshot | undefined
 }
 
 const snapshots = new WeakMap<GrantsSession, RequestSnapshot | null>();
+const failedInRepository = new WeakSet<GrantsSession>();
+function insideWorkTree(cwd: string): boolean {
+  try {
+    return git(cwd, ["rev-parse", "--is-inside-work-tree"]).trim() === "true";
+  } catch {
+    return false;
+  }
+}
 /** Pin the start of one root request. A failure is recorded as null: reviews then compare with HEAD, as before. */
 export function beginRequestSnapshot(session: GrantsSession, cwd: string): RequestSnapshot | undefined {
   const snapshot = captureRequestSnapshot(cwd);
   snapshots.set(session, snapshot ?? null);
+  if (!snapshot && insideWorkTree(cwd)) failedInRepository.add(session);
+  else failedInRepository.delete(session);
   return snapshot;
+}
+/**
+ * Whether the current request began inside a Git working copy that could not be snapshotted. A directory with no Git
+ * is not a failure. The request then keeps the rules of a request with no snapshot (reviews compare with HEAD, and
+ * Standard's sign-off follows a review, not the delivered change); the health line says so (2026-12-10).
+ */
+export function snapshotFailedInRepository(session: GrantsSession): boolean {
+  return failedInRepository.has(session);
 }
 /** The snapshot of the current request, when it was taken in `cwd`'s repository. */
 export function requestSnapshot(session: GrantsSession, cwd?: string): RequestSnapshot | undefined {
@@ -116,6 +137,7 @@ export function requestSnapshot(session: GrantsSession, cwd?: string): RequestSn
 }
 export function forgetRequestSnapshot(session: GrantsSession): void {
   snapshots.delete(session);
+  failedInRepository.delete(session);
 }
 
 /** Unified diff of what changed since the snapshot, limited to `pathspec` (relative to `cwd`). */

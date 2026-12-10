@@ -219,6 +219,67 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-10 — Three faults the first guards runs showed: a lost snapshot, a bypassed limit, a gap in the switch
+
+Two runs of the held-out set on pi-daddy 1.8.4 (2026-12-09, same machine, same hours): gpt-6-luna at thinking
+medium, four repetitions, 108 sessions; the owner's local Qwen3.8 Flash at thinking high, one repetition, 27
+sessions. Arms: plain Pi, `standard-checks`, `standard-guards`.
+
+**The request snapshot was lost in every repository with nothing tracked.** `captureWorkingTree`
+(`extensions/request-snapshot.ts`) staged tracked changes with `git add -u -- .`. Since Git 2.45, `add -u` fails
+when a pathspec matches no tracked file, which is every repository whose index is empty: a new project, or a
+benchmark task that starts from an empty commit. The snapshot then came back empty-handed, and the request kept the
+2026-12-02 rule with nothing said: Standard's sign-off followed a review, not the delivered change, and automatic
+reviews compared with the last commit. On the machine of these two runs and of the two Qwen runs before them, no
+Standard session of a from-scratch task was asked for sign-off by its change: 0 of 33 sessions in the arms that keep
+the sign-off, 23 of which delivered two files or 60 lines or more (one 3 files and 453 lines); 9 were asked only
+because the worker had started a review itself. In the tasks that start with files, 37 of 66 sessions of the same
+runs were asked. On the owner's other machine the from-scratch tasks were asked too (21 of 36 Standard sessions,
+2026-12-06). Three of the nine held-out tasks and 13 of all 34 start from nothing.
+
+The call is now `git add -u` with no pathspec, which updates every tracked file of the working tree and has
+nothing to fail to match. A snapshot that still cannot be taken inside a Git working copy is no longer silent: the
+request's health line is flagged with what that changed (`snapshotFailedInRepository`,
+`extensions/request-health.ts`). A directory with no Git is not flagged; it never had a snapshot. The benchmark
+records the machine's Git version in `run.json` and prints it in the report, since two machines gave the same
+tasks different rules and no report said so.
+
+What this does to results already read. Every Standard number from that machine understates both what the review
+costs and what it catches on from-scratch tasks; the 2026-12-08 entries' counts for the Qwen runs stand as counts
+of what ran. In the gpt-6-luna guards run, 12 of the 36 pairs compared two arms that both ran without a sign-off.
+Over the 24 pairs where the review could run, the shipped arm passed 21 and the guards arm 20, with median wall
+time 56 s and 35 s. That is too few pairs for the marks (proposed in the entry of 2026-12-08, and taken as fixed
+on 2026-12-09 before either run was read, the owner told and not objecting): 27 pairs at least. So the run decides
+nothing and the review stays Standard's default; the reading "both marks missed" given on the day counted all 36
+pairs and is withdrawn. The marks are unchanged for the next run.
+
+Not established: that the owner's second machine has Git 2.45 or newer (inferred from the sessions, not read from
+the machine); any run of this fix against a real Git 2.45 or newer. The unit and real-Pi tests model that Git with
+a wrapper that refuses the old call, and pass against the Git of the machine they run on, 2.43 where they were
+written.
+
+**A timeout named in milliseconds bypassed the command limit.** Pi counts a `bash` timeout in seconds. gpt-6-luna
+named one on 252 of its 275 shell calls, and on 75 of them a value of 10,000 or more: 120000 forty-five times,
+which Pi reads as 33 hours, 10000 twenty-six times, 200000 three times and 100000 once, in 32 of 108 sessions. A
+call that names its own timeout is left alone (2026-12-07), so those commands had no limit, and two sessions lost
+a task to a test run that never returned. A named timeout of 10,000 or more is now read as milliseconds and
+replaced by that many seconds (`extensions/command-limit.ts`), and a command stopped at the replaced limit is told
+what was done. A value below 10,000 is left alone as before. In the two runs no call named a value between 901
+and 9,999: the hosted model's other 177 named values were 600 or less, and the local model named 70, the largest
+900 twice. What it can cost: a call that really wants two and three quarter hours or more is cut to seconds; it
+has to run the command in the background, or the operator switches the limit off, which turns this off too.
+
+**The switch that measures Standard without its sign-off left one path armed.** With `nosignoff` named, a change
+owed no sign-off where sign-off follows the delivered change, but where it follows a review (the 2026-12-02 rule)
+a worker's own `quick_review` still armed one. In two of the nine guards sessions on the local model that rule
+applied, because of the lost snapshot above, and a sign-off review ran. A Standard request with the switch named
+now owes no sign-off on that path either (`armByReview`, `extensions/final-review.ts`). Ambitious is not touched.
+
+Pinned by `test/request-snapshot-untracked.test.ts`, `test/request-health.test.ts`,
+`test/command-limit.test.ts`, `test/standard-signoff.test.ts`,
+`test-integration/pi-sdk/standard-signoff-cli.it.ts`, `test-integration/pi-sdk/command-limit.it.ts` and the
+benchmark's `run.test.mjs` and `report.test.mjs`.
+
 ### 2026-12-08 — A switch to measure Standard without its sign-off, and a corpus of real review answers
 
 Two things from the same run on the owner's local model (Qwen3.8 Flash, held-out set, 36 sessions, pi-daddy 1.8.2).

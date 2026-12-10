@@ -28,6 +28,7 @@ import {
   REQUEST_HEALTH_MESSAGE,
   requestHealth,
   requestHealthFeed,
+  SNAPSHOT_FAILED_FLAG,
 } from "../extensions/request-health.ts";
 
 after(cleanupTempDirs);
@@ -127,6 +128,15 @@ test("what went wrong is flagged: no check ran, a refusal loop, a plan sent on, 
   const unconfirmed = requestHealth([shown(FINAL_REVIEW_UNCONFIRMED_MESSAGE)], 0);
   assert.equal(unconfirmed.outcome, "unconfirmed");
   assert.deepEqual(unconfirmed.flags, ["the sign-off review could not confirm everything"]);
+  // Breaks if a request whose start could not be snapshotted in a Git working copy settles with nothing said
+  // (decision 2026-12-10): that state took Standard's sign-off from 33 benchmark sessions and showed nowhere.
+  const unpinned = requestHealth([assistant(priced(0.001))], 0, 0, undefined, true);
+  assert.deepEqual(unpinned.flags, [SNAPSHOT_FAILED_FLAG]);
+  assert.match(
+    healthFlagContent(unpinned)!,
+    /\nCheck: the working copy could not be snapshotted when the request began/,
+  );
+  assert.deepEqual(requestHealth([assistant(priced(0.001))], 0, 0, undefined, false).flags, []);
 });
 
 test("a zero without the provider's own figure is no price: the line says unknown or at least, never a false total", () => {

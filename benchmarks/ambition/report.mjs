@@ -547,6 +547,16 @@ export function underTestNote(run) {
   return ` Under test in the ecosystem arms: ${packages}${run.pi?.version ? `; Pi ${run.pi.version}` : ""}.`;
 }
 
+/**
+ * The machine's Node and Git, when the run recorded its Git (runs since 2026-12-10). Two machines with different Git
+ * versions gave pi-daddy different review rules on the same tasks, so results from them are not one population
+ * unless this line matches.
+ */
+export function machineNote(run) {
+  if (!run.harness?.git) return "";
+  return ` Machine: Node ${run.harness.node ?? "unknown"}, Git ${run.harness.git}.`;
+}
+
 export function renderMarkdown(report) {
   const lines = ["# Ambitious work mode: matched benchmark", ""];
   if (report.synthetic)
@@ -560,7 +570,7 @@ export function renderMarkdown(report) {
   const run = report.run;
   const strongArms = new Set((run.strongReviewArms ?? []).map((arm) => arm.id));
   lines.push(
-    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.${reviewTimeoutNote(run)}${underTestNote(run)}`,
+    `Mode: ${report.mode}. Model: \`${run.model}\`, thinking \`${run.thinking}\`, time limit ${run.timeoutSec} s per session, the same for every arm.${reviewTimeoutNote(run)}${underTestNote(run)}${machineNote(run)}`,
     ...(run.strongModel
       ? [
           `Strong model: \`${run.strongModel}\`. ` +

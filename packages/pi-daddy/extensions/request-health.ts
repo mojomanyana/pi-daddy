@@ -96,15 +96,26 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 const DELEGATION_TOOLS = new Set(["delegate", "delegate_all", "delegate_chain", "delegate_tournament"]);
 
 /**
+ * The request began in a Git working copy that could not be snapshotted (request-snapshot.ts). Said because nothing
+ * else shows it: in four benchmark runs of 2026-12-08 and 2026-12-09 it took the sign-off from every from-scratch
+ * task on one machine and no report line changed (decision 2026-12-10).
+ */
+export const SNAPSHOT_FAILED_FLAG =
+  "the working copy could not be snapshotted when the request began: reviews compared with the last commit, and " +
+  "a Standard sign-off did not follow the delivered change";
+
+/**
  * The health of one request from its session entries (those after the request began, then the ones its settle is
  * adding). `wallMs` is measured by the caller, and `signoffs` is the sign-off reviews the gate counted
- * (final-review.ts), which no entry records apart from other delegations.
+ * (final-review.ts), which no entry records apart from other delegations. `snapshotFailed` is
+ * snapshotFailedInRepository (request-snapshot.ts) for this request.
  */
 export function requestHealth(
   entries: readonly unknown[],
   wallMs: number,
   signoffs = 0,
   contract?: ContractSummary,
+  snapshotFailed = false,
 ): RequestHealth {
   let costKnown = false;
   const health: RequestHealth = {
@@ -188,6 +199,7 @@ export function requestHealth(
   if (health.tests?.failed) flags.push(`${plural(health.tests.failed, "acceptance test")} failing`);
   if (contract && "notMet" in contract && contract.notMet)
     flags.push(`${plural(contract.notMet, "contract line")} not met`);
+  if (snapshotFailed) flags.push(SNAPSHOT_FAILED_FLAG);
   return health;
 }
 

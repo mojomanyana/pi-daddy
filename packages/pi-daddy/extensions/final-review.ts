@@ -174,11 +174,25 @@ export function signoffFollowsDelivery(session: GrantsSession): boolean {
   return Boolean(session.mayDelegate && session.maxDepth > 0 && spawnable);
 }
 
+/**
+ * A review ran in the request's checkout. Where sign-off does not follow the delivered change (Ambitious, and a
+ * Standard request that signoffFollowsDelivery turns down) that makes sign-off owed: the 2026-12-02 rule.
+ *
+ * Feature `nosignoff` (2026-12-10): a Standard request owes none on this path either. In the first live run of the
+ * switch (2026-12-09) two of nine sessions had no request snapshot, so this rule applied: the worker ran its own
+ * `quick_review`, that armed a sign-off, and a sign-off review ran in a session that was measuring work without one.
+ */
+function armByReview(session: GrantsSession, request: ReviewedRequest): void {
+  if (signoffFollowsDelivery(session)) return;
+  if (request.byDelivery && featureOn("nosignoff")) return;
+  request.applicable = true;
+}
+
 /** A rejected same-checkout named review leaves no receipt. Separate workspace requests are observed only after resolution. */
 export function noteReviewRequest(session: GrantsSession, agent: string | undefined, cwd: string): void {
   if (!agent || !["review", "review-perf", "review-security"].includes(agent)) return;
   const request = requests.get(session);
-  if (request && canonical(cwd) === request.cwd && !signoffFollowsDelivery(session)) request.applicable = true;
+  if (request && canonical(cwd) === request.cwd) armByReview(session, request);
 }
 
 /**
@@ -356,7 +370,7 @@ export function startIndependentReview(
   if (!agent || !["review", "review-perf", "review-security"].includes(agent)) return;
   const request = requests.get(session);
   if (!request || canonical(cwd) !== request.cwd) return;
-  if (!signoffFollowsDelivery(session)) request.applicable = true;
+  armByReview(session, request);
   if (!assignment || assignment.request !== request || agent !== "review") return;
   const eligible = capabilities.includes("tool:read") && capabilities.every((c) => READ_TOOLS.has(c));
   const start = eligible ? reviewCandidateObservation(request.cwd) : undefined;

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { ALL_ARMS, ARMS } from "./arms.mjs";
 import { classifyClaim, judge } from "./judge.mjs";
 import { DEFAULT_LIVE_CAP, SessionCapError, parseArguments } from "./plan.mjs";
-import { runBenchmark, selectTasks } from "./run.mjs";
+import { gitVersion, runBenchmark, selectTasks } from "./run.mjs";
 import { BENCHMARK_ROOT, REPOSITORY_ROOT, TASKS_ROOT, loadTasks } from "./tasks.mjs";
 
 const RUNNER = fileURLToPath(new URL("./run.mjs", import.meta.url));
@@ -1075,5 +1075,16 @@ test("a live run records the packages under test, and the guards arm runs withou
     new RegExp(
       `Under test in the ecosystem arms: pi-daddy ${own.version.replaceAll(".", "\\.")}, principal-pi-skills 9\\.9\\.9`,
     ),
+  );
+  // Breaks if: the run record stops naming the Git the sessions found (pi-daddy's request snapshot depended on it).
+  assert.equal(manifest.harness.git, gitVersion());
+  assert.match(manifest.harness.git, /^\d+\.\d+/);
+  assert.match(report, new RegExp(`Machine: Node ${process.version.replaceAll(".", "\\.")}, Git \\d+\\.\\d+`));
+  assert.equal(gitVersion(() => "git version 2.52.0.windows.1\n"), "2.52.0.windows.1");
+  assert.equal(
+    gitVersion(() => {
+      throw new Error("no git");
+    }),
+    "unknown",
   );
 });

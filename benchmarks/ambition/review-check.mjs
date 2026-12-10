@@ -71,7 +71,7 @@ import { randomIdentifier } from "./results.mjs";
 import { ARMING_MODEL, DRIVER_MODEL, DRIVER_PROVIDER, SCRIPTED_REVIEWER, SCRIPT_VARIABLE } from "./review-names.mjs";
 import { observeReview } from "./review-observe.mjs";
 import { writeReviewReport } from "./review-report.mjs";
-import { harnessVersion, selectTasks } from "./run.mjs";
+import { gitVersion, harnessVersion, selectTasks } from "./run.mjs";
 import {
   REPOSITORY_ROOT,
   overlayFiles,
@@ -658,7 +658,7 @@ export async function runReviewCheck(options, overrides = {}) {
     tasksDigest: tasksDigest(tasks),
     notReviewable: plan.notReviewable,
     planned: plan.reviews,
-    harness: { ...harnessVersion(), node: process.version, platform: process.platform },
+    harness: { ...harnessVersion(), node: process.version, platform: process.platform, git: gitVersion() },
     pi: live ? { version: prepared.piVersion } : null,
   });
   writeJson(join(out, "sealed", "mapping.json"), {});
