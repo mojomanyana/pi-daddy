@@ -1,5 +1,5 @@
 {
-  "piSdk": "1.6.1",
+  "piSdk": "1.9.0",
   "minimumRuntime": {
     "pi": "1.6.1",
     "nodeMajor": 24

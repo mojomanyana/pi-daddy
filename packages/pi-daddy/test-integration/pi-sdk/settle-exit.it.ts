@@ -33,7 +33,6 @@ test("a request whose final review is blocked by provider errors settles and the
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       cacheWarming: "off",
       compaction: { enabled: false },
       retry: { enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 10 },

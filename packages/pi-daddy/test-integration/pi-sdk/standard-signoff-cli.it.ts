@@ -72,7 +72,6 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       cacheWarming: "off",
       compaction: { enabled: false },
       retry: { enabled: true, maxRetries: 1, baseDelayMs: 1, maxAgentDelayMs: 10 },

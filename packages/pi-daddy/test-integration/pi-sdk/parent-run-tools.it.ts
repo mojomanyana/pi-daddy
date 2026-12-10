@@ -41,7 +41,6 @@ async function runRoot(env: Record<string, string> = {}) {
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       retry: { enabled: false },
       compaction: { enabled: false },
       cacheWarming: "off",

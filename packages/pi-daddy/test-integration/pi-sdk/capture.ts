@@ -18,7 +18,6 @@ export async function runScenario(scenario: string) {
     join(agentDir, "settings.json"),
     JSON.stringify({
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       cacheWarming: "off",
       defaultProjectTrust: "always",
       compaction: { enabled: false },

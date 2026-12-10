@@ -24,7 +24,6 @@ const settings = {
   defaultModel: MODEL,
   defaultProjectTrust: "always" as const,
   enableAnalytics: false,
-  enableInstallTelemetry: false,
   compaction: { enabled: false },
   retry: { enabled: false },
   cacheWarming: "off" as const,

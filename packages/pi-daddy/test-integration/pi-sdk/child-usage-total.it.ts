@@ -43,7 +43,6 @@ async function runTree(tools = "read,delegate", scenario?: "thrown") {
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       retry: { enabled: false },
       compaction: { enabled: false },
       cacheWarming: "off",

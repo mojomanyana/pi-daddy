@@ -63,7 +63,6 @@ async function scaffold(prefix: string) {
     JSON.stringify({
       defaultProjectTrust: "always",
       enableAnalytics: false,
-      enableInstallTelemetry: false,
       retry: { enabled: false },
       compaction: { enabled: false },
       cacheWarming: "off",

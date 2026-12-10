@@ -21,7 +21,6 @@ test("real Pi excludes the delegated cleanup pattern from its worker and helper 
       JSON.stringify({
         defaultProjectTrust: "always",
         enableAnalytics: false,
-        enableInstallTelemetry: false,
         retry: { enabled: false },
         compaction: { enabled: false },
         cacheWarming: "off",

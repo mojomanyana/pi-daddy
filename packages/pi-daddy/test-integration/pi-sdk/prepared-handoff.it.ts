@@ -64,7 +64,6 @@ test("prepared handoff corrects inputs, executes once and retains the same nativ
           JSON.stringify({
             defaultProjectTrust: "always",
             enableAnalytics: false,
-            enableInstallTelemetry: false,
             compaction: { enabled: false },
             retry: { enabled: false },
             cacheWarming: "off",

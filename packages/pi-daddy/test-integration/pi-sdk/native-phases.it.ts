@@ -44,7 +44,6 @@ test("all five native Principal phases execute verified delegated bodies and exa
         JSON.stringify({
           defaultProjectTrust: "always",
           enableAnalytics: false,
-          enableInstallTelemetry: false,
           compaction: { enabled: false },
           retry: { enabled: false },
           cacheWarming: "off",

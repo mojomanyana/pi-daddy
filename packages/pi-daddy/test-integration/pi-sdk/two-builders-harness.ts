@@ -96,7 +96,6 @@ export async function pilot() {
         JSON.stringify({
           defaultProjectTrust: "always",
           enableAnalytics: false,
-          enableInstallTelemetry: false,
           compaction: { enabled: false },
           retry: { enabled: false },
           cacheWarming: "off",

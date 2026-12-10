@@ -219,6 +219,32 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-10 — Pi 1.9.0 is the Pi the package is tested on; 1.6.1 stays the minimum
+
+Pi published 1.7.0, 1.8.0 and 1.9.0 after 1.6.1, the version every test and benchmark run had used. Its changelog
+names three breaking changes. None touches pi-daddy: no code here calls `getShellConfig()`, opens a session with
+`SessionManager.open()` (one comment says it never does), or reads the install telemetry setting that 1.7.0
+removed. Only test fixtures set that setting, and one typed fixture stopped compiling.
+
+Checked against 1.9.0 with pi-daddy 1.8.5: typecheck and build; unit tests, the same result as on 1.6.1 (1,925
+pass, the one sandbox-only failure, 7 skipped); integration CI 94 pass, 1 skipped, as on 1.6.1, once the fixtures
+stopped insisting on 1.6.1 (25 tests had failed on that check alone); the installed smoke test, which asserts the
+Pi it installs; benchmark and harvest tests 308 of 308. The five published packages (pi-daddy 1.8.5, Principal
+7.3.0, Scout 1.3.0, Bookie 1.4.0, Skill Harness 1.2.0) load into Pi 1.6.1 and Pi 1.9.0 alike: 8 extensions, the
+same 24 tools, no load error. The command time limit, including a timeout read from milliseconds, behaves the same
+through Pi 1.9.0's own `bash` tool.
+
+So the tested Pi is now 1.9.0, named once for each place that installs it: the package's devDependency (read by
+the installed smoke test) and the SDK tests' own `package.json` (read by their version check).
+`ecosystem-release.json` says 1.9.0 is tested and keeps 1.6.1 as the minimum; the README's install block follows
+it. 1.6.1 is no longer run by CI; nothing in pi-daddy has changed that it relied on since it last was.
+
+For measurement: the benchmark launcher uses the `pi` it finds on the machine, and a run records its version.
+Runs on different Pi versions are not one population, as runs on different Git versions were not.
+
+Open, not done: `pi.appendUsage()` (Pi 1.8.0) would let pi-daddy put its reviewers' and its own model calls into
+Pi's footer and session cost, which today count only the session's own messages. Pi 1.8.0 and newer only.
+
 ### 2026-12-10 — Three faults the first guards runs showed: a lost snapshot, a bypassed limit, a gap in the switch
 
 Two runs of the held-out set on pi-daddy 1.8.4 (2026-12-09, same machine, same hours): gpt-6-luna at thinking
