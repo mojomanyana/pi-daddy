@@ -732,6 +732,28 @@ test("the guards arm is Standard's shipped features without any review, and can 
   assert.throws(() => selectArms(["standard-tests-strong"], { withoutBase: true }), /--strong-model/);
 });
 
+// Through pi-daddy. Breaks if: the probes arm stops being Standard as it ships plus `probes` (it would then measure
+// more than the probes), or a pi-daddy without `probes` could run it as Standard as it ships (decision 2026-12-10).
+test("the probes arm is Standard as it ships plus the probes, measured against it", async () => {
+  const features = await import("../../packages/pi-daddy/extensions/features.ts");
+  const arm = SWITCH_ARMS.find((candidate) => candidate.id === "standard-probes");
+  assert.equal(arm.against, "standard-checks");
+  assert.equal(arm.selection.mode, "standard");
+  assert.deepEqual(arm.env, { PI_DADDY_FEATURES: "fixfirst,editcheck,brief,answer,probes" });
+  const env = armEnvironment(arm, { ledgerPath: "/tmp/ledger.jsonl" });
+  assert.deepEqual(
+    features.FEATURES.filter((name) => features.featureOn(name, env)),
+    ["editcheck", "brief", "answer", "fixfirst", "probes"],
+  );
+  assert.equal(env.PI_DADDY_AUTO_REVIEW, undefined, "the reviews stay");
+  const source = readFileSync(join(REPOSITORY_ROOT, "packages", "pi-daddy", "extensions", "features.ts"), "utf8");
+  assert.deepEqual(unknownArmFeatures([arm], source.replace(/\n  "probes",/, "")), ["standard-probes: probes"]);
+  assert.deepEqual(
+    selectArms(["plain-pi", "standard-checks", "standard-probes"], { withoutBase: true }).map((c) => c.id),
+    ["plain-pi", "standard-checks", "standard-probes"],
+  );
+});
+
 // Breaks if: a run can start an arm whose features the pi-daddy under test does not know. That pi-daddy ignores the
 // name, the arm runs as another arm, and the report compares an arm with itself: `standard-guards` on a pi-daddy
 // older than 1.8.4 is Standard with its sign-off.

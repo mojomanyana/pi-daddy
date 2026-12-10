@@ -64,6 +64,11 @@ export const STRONG_REVIEW_ARMS = [strongReview("standard"), strongReview("ambit
  *                          `standard-checks`, it shows what the review adds. Added 2026-12-08: on a local model
  *                          no complete review asked for a change in 27 Standard sessions, and two of the three
  *                          tasks Standard won over plain Pi were won by the command limit.
+ *   standard-probes        `standard-checks` and `probes`: the reviews confirm behaviour only by a run, write a
+ *                          probe for each behaviour no run shows (the worker runs it as written before the next
+ *                          review), and count a blocker only on an input the request covers. Measured against
+ *                          `standard-checks`. Added 2026-12-10: in that day's gpt-6-luna run the review changed no
+ *                          verifier outcome in 17 sessions and signed off all 4 wrong deliveries.
  *   standard-profile       PI_DADDY_FEATURES=profile: a decision model (the run's `--decision-model`,
  *                          PI_DADDY_PROFILE_MODEL) reads each request and each reply, and its reading is recorded
  *                          beside what the harness did. It steers nothing.
@@ -76,6 +81,7 @@ const FIX = "fixfirst";
 const FIX_LABEL = "the sign-off hold says to fix reported blockers first";
 const CHECKS = `${FIX},editcheck,brief,answer`;
 const GUARDS = "editcheck,brief,answer,nosignoff";
+const PROBES = `${CHECKS},probes`;
 const LEDGER = `${CHECKS},ledger`;
 const TESTS = `${LEDGER},oracle,acceptance`;
 export const SWITCH_ARMS = [
@@ -93,6 +99,13 @@ export const SWITCH_ARMS = [
     "guards",
     "edit check, workspace brief, standard final answer; no sign-off and no automatic review",
     { PI_DADDY_FEATURES: GUARDS, PI_DADDY_AUTO_REVIEW: "0" },
+    "standard-checks",
+  ),
+  switched(
+    "standard",
+    "probes",
+    "the checks; reviews that have each behaviour run before they pass it",
+    { PI_DADDY_FEATURES: PROBES },
     "standard-checks",
   ),
   switched(

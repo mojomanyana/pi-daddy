@@ -15,8 +15,9 @@ import {
   type ReviewUnavailableReason,
 } from "./review-deadline.ts";
 import { preexistingWorkNotice, type RequestSnapshot } from "./request-snapshot.ts";
+import { featureOn } from "./features.ts";
 import {
-  BLOCKER_STANDARD,
+  blockerStandard,
   COLD_REVIEW_ANSWER_FORMAT,
   reviewRemarks,
   reviewSection,
@@ -83,7 +84,7 @@ export async function runColdDiffReview(
     const reviewPrompt = [
       "You are an independent, cold senior engineer reviewing ONLY this git diff against the user's original",
       "request.",
-      BLOCKER_STANDARD,
+      blockerStandard(featureOn("probes")),
       COLD_REVIEW_ANSWER_FORMAT,
       "",
       "=== ORIGINAL REQUEST ===",

@@ -219,6 +219,84 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-10 — Reviews that have behaviour run before they pass it: feature `probes`, under measurement
+
+The gpt-6-luna guards run on pi-daddy 1.8.5 (36 valid pairs; see the entry of 2026-12-10 on the three faults) kept
+the review as Standard's default by the marks of 2026-12-09, and showed what it does. Every reviewed session's
+workspace was rebuilt from its own write and edit calls, once as the first review saw it and once at the end; all 17
+end states match the delivered files and reproduce the recorded verifier results. The verifier's outcome before the
+first review equals the final outcome in all 17: the review changed no result. All 4 deliveries that were wrong when
+reviewed were signed off, 3 after a first FAIL about something else. Each broke a plain sentence of its request that
+one input exposes (a null in the first layer kept instead of removed; a runner that settled before its dependents
+ran, which failed 5 checks and got "PASS, BLOCKERS: none"). Of the 8 first verdicts that were FAIL, 5 were on
+deliveries the verifier passed, on inputs the request did not cover (other value types, a missing argument, a
+reserved key, a zero setting), each costing a fix round and a second review. One FAIL was a real defect the verifier
+does not test, and its fix was confirmed by a probe run afterwards. The owner's direction: fix the review, not
+remove it.
+
+Feature `probes` (`extensions/features.ts`; off unless named; `all` names it):
+
+- The sign-off answer form (`signoffAnswerFormat`, `extensions/review-rules.ts`): a behaviour the request
+  asks for is confirmed only by a run in the evidence with a concrete input; reading confirms what is not
+  behaviour, never what the code does. A behaviour no run shows makes the answer UNVERIFIED, with a probe for it
+  under UNCONFIRMED: the request's sentence quoted, one command, the exact output the request requires.
+- The evidence round that an UNVERIFIED already opens (2026-12-04) tells the worker to run each probe exactly as
+  written and show its output, to fix the code where an output is wrong, and to leave a probe that contradicts the
+  request for the review to rule on (`signoffProbeRound`). The review after it judges each probe by its last run
+  after the last change: a wrong output is a blocker. The sign-off budget is unchanged: one complete review, the
+  evidence round's review, and one more.
+- The blocker definition both reviews share (`blockerStandard`): rule 3 counts only an input the request
+  covers (its words, its examples, data in the project it names); every blocker quotes the sentence it breaks with
+  the input and the wrong output, or names a file and line for the other rules. Any other input is a note.
+- The texts name nothing from the benchmark's tasks (`test/review-probes.test.ts` checks it), so the review is not
+  tuned to the test that measures it.
+
+The benchmark's `standard-probes` arm is `standard-checks` with `probes`, read against `standard-checks`.
+
+Marks proposed, to be fixed before the first run is read: `probes` becomes Standard's default on a model class
+when, over at least 27 paired sessions on the held-out set, (1) `standard-probes` passes no fewer sessions than
+`standard-checks`; (2) of each arm's failed deliveries, the share its sign-off approved is at most half of
+`standard-checks`' share, or neither arm approved a failed delivery; and (3) the mean wall time of the sessions
+that had a sign-off review is at most 1.3 times `standard-checks'`.
+
+Not established: any live session with the switch on; whether a model writes probes that are right more often
+than the reviews were.
+
+Pinned by `test/final-review.test.ts`, `test/review-probes.test.ts`, `test/feature-settings.test.ts` and the
+benchmark's `pi-session.test.mjs`.
+
+### 2026-12-10 — A model call that sends nothing is stopped and asked again, in the same request
+
+In the gpt-6-luna guards run of 2026-12-10 one session's third model call never produced anything, and the session
+sat until the benchmark killed it at 1800 seconds. Pi 1.9.0 has its own limit: 300 seconds without data on a
+provider's HTTP stream or Codex WebSocket (`httpIdleTimeoutMs`), passed into every model call, after which it
+retries. It did not fire, so the wait was where it does not reach: before the request was sent, or in a hook the
+stream waits on (Pi awaits stream-event hooks in order). The record shows the last entry was a tool list that
+another package changed mid-request; that happens in nearly every session (about 280 times in two runs) and was
+followed by a stall once, so it is not the cause. Pi kept the session's raw events on the benchmark machine; they
+have not been read.
+
+`extensions/model-silence.ts` watches each model call from the turn's start to the end of its answer. Anything the
+call streams, and Pi's own report of the request, restart the wait. When a call has shown nothing for
+`PI_DADDY_MODEL_SILENCE` seconds (600 unless set; `0` or `off` turns it off), Daddy records the stop, says so (on
+screen, or on standard error without a screen) and aborts the run. Pi retries nothing an extension aborts (its
+abort sets the run's abort flag, and the retry after a run checks it), so Daddy starts one continuation with a
+message that says what happened. That continuation is the same request: work mode and the quality features keep
+the request on the stopped run's settle and do not begin a new one when the continuation starts
+(`silenceContinuation`), so the delivered change, the sign-off it owes, the budget and the health line carry
+across. Two continuations a request at most; a third silent call ends the request with the reason. Time running a
+tool is not watched (commands have their own limit, children their own deadlines), nor is time between runs.
+
+What it cannot do: a wait that an abort cannot end, such as a hook that ignores the signal, stays a wait.
+
+Tested through the real Pi CLI in JSON print mode with a scripted provider whose call starts and then sends
+nothing: the call is stopped after the limit, the continuation runs, and the sign-off hold that follows still names
+the two files written before the stop; a slow call that keeps sending is never stopped; the third silent call ends
+the request. Removing the line that keeps the request makes the first test fail.
+
+Pinned by `test/model-silence.test.ts`, `test/request-health.test.ts` and
+`test-integration/pi-sdk/model-silence.it.ts`.
+
 ### 2026-12-10 — Pi 1.9.0 is the Pi the package is tested on; 1.6.1 stays the minimum
 
 Pi published 1.7.0, 1.8.0 and 1.9.0 after 1.6.1, the version every test and benchmark run had used. Its changelog

@@ -112,6 +112,7 @@ test("a feature is switched in the saved settings, and refused where the switch 
     "oracle",
     "acceptance",
     "fixfirst",
+    "probes",
   ]);
   assert.throws(
     () => saveEcosystemConfig({ features: "all" as never }, env) && readEcosystemConfig(env),

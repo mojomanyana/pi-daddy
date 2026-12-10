@@ -137,6 +137,14 @@ test("what went wrong is flagged: no check ran, a refusal loop, a plan sent on, 
     /\nCheck: the working copy could not be snapshotted when the request began/,
   );
   assert.deepEqual(requestHealth([assistant(priced(0.001))], 0, 0, undefined, false).flags, []);
+  // Breaks if a model call Daddy stopped for silence goes unsaid (decision 2026-12-10).
+  const silent = requestHealth(
+    [assistant(priced(0.001)), { type: "custom", customType: "pi-daddy-model-silence", data: { v: 1 } }],
+    0,
+  );
+  assert.equal(silent.silenceStops, 1);
+  assert.deepEqual(silent.flags, ["Daddy stopped 1 model call that sent nothing for the limit"]);
+  assert.equal(requestHealth([assistant(priced(0.001))], 0).silenceStops, undefined);
 });
 
 test("a zero without the provider's own figure is no price: the line says unknown or at least, never a false total", () => {

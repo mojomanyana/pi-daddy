@@ -6,6 +6,7 @@ import {
   settleReviewedRequest,
   signoffReviewsRun,
 } from "./final-review.ts";
+import { silenceContinuation } from "./model-silence.ts";
 import { recordRequestHealth, requestHealth } from "./request-health.ts";
 import { qualityGate } from "./quality.ts";
 import {
@@ -29,6 +30,7 @@ import {
   parseWorkMode,
   REVIEW_MIN_FILES,
   REVIEW_MIN_LINES,
+  injectWorkModeGuidance,
   standardWorkMode,
   workModeGuidance,
   type WorkModeSelection,
@@ -408,34 +410,41 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   pi.on("before_agent_start", (event, ctx) => {
     lastCtx = ctx;
+    // The run Daddy starts after stopping a silent model call continues the request it stopped (model-silence.ts,
+    // decision 2026-12-10): the delivery, the sign-off it owes, the budget and the health line carry across. Only
+    // what each run needs again, its guidance, is given again.
+    const continuing = silenceContinuation(session) === "resuming";
     coldReviewRanForTurn = false;
     escalatedForTurn = false;
-    toolRanForRequest = false;
-    lastReply = "";
-    sentOnForRequest = false;
     skillHarnessGate.resetTurn();
-    lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
-    const selected = beginWorkModeRequest(session, true);
+    const selected = beginWorkModeRequest(session, !continuing);
     const state = current(session);
-    // A Standard request of the owning parent that can call `delegate`, the tool a sign-off hold asks for: its
-    // sign-off follows the delivered change (signoffFollowsDelivery in final-review.ts).
-    const active = (pi as any).getActiveTools;
-    const callable = typeof active !== "function" || active().includes("delegate");
-    const standard = Boolean(state && !state.inherited && selected?.mode === "standard" && callable);
-    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard);
-    // What this request runs, for both reviews; only the owning parent keeps a record (decision 2026-12-04).
-    beginReviewEvidence(session);
-    pendingRemarks = undefined;
-    const owning = session.depth === 0 && !session.ownExecutionId;
-    requestStart = owning ? { index: ctx?.sessionManager?.getBranch?.()?.length ?? 0, at: Date.now() } : undefined;
-    // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
-    budget.begin(lastPrompt, lastPrompt ? typed : undefined);
-    // The request's `Done when:` lines: the user's, or in Ambitious the worker's (request-contract.ts, 2026-12-05).
-    beginContract(pi, session, lastPrompt, !state?.inherited && selected?.mode === "ambitious");
+    if (!continuing) {
+      toolRanForRequest = false;
+      lastReply = "";
+      sentOnForRequest = false;
+      lastPrompt = typeof (event as any).prompt === "string" ? (event as any).prompt : "";
+      // A Standard request of the owning parent that can call `delegate`, the tool a sign-off hold asks for: its
+      // sign-off follows the delivered change (signoffFollowsDelivery in final-review.ts).
+      const active = (pi as any).getActiveTools;
+      const callable = typeof active !== "function" || active().includes("delegate");
+      const standard = Boolean(state && !state.inherited && selected?.mode === "standard" && callable);
+      if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), standard);
+      // What this request runs, for both reviews; only the owning parent keeps a record (decision 2026-12-04).
+      beginReviewEvidence(session);
+      pendingRemarks = undefined;
+      const owning = session.depth === 0 && !session.ownExecutionId;
+      requestStart = owning ? { index: ctx?.sessionManager?.getBranch?.()?.length ?? 0, at: Date.now() } : undefined;
+      // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
+      budget.begin(lastPrompt, lastPrompt ? typed : undefined);
+      // The request's `Done when:` lines: the user's, or in Ambitious the worker's (request-contract.ts, 2026-12-05).
+      beginContract(pi, session, lastPrompt, !state?.inherited && selected?.mode === "ambitious");
+    }
     typed = undefined;
     if (state?.inherited) return;
     const guidance = workModeGuidance(selected, "parent", { contract: contractAsked() });
     if (!guidance) return;
+    if (continuing) return injectWorkModeGuidance(event.systemPromptOptions, guidance);
 
     // Mechanical lever 1: for explicit `speed` (without depth/altitude), lower thinking to "low".
     // Never force-bump parent thinking upward; spend deeper reasoning on the 1-shot cold review.
@@ -481,13 +490,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       }
     }
 
-    // Inject into structured XML section (preserves Pi 1.6 prompt-diff prefix caching).
-    const opts = event.systemPromptOptions as any;
-    if (opts.forceSystemPrompt !== undefined) {
-      opts.forceSystemPrompt += `\n\n<pi-daddy-work-mode>\n${guidance}\n</pi-daddy-work-mode>`;
-    } else {
-      opts.sections = { ...(opts.sections ?? {}), "pi-daddy-work-mode": guidance };
-    }
+    injectWorkModeGuidance(event.systemPromptOptions, guidance);
   });
 
   // Mechanical lever 1c: the owning parent's review budget and, in Ambitious, delegation by stated size
@@ -693,6 +696,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   });
 
   pi.on("agent_settled", (event, ctx) => {
+    // A run Daddy stopped for a silent model call is not the end of the request: a continuation follows.
+    if (event?.aborted && silenceContinuation(session)) return;
     // Recorded once the request is over, whichever extension's settle hook spoke last (decision 2026-12-05).
     if (requestStart) {
       const entries = ctx?.sessionManager?.getBranch?.()?.slice(requestStart.index) ?? [];
