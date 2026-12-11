@@ -15,6 +15,7 @@ import {
   originalRequestSection,
   PROBE_SIGNOFF_ANSWER_FORMAT,
   SIGNOFF_ANSWER_FORMAT,
+  SIGNOFF_PROBES_FIRST,
   signoffAnswerFormat,
 } from "../extensions/review-rules.ts";
 import { signoffProbeRound } from "../extensions/final-review.ts";
@@ -47,6 +48,12 @@ test("the probe texts: behaviour only by a run, a probe per behaviour, blockers 
   assert.match(PROBE_SIGNOFF_ANSWER_FORMAT, /a run of one case confirms that case only/);
   assert.match(PROBE_EVIDENCE_RULE, /The PROBE RUNS section shows the last recorded run of each probe's command/);
   assert.match(PROBE_EVIDENCE_RULE, /no recorded run of its command stays unconfirmed, unless another run/);
+  // 2026-12-11: one probe per case, probes that print what they expect, and a mismatch checked before it blocks.
+  assert.match(PROBE_SIGNOFF_ANSWER_FORMAT, /write one probe for each case no run shows/);
+  assert.match(PROBE_SIGNOFF_ANSWER_FORMAT, /print everything its expectation names: when something finishes later/);
+  assert.match(PROBE_EVIDENCE_RULE, /a blocker only when what its run printed contradicts its expectation and that/);
+  assert.match(PROBE_EVIDENCE_RULE, /printed nothing for part of its expectation leaves that part unconfirmed/);
+  assert.match(SIGNOFF_PROBES_FIRST, /^Before the call, run for each behaviour the request states one command/);
   assert.match(
     signoffProbeRound("- p"),
     /^It could not confirm these behaviours; each line is a probe:\n- p\nRun each/,
@@ -67,6 +74,7 @@ test("the probe texts name nothing from the benchmark's tasks", () => {
     PROBE_SIGNOFF_ANSWER_FORMAT,
     PROBE_EVIDENCE_RULE,
     signoffProbeRound(""),
+    SIGNOFF_PROBES_FIRST,
     originalRequestSection(""),
     reviewEvidence(session, ["true"]),
   ]

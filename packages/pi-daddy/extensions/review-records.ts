@@ -68,9 +68,13 @@ export const SIGNOFF_REASONS = {
  *   change     after a sign-off review passed and the delivery changed again
  *   evidence   after a complete sign-off review found no blocker but could not confirm something (2026-12-04)
  */
-export function signoffCallInstruction(kind: "complete" | "fix" | "change" | "evidence", fixFirst = false): string {
+export function signoffCallInstruction(
+  kind: "complete" | "fix" | "change" | "evidence",
+  fixFirst = false,
+  afterRuns = false,
+): string {
   return (
-    (fixFirst && kind === "fix" ? "Then make this call, once" : "Make this call now, once") +
+    ((fixFirst && kind === "fix") || afterRuns ? "Then make this call, once" : "Make this call now, once") +
     ': delegate with agent "review" and a task, and no other argument. Do not pass tools, ' +
     "workspace, model or anything else: the reviewer's tools are fixed by its definition, so a tools list is " +
     "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
