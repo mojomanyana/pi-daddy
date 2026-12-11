@@ -21,6 +21,10 @@ import { agentDir } from "../kernel/project-paths.ts";
 export interface TurnHarvestSignals {
   readonly prompt: string;
   readonly thrashDetected: boolean;
+  /**
+   * Set by the strong-model rescue until 2.0.0 removed it (decision 2026-12-11); always false since. Kept so the
+   * harvest corpus and the classifier's digest read as they were measured.
+   */
   readonly escalated: boolean;
   readonly reviewBlockers: number;
   readonly userSteered: boolean;
@@ -495,9 +499,6 @@ export function createTurnHarvestTracker() {
     markThrash(detail: string) {
       thrashDetected = true;
       failureSummary = redactHarvestText(detail).slice(0, 400);
-    },
-    markEscalated() {
-      escalated = true;
     },
     markReviewBlocker(feedback?: string) {
       reviewBlockers++;

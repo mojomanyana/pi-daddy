@@ -1,12 +1,14 @@
 /**
- * The session records the two review gates leave, named in one place (AGENTS.md decision of 2026-12-03).
+ * The session records the verify review leaves, named in one place (AGENTS.md decisions of 2026-12-03 and
+ * 2026-12-11).
  *
- * `extensions/final-review.ts` (the final sign-off), `extensions/work-mode.ts` and `extensions/review-deadline.ts`
- * (the automatic cold review) write them; nothing here decides anything. They are named here because a reader outside this package depends on them: the
- * ambition benchmark's reviewer check (`benchmarks/ambition/review-observe.mjs`) runs both gates for real and reads
- * from these records what each gate concluded, instead of judging a reviewer's text by a rule of its own. Changing
- * a name or a reason changes what that reader sees, and `test/review-records.test.ts` fails when what a gate writes
- * no longer matches what is named here.
+ * `extensions/final-review.ts` writes them; nothing here decides anything. They are named here because a reader
+ * outside this package depends on them: the ambition benchmark (`benchmarks/ambition/observe.mjs` and its reviewer
+ * check, `review-observe.mjs`) reads from these records what the review concluded, instead of judging a reviewer's
+ * text by a rule of its own. Changing a name or a reason changes what that reader sees, and
+ * `test/review-records.test.ts` fails when what the review writes no longer matches what is named here. The names
+ * keep their sign-off wording from before 2.0.0, when this review was Standard's final sign-off, so earlier runs
+ * read the same. The automatic cold review's records were removed with it.
  *
  * No imports, so a reader loads this file alone.
  */
@@ -23,21 +25,10 @@ export const FINAL_REVIEW_PASSED_ENTRY = "pi-daddy-final-review-passed";
  * acceptance: no receipt is written. `details.unconfirmed` lists what was not confirmed.
  */
 export const FINAL_REVIEW_UNCONFIRMED_MESSAGE = "pi-daddy-final-review-unconfirmed";
-/** Custom message: the automatic cold review's blockers, sent back to the session (`coldReviewBlockerContent`). */
-export const COLD_REVIEW_BLOCKERS_MESSAGE = "pi-daddy-cold-review";
-/** Custom message, shown to the user when the request settles: a passing cold review's notes and request conflict. */
-export const COLD_REVIEW_NOTES_MESSAGE = "pi-daddy-cold-review-notes";
-/**
- * Custom entry: a cold or escalation review that started and gave no verdict; its data names the purpose and the
- * reason (`extensions/review-deadline.ts`, which writes it and re-exports this name).
- */
-export const REVIEW_UNAVAILABLE_ENTRY = "pi-daddy-cold-review-unavailable";
-
 /**
  * Why a request has no accepted sign-off: the `details.reason` of the hold and of the blocked message.
  *
  *   missing            no sign-off review has run for the delivered candidate
- *   coldBlocker        an automatic cold review reported a blocker after the request became subject to sign-off
  *   noVerdict          a sign-off review ran and did not return a completed `VERDICT: PASS`, `VERDICT: FAIL` or
  *                      `VERDICT: UNVERIFIED` on its first line (the reviewer failed, was stopped, answered anything
  *                      else, or passed while listing blockers)
@@ -48,7 +39,6 @@ export const REVIEW_UNAVAILABLE_ENTRY = "pi-daddy-cold-review-unavailable";
  */
 export const SIGNOFF_REASONS = {
   missing: "an independent review of the delivered candidate is missing",
-  coldBlocker: "a later independent cold review reported a blocker",
   noVerdict: "a full read-only review has not returned a completed affirmative verdict",
   incompleteReads:
     "the reviewer lacked complete native reads of the delivered files or their original deletion evidence",
@@ -68,13 +58,9 @@ export const SIGNOFF_REASONS = {
  *   change     after a sign-off review passed and the delivery changed again
  *   evidence   after a complete sign-off review found no blocker but could not confirm something (2026-12-04)
  */
-export function signoffCallInstruction(
-  kind: "complete" | "fix" | "change" | "evidence",
-  fixFirst = false,
-  afterRuns = false,
-): string {
+export function signoffCallInstruction(kind: "complete" | "fix" | "change" | "evidence"): string {
   return (
-    ((fixFirst && kind === "fix") || afterRuns ? "Then make this call, once" : "Make this call now, once") +
+    (kind === "fix" ? "Then make this call, once" : "Make this call now, once") +
     ': delegate with agent "review" and a task, and no other argument. Do not pass tools, ' +
     "workspace, model or anything else: the reviewer's tools are fixed by its definition, so a tools list is " +
     "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
@@ -95,7 +81,7 @@ export function signoffCallInstruction(
 }
 
 /**
- * Fix-first wording of the sign-off hold (feature `fixfirst`, AGENTS.md decision of 2026-12-06). What forced it: in
+ * Fix-first wording of the sign-off hold (AGENTS.md decisions of 2026-12-06 and 2026-12-11). What forced it: in
  * the quality smoke run of 2026-12-06 every Standard session whose sign-off answered FAIL (4 of 4, Luna at medium)
  * changed nothing afterwards and settled BLOCKED, saying "Per your instruction, I did not change the code". The hold
  * said to make the review call "now" and to report notes "instead of fixing the notes", and nowhere said to fix a
@@ -117,34 +103,5 @@ export const SIGNOFF_FAIL_RULE =
   "If the review answers VERDICT: FAIL, do not stop there and do not call it again at once: fix each blocker it " +
   "names, run what shows it fixed, and then reply. ";
 export const SIGNOFF_NOTES_RULE =
-  "Report the reviews' notes (at most 5, one line each) and any request conflict in your final reply instead of " +
-  "fixing the notes. ";
-export const SIGNOFF_NOTES_RULE_FIX_FIRST =
   "Blockers are to be fixed; notes are not: report the reviews' notes (at most 5, one line each) and any request " +
   "conflict in your final reply. ";
-
-const COLD_REVIEW_INSTRUCTION =
-  "Fix these blockers, re-run tests to prove they pass, then provide your final reply. If one of them does not meet " +
-  "the definition of a blocker, you may contest it once instead: say in your final reply that it is not a blocker " +
-  "and why; a final sign-off review, if one runs, rules on it. Report the review's notes and any request conflict to " +
-  "the user in your final reply without fixing the notes. Keep changes that were already uncommitted before this " +
-  "request (the user's work in progress) unless the request asks to change them.";
-
-/** What the session is sent when the automatic cold review reports blockers: the reviewer's text between two lines. */
-export function coldReviewBlockerContent(scopeLabel: string, feedback: string): string {
-  return [
-    `Independent cold diff review (${scopeLabel}) found concrete blocker(s) against the user's requirements:`,
-    "",
-    feedback,
-    "",
-    COLD_REVIEW_INSTRUCTION,
-  ].join("\n");
-}
-
-/** The reviewer's text out of `coldReviewBlockerContent`'s result, or undefined when `content` is not one. */
-export function coldReviewFeedback(content: string): string | undefined {
-  const start = content.indexOf("\n\n");
-  const closing = "\n\n" + COLD_REVIEW_INSTRUCTION;
-  if (start < 0 || !content.endsWith(closing) || start + 2 > content.length - closing.length) return undefined;
-  return content.slice(start + 2, content.length - closing.length);
-}

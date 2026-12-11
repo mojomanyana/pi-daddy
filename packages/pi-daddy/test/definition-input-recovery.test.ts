@@ -79,12 +79,11 @@ test("describe returns the exact dispatch pair without claiming work or widening
     assert.equal(await f.owner.admit(), false, "describing is not permission approval");
     const single = f.tools.get("delegate").parameters.properties;
     const batch = f.tools.get("delegate_all").parameters.properties.children.items.properties;
-    const chain = f.tools.get("delegate_chain").parameters.properties.steps.items.properties;
     // 2026-11-17: describe binds the ID, so no schema tells the model to copy it any more.
-    // 2026-11-30: the per-item copies in delegate_all and delegate_chain point at `delegate` for field
-    // explanations, so only `delegate` carries this text; none of the three may tell the model to copy the ID.
+    // 2026-11-30: the per-item copies in delegate_all point at `delegate` for field explanations, so only
+    // `delegate` carries this text; neither may tell the model to copy the ID.
     assert.equal(single.definitionId.description, definitionIdDescription);
-    for (const schema of [single, batch, chain]) {
+    for (const schema of [single, batch]) {
       // 2026-12-05: delegate_describe is no longer offered by default; the call itself binds what it selects.
       assert.match(schema.agent.description, /The call binds the definition it selects\./);
       assert.doesNotMatch(schema.agent.description, /delegate_describe/);
@@ -149,15 +148,14 @@ test("missing, unknown and stale definition inputs have distinct corrective erro
   }
 });
 
-for (const surface of ["delegate", "delegate_all", "delegate_chain"]) {
+for (const surface of ["delegate", "delegate_all"]) {
   test(`${surface} refuses a blank agent before admitting any child`, async () => {
     const f = await fixture();
     try {
       const first = { operation_id: "blank:first", agent: "build", task: "Read a file" };
       for (const agent of ["", " \t "]) {
         const blank = { operation_id: "blank:second", agent, task: first.task, tools: ["read"] };
-        const args =
-          surface === "delegate" ? blank : { [surface === "delegate_all" ? "children" : "steps"]: [first, blank] };
+        const args = surface === "delegate" ? blank : { children: [first, blank] };
         await assert.rejects(
           f.tools.get(surface).execute("invalid", args, undefined, undefined, { cwd: "/tmp" }),
           /blank.*This call stopped before operation admission; it started no child/s,
@@ -181,8 +179,7 @@ for (const surface of ["delegate", "delegate_all", "delegate_chain"]) {
     };
     const second = { operation_id: "correction:second", definitionId: definition.definitionId, task: first.task };
     try {
-      const args =
-        surface === "delegate" ? second : { [surface === "delegate_all" ? "children" : "steps"]: [first, second] };
+      const args = surface === "delegate" ? second : { children: [first, second] };
       await assert.rejects(
         f.tools.get(surface).execute("invalid", args, undefined, undefined, { cwd: "/tmp" }),
         (error: Error) => {

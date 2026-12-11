@@ -26,7 +26,7 @@ import {
   isEscalationAttempt,
   verifyLedger,
 } from "../src/governance/ledger.ts";
-import { MAX_CHAIN_STEPS, MAX_CHILDREN_PER_CALL } from "../src/kernel/fanout.ts";
+import { MAX_CHILDREN_PER_CALL } from "../src/kernel/fanout.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { recordLines } from "./record-fixtures.ts";
 
@@ -659,21 +659,6 @@ test("ADR-0033: a NON-chained spawn asserts no prior author", () => {
   });
   assert.equal(record.taskFrom, undefined);
   assert.ok(!("taskFrom" in record), "and the key should be absent, not present-and-undefined");
-});
-
-test("ADR-0033: MAX_CHAIN_STEPS is DERIVED from MAX_CHILDREN_PER_CALL, not merely equal to it", () => {
-  // Asserting equality could only ever fail AFTER the drift it exists to prevent: replacing the derivation with a
-  // literal `8` passed. So the source is asserted instead, which is the only way to catch a copy before it diverges.
-  assert.equal(MAX_CHAIN_STEPS, MAX_CHILDREN_PER_CALL, "sanity");
-  // Tolerates an explicit type annotation, which is semantically identical and was rejected by the first version.
-  // The captured line is reported rather than the whole file — a failure used to dump 8 KB of `fanout.ts`.
-  const source = readFileSync(new URL("../src/kernel/fanout.ts", import.meta.url), "utf8");
-  const line = source.split("\n").find((l) => l.includes("MAX_CHAIN_STEPS") && l.includes("=")) ?? "(not found)";
-  assert.match(
-    line.trim(),
-    /^export const MAX_CHAIN_STEPS(: *number)? *= *MAX_CHILDREN_PER_CALL;$/,
-    `it must be defined AS the other constant; a literal drifts silently. Found: ${line.trim()}`,
-  );
 });
 
 test("shared append preserves legacy serialization and failure callback boundaries", async () => {

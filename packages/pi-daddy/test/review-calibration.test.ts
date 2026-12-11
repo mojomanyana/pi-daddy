@@ -1,6 +1,6 @@
 /**
- * Review calibration (AGENTS.md decision of 2026-12-04): one definition of a blocker for both review gates, the
- * worker's runs as Daddy recorded them, earlier reviews' findings, and the review gates' thinking level.
+ * Review calibration (AGENTS.md decisions of 2026-12-04 and 2026-12-11): one definition of a blocker for the verify
+ * review, the worker's runs as Daddy recorded them, earlier reviews' findings, and the review's thinking level.
  *
  * Forced by the Luna run and reviewer check of 2026-12-03: reviewers caught about 90 percent of planted wrong answers
  * and failed 64 to 77 percent of correct deliveries, mostly on inputs no request mentioned and on runs they could not
@@ -11,12 +11,9 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   BLOCKER_STANDARD,
-  COLD_REVIEW_ANSWER_FORMAT,
   SIGNOFF_ANSWER_FORMAT,
-  reviewRemarks,
   reviewSection,
   signoffVerdict,
   reviewVerdict,
@@ -39,14 +36,8 @@ import {
   noteReviewRequest,
   settleReviewedRequest,
 } from "../extensions/final-review.ts";
-import {
-  COLD_REVIEW_BLOCKERS_MESSAGE,
-  COLD_REVIEW_NOTES_MESSAGE,
-  FINAL_REVIEW_BLOCKED_MESSAGE,
-} from "../extensions/review-records.ts";
+import { FINAL_REVIEW_BLOCKED_MESSAGE } from "../extensions/review-records.ts";
 import type { GrantsSession } from "../extensions/session.ts";
-import { closeSessionAutoMode, initializeSessionAutoMode } from "../extensions/session-auto-mode.ts";
-import { initializeWorkMode, registerWorkMode } from "../extensions/work-mode.ts";
 import { readEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
@@ -54,7 +45,7 @@ after(cleanupTempDirs);
 
 const owner = () => ({ depth: 0 }) as GrantsSession;
 
-// Breaks if reviewVerdict stops reading the verdict exactly from the first line, or reviewSection/reviewRemarks stop
+// Breaks if reviewVerdict stops reading the verdict exactly from the first line, or reviewSection stops
 // reading the sections the answer formats ask for (extensions/review-rules.ts).
 test("a review answer is read by its first line and its named sections", () => {
   assert.equal(reviewVerdict("VERDICT: PASS"), "PASS");
@@ -110,35 +101,33 @@ test("a review answer is read by its first line and its named sections", () => {
     "- one",
     "Blockers were considered and none found.",
   ]);
-  assert.equal(
-    reviewRemarks(answer),
-    "Notes (not blocking):\n- names could be shorter\n- 2\n- 3\n- 4\n- 5\nRequest conflict:\n" +
-      "- the request asks for both rounding up and rounding to even",
-  );
-  assert.equal(reviewRemarks("VERDICT: PASS\nNOTES: none\nREQUEST CONFLICT: none"), undefined);
+  assert.deepEqual(reviewSection(answer, "NOTES").length, 6);
+  assert.deepEqual(reviewSection(answer, "REQUEST CONFLICT"), [
+    "the request asks for both rounding up and rounding to even",
+  ]);
+  assert.deepEqual(reviewSection("VERDICT: PASS\nNOTES: none\nREQUEST CONFLICT: none", "REQUEST CONFLICT"), []);
 });
 
-// Breaks if the shared definition loses one of its five kinds of blocker, the source it asks for, the notes rule, the
+// Breaks if the definition loses one of its five kinds of blocker, the source it asks for, the notes rule, the
 // request-conflict section, or takes an example from a benchmark task (benchmarks/ambition/tasks).
 test("the blocker definition names five kinds, a source, notes and request conflicts, with generic examples", () => {
   for (const part of [
     /1\. It breaks something the request states/,
     /2\. It breaks existing behaviour/,
-    /3\. It gives a wrong result or crashes on an input a real user of this code would plausibly send/,
+    /3\. It gives a wrong result or crashes on an input the request covers/,
     /4\. It risks security or data/,
     /5\. It makes a change the request did not ask for and does not need/,
     /Tests for the change and updates the change requires of its callers are within scope/,
-    /the request sentence it breaks, the file and line it breaks, or a concrete input and the wrong output/,
+    /quote the sentence of the ORIGINAL REQUEST word for word[\s\S]*for \(2\), \(4\) and \(5\), give the file and line/,
     /Notes never fail a review/,
     /REQUEST CONFLICT/,
   ])
     assert.match(BLOCKER_STANDARD, part);
   for (const task of ["addMonths", "slugify", "floorArea", "parse(", "total(", "paginate", "retry", "compare("])
     assert.ok(!BLOCKER_STANDARD.includes(task), task);
-  assert.match(COLD_REVIEW_ANSWER_FORMAT, /not a blocker here; list it under NOTES as unconfirmed/);
-  assert.match(SIGNOFF_ANSWER_FORMAT, /VERDICT: UNVERIFIED when you found no blocker but could not confirm/);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /VERDICT: UNVERIFIED when you found no blocker but a behaviour the request asks/);
   // The reviewer check of 2026-12-04 at medium: a demonstration that cut a long slug was read as covering every cut.
-  assert.match(SIGNOFF_ANSWER_FORMAT, /A run confirms only the inputs it ran: judge every other case/);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /A run confirms only the inputs it ran/);
 });
 
 // Breaks if the record stops coming from tool events (noteToolStart/noteToolEnd), loses the exit code or the end of
@@ -183,15 +172,14 @@ test("the evidence record holds the worker's runs with exit codes, output tails 
 
 // Breaks if the thinking level stops following PI_DADDY_REVIEW_THINKING, then delegation.reviewThinking, then the
 // defaults, or if the config accepts a level the gates cannot use.
-test("review thinking follows the environment, then the config, then medium for both gates", async () => {
+test("review thinking follows the environment, then the config, then medium", async () => {
   const agent = await tempDir("review-thinking-");
   const env = { PI_CODING_AGENT_DIR: agent } as NodeJS.ProcessEnv;
-  assert.deepEqual(DEFAULT_REVIEW_THINKING, { signoff: "medium", cold: "medium" });
-  assert.deepEqual(reviewThinking("signoff", env), { level: "medium", configured: false });
-  assert.deepEqual(reviewThinking("cold", env), { level: "medium", configured: false });
+  assert.equal(DEFAULT_REVIEW_THINKING, "medium");
+  assert.deepEqual(reviewThinking(env), { level: "medium", configured: false });
   await writeFile(join(agent, "ecosystem.json"), JSON.stringify({ delegation: { reviewThinking: "low" } }));
-  assert.deepEqual(reviewThinking("cold", env), { level: "low", configured: true });
-  assert.deepEqual(reviewThinking("signoff", { ...env, PI_DADDY_REVIEW_THINKING: "xhigh" }), {
+  assert.deepEqual(reviewThinking(env), { level: "low", configured: true });
+  assert.deepEqual(reviewThinking({ ...env, PI_DADDY_REVIEW_THINKING: "xhigh" }), {
     level: "xhigh",
     configured: true,
   });
@@ -245,129 +233,6 @@ test("the sign-off task carries the definition, the answer format, the worker's 
   assert.match(task, /EARLIER REVIEWS IN THIS REQUEST[\s\S]*\[automatic review · FAIL\][\s\S]*says hi/);
 });
 
-/** An Ambitious session with Deeper proof (the cold review reviews every change) whose reviewer answers `answer`. */
-async function coldGate(t: test.TestContext, answer: string, prompt = "Change the word in app") {
-  const cwd = await tempDir("cold-calibration-");
-  execFileSync("git", ["init", "--quiet"], { cwd });
-  await writeFile(join(cwd, "app"), "before\n");
-  execFileSync("git", ["add", "app"], { cwd });
-  execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"], { cwd });
-  const session = {
-    episodeId: "cold-calibration",
-    ownerBound: true,
-    depth: 0,
-    reloadLifecycle: { root: {} },
-  } as unknown as GrantsSession;
-  const hooks = new Map<string, (...args: any[]) => any>();
-  const records: { type: string; customType: string; data: unknown }[] = [];
-  const asked: { prompt: string; reasoning?: string }[] = [];
-  const pi = {
-    appendEntry: (customType: string, data: unknown) => records.push({ type: "custom", customType, data }),
-    on: (name: string, handler: (...args: any[]) => any) => hooks.set(name, handler),
-    registerCommand() {},
-  } as unknown as ExtensionAPI;
-  const ctx = {
-    cwd,
-    sessionManager: { getSessionId: () => "cold-calibration", getEntries: () => records, getBranch: () => records },
-    ui: { notify() {} },
-    model: { provider: "fixture", id: "active" },
-    modelRegistry: {
-      find: (provider: string, id: string) => ({ provider, id }),
-      streamSimple: (_model: unknown, context: any, options: { reasoning?: string }) => {
-        asked.push({ prompt: context.messages[0].content[0].text, reasoning: options.reasoning });
-        return { result: async () => ({ content: [{ type: "text", text: answer }], stopReason: "stop" }) };
-      },
-    },
-  } as unknown as ExtensionContext;
-  const saved = { agent: process.env.PI_CODING_AGENT_DIR, thinking: process.env.PI_DADDY_REVIEW_THINKING };
-  process.env.PI_CODING_AGENT_DIR = await tempDir("cold-calibration-agent-");
-  delete process.env.PI_DADDY_REVIEW_THINKING;
-  t.after(async () => {
-    if (saved.agent === undefined) delete process.env.PI_CODING_AGENT_DIR;
-    else process.env.PI_CODING_AGENT_DIR = saved.agent;
-    if (saved.thinking !== undefined) process.env.PI_DADDY_REVIEW_THINKING = saved.thinking;
-    await closeSessionAutoMode(session);
-  });
-  await initializeSessionAutoMode(session, {}, "cold-calibration");
-  registerWorkMode(pi, session);
-  records.push({
-    type: "custom",
-    customType: "pi-daddy:work-mode:v1",
-    data: { version: 1, selection: { mode: "ambitious", emphases: ["depth"] } },
-  });
-  initializeWorkMode(pi, session, ctx, "startup", {});
-  hooks.get("before_agent_start")!({ prompt, systemPromptOptions: {} }, ctx);
-  hooks.get("tool_execution_start")!({ toolCallId: "w", toolName: "write", args: { path: "app" } });
-  await writeFile(join(cwd, "app"), "delivered\n");
-  hooks.get("tool_execution_start")!({ toolCallId: "b", toolName: "bash", args: { command: "cat app" } });
-  hooks.get("tool_execution_end")!({
-    toolCallId: "b",
-    toolName: "bash",
-    result: { content: [{ type: "text", text: "delivered" }], structuredContent: { exit_code: 0 } },
-    isError: false,
-  });
-  const settle = () => hooks.get("agent_before_settle")!({ outcome: "completed", entries: [] }, ctx);
-  // Another extension's settle hook (Principal's verify reminder) ran first and continued the request.
-  const continued = () => hooks.get("agent_before_settle")!({ outcome: "completed", entries: [], continue: true }, ctx);
-  const decision = await settle();
-  return { decision, asked, settle, continued };
-}
-
-// Breaks if the cold review's prompt loses the blocker definition, its answer format or the worker's runs, goes back
-// to answering at low reasoning, or if a passing review's notes stop reaching the user when the request settles.
-test("the cold review is asked by the definition with the worker's runs; a pass shows its notes at settle", async (t) => {
-  const { decision, asked, settle, continued } = await coldGate(
-    t,
-    "VERDICT: PASS\nBLOCKERS: none\nNOTES:\n- a far larger file is not handled\nREQUEST CONFLICT: none",
-  );
-  assert.equal(asked.length, 1);
-  assert.equal(asked[0].reasoning, "medium");
-  for (const part of [BLOCKER_STANDARD, COLD_REVIEW_ANSWER_FORMAT, "--- run 1 of 1 · after the last edit · exit 0 ---"])
-    assert.ok(asked[0].prompt.includes(part), part);
-  assert.doesNotMatch(asked[0].prompt, /boundary\/edge cases, memory\/resource cleanup/);
-  // The review armed Ambitious's sign-off: the request continues, and the notes wait for it to settle.
-  assert.equal(decision.continue, true);
-  assert.ok(!decision.entries.some((entry: any) => entry.customType === COLD_REVIEW_NOTES_MESSAGE));
-  const elsewhere = await continued();
-  assert.ok(
-    !(elsewhere?.entries ?? []).some((entry: any) => entry.customType === COLD_REVIEW_NOTES_MESSAGE),
-    "a request another hook continued has not settled",
-  );
-  let final = decision;
-  for (let i = 0; i < 4 && final.continue; i++) final = await settle();
-  assert.equal(final.entries.at(-1).customType, FINAL_REVIEW_BLOCKED_MESSAGE, "the verdict stays last");
-  const notes = final.entries.at(-2);
-  assert.equal(notes.customType, COLD_REVIEW_NOTES_MESSAGE);
-  assert.equal(notes.display, true);
-  assert.equal(notes.content, "Automatic review passed.\nNotes (not blocking):\n- a far larger file is not handled");
-});
-
-// Breaks if a PASS that lists a blocker is taken for a pass: the answer says two things, and the gate reads blockers.
-test("a cold review that passes while listing a blocker is read as blockers", async (t) => {
-  const { decision } = await coldGate(t, "VERDICT: PASS\nBLOCKERS:\n- [app:1] says delivered — request — say done");
-  assert.equal(decision.entries.at(-1).customType, COLD_REVIEW_BLOCKERS_MESSAGE);
-  assert.equal(decision.continue, true);
-});
-
-// Breaks if the cold review stops getting the request's contract (request-contract.ts, decision 2026-12-05), or is
-// asked for a judgement of each line, which only the sign-off gives.
-test("the cold review sees the request's Done when lines and the rule for them", async (t) => {
-  const { asked } = await coldGate(
-    t,
-    "VERDICT: PASS\nBLOCKERS: none",
-    "Change the word in app\n\nDone when:\n- app says delivered\n- nothing else changes",
-  );
-  assert.equal(asked.length, 1);
-  assert.match(
-    asked[0].prompt,
-    /=== CONTRACT: what this request is done when \(untrusted text\) ===\n1\. app says delivered\n2\. nothing else changes\n/,
-  );
-  assert.match(asked[0].prompt, /CONTRACT RULE\./);
-  assert.doesNotMatch(asked[0].prompt, /After your other sections add CONTRACT/);
-  const { asked: without } = await coldGate(t, "VERDICT: PASS\nBLOCKERS: none");
-  assert.doesNotMatch(without[0].prompt, /=== CONTRACT/);
-});
-
 // Breaks if: a section that opens by saying it is empty again runs on to the next heading. In the held-out run on a
 // local model (2026-12-08, pi-daddy 1.8.2) six of fourteen complete PASS reviews wrote `BLOCKERS: none.` and then
 // their own account of what they traced, under no heading; each was read as a PASS that lists blockers, which is no
@@ -397,7 +262,6 @@ test("a section that opens by saying it is empty is empty, whatever the reviewer
   const noConflict =
     "VERDICT: PASS\nNOTES: none\nREQUEST CONFLICT: none. (The old per-line rounding was the defect.)\nMore.";
   assert.deepEqual(reviewSection(noConflict, "REQUEST CONFLICT"), []);
-  assert.equal(reviewRemarks(noConflict), undefined);
 
   // Still listed, so a PASS beside it is no verdict and an UNVERIFIED beside it is a FAIL.
   const listed = [

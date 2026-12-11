@@ -62,8 +62,8 @@ async function snapshotMeasureAndHold(cwd: string, head: string) {
   assert.equal(start.head, head);
   assert.equal(start.tree, EMPTY_TREE, "an empty working copy is the empty tree");
   assert.equal(snapshotFailedInRepository(session), false);
-  beginReviewedRequest(session, cwd, start, true);
-  assert.equal(signoffFollowsDelivery(session), true, "so Standard's sign-off follows the delivered change");
+  beginReviewedRequest(session, cwd, start, "size");
+  assert.equal(signoffFollowsDelivery(session), true, "so the verify review follows the delivered change");
 
   await writeFile(join(cwd, "cache.cjs"), lines(80));
   await writeFile(join(cwd, "cache.test.cjs"), lines(20));

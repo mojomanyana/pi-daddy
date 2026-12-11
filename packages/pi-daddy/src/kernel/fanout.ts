@@ -4,8 +4,6 @@ import { GovernanceRefusal, refusal } from "./refusals.ts";
 
 /** Standard-mode active descendant allowance across branches, excluding the owner session. */
 export const STANDARD_FANOUT_BUDGET = 8;
-/** Ambitious-mode active descendant allowance across branches, excluding the owner session. */
-export const AMBITIOUS_FANOUT_BUDGET = 24;
 /** Active descendant allowance, excluding the owner session, when nothing is configured. */
 export const DEFAULT_FANOUT_BUDGET = STANDARD_FANOUT_BUDGET;
 
@@ -17,16 +15,6 @@ export const DEFAULT_FANOUT_BUDGET = STANDARD_FANOUT_BUDGET;
  * capacity across overlapping calls.
  */
 export const MAX_CHILDREN_PER_CALL = 8;
-
-/**
- * Steps a single `delegate_chain` may contain — ADR-0033.
- *
- * **Derived from `MAX_CHILDREN_PER_CALL` so the two cannot drift.** A chain is not concurrent, so the blast-radius
- * argument for that constant does not apply directly; what does apply is that one tool call should not be able to
- * create an unbounded number of descendants, and eight is already a long pipeline. Sharing the number also means an
- * operator learns one bound rather than two.
- */
-export const MAX_CHAIN_STEPS = MAX_CHILDREN_PER_CALL;
 
 /** Absent uses the existing default; explicit zero stays exhausted and malformed input refuses. */
 export function budgetFromEnv(raw: string | undefined): number {

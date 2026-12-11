@@ -516,7 +516,7 @@ function doesNotEstablish(manifest, sets) {
   if (manifest.reps < 2) notes.push("With one repetition, whether a verdict repeats was not measured at all.");
   if (manifest.strongModel) {
     notes.push(
-      `A -strong-review arm is its same-model arm with two more settings: the strong model tier is \`${manifest.strongModel}\` and the \`review\` role follows that tier. That moves more than the model of two reviews. In Standard, pi-daddy starts an automatic cold review only when a strong tier differs from the session's model, so \`standard-strong-review\` also has a review that \`standard\` does not have at all (for a change of two or more files or 60 or more diff lines). The strong tier also carries an escalation review, \`quick_review\` in its review and architect roles and a tournament's judge. A difference between the two arms is the effect of all of that together.`,
+      `A -strong-review arm is its same-model arm with two more settings: the strong model tier is \`${manifest.strongModel}\` and the \`review\` role follows that tier. That moves the verify review, and with it \`quick_review\` in its review and architect roles and a tournament's judge, which also follow the strong tier. A difference between the two arms is the effect of all of that together. (Until pi-daddy 2.0.0 the strong tier also ran an automatic cold review and an escalation review; a run of an earlier pi-daddy shows them in the table of independent checks.)`,
       "Where a review ran is a setting pi-daddy resolves, not something this runner enforces: a strong model that Pi cannot find or has no credential for falls back to the session's model without a word, and a session may name a model for a child itself. The table of independent checks shows the models as recorded; read it before reading the arms' results. A cold review is recorded under the model that answered, which a provider may name differently from the model asked for.",
       "Cost with two models: every usage record carries the cost Pi computed for that record's own model from its catalog price (or the provider's bill), and a session's cost is their sum, so models with different prices are added at their own prices. When either model has no catalog price, its records have no known cost and every session that used it has an unknown total; no price is assumed.",
     );
@@ -575,8 +575,8 @@ export function renderMarkdown(report) {
       ? [
           `Strong model: \`${run.strongModel}\`. ` +
             (strongArms.size
-              ? `In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's reviews (the automatic cold review and the governed \`review\` child) are set to run on it; the session and everything else stay on \`${run.model}\`.`
-              : `No arm of this run reviews on it. An arm whose switch names a planner (\`-tests-strong\`) makes its planning call and writes its acceptance tests on it; sessions and reviews stay on \`${run.model}\`.`),
+              ? `In ${[...strongArms].map((arm) => `\`${arm}\``).join(" and ")} pi-daddy's verify review (the governed \`review\` child) is set to run on it; the session and everything else stay on \`${run.model}\`.`
+              : `No arm of this run reviews on it; sessions and reviews stay on \`${run.model}\`.`),
         ]
       : []),
     `Repetitions: ${run.repetitions}. Baseline: \`${report.baseline}\`. Frozen digest of these tasks: \`${run.tasksDigest.slice(0, 16)}\`. Harness commit: \`${run.harness?.commit ?? UNKNOWN}\`${run.harness?.dirty ? " (with uncommitted changes)" : ""}.`,

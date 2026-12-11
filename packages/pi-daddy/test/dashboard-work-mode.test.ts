@@ -69,7 +69,7 @@ test("Work mode is an optional separate group; older snapshots keep their existi
   const text = dashboardSettingsLines(settings(mode), false, "work-mode", 100).join("\n");
   assert.ok(text.indexOf("PERMISSIONS") < text.indexOf("WORK MODE"));
   assert.ok(text.indexOf("WORK MODE") < text.indexOf("JEV"));
-  assert.match(text, /Standard: Current behavior/);
+  assert.match(text, /Standard: a review only when the request asks for one/);
   assert.match(text, /Active now: Idle/);
   assert.match(text, /resets to Standard after \/new/);
   assert.deepEqual(visibleSettingKeys(old.jev, false, true).slice(0, 3), ["auto", "work-mode", "jev"]);
@@ -83,26 +83,23 @@ test("Work mode is an optional separate group; older snapshots keep their existi
   }
 });
 
-test("the editor combines emphases locally and only explicit Apply creates an authenticated action", () => {
+test("the editor switches mode and scope locally and only explicit Apply creates an authenticated action", () => {
   const mode = standard();
   const editor = openWorkModeEditor(mode, owner)!;
   assert.equal(workModeEditorKey(editor, "return"), undefined);
   assert.equal(editor.selection.mode, "ambitious");
-  assert.match(workModeEditorLines(editor).join("\n"), /None selected: balanced; Pi chooses useful directions/);
-  editor.selected = "speed";
-  workModeEditorKey(editor, " ");
-  editor.selected = "depth";
-  workModeEditorKey(editor, "return");
+  assert.match(workModeEditorLines(editor).join("\n"), /Ambitious · verify every change/);
+  assert.doesNotMatch(workModeEditorLines(editor).join("\n"), /emphas/i, "no emphases since 2.0.0");
   editor.selected = "scope";
   workModeEditorKey(editor, "return");
-  assert.deepEqual(editor.selection.emphases, ["speed", "depth"]);
+  assert.deepEqual(editor.selection.emphases, []);
   assert.deepEqual(mode, standard(), "editing never mutates the owner observation");
   assert.match(workModeEditorLines(editor).join("\n"), /Expires after one request, including its children/);
   editor.selected = "apply";
   assert.equal(workModeEditorKey(editor, "return"), "apply-work-mode");
   assert.deepEqual(workModeEditAction(editor, mode, owner), {
     action: "set-work-mode",
-    selection: { mode: "ambitious", emphases: ["speed", "depth"] },
+    selection: { mode: "ambitious", emphases: [] },
     scope: "next-request",
     expectedOwner: owner,
   });
@@ -127,13 +124,13 @@ test("the editor combines emphases locally and only explicit Apply creates an au
 test("active and future mode are explicit and stale, disconnected or inherited drafts cannot apply", () => {
   const mode: WorkModeSnapshot = {
     ...standard(),
-    active: { mode: "ambitious", emphases: ["depth"] },
-    nextRequest: { mode: "ambitious", emphases: ["speed", "range"] },
+    active: { mode: "ambitious", emphases: [] },
+    nextRequest: { mode: "ambitious", emphases: [] },
   };
   const text = workModeOverview(mode).join("\n");
-  assert.match(text, /Active now: Ambitious.*Deeper proof/);
+  assert.match(text, /Active now: Ambitious \(verify on every change\)/);
   assert.match(text, /Session default: Standard/);
-  assert.match(text, /Next request only: Ambitious.*Faster delivery.*Broader approaches/);
+  assert.match(text, /Next request only: Ambitious \(verify on every change\)/);
   const editor = openWorkModeEditor(mode, owner)!;
   assert.equal(editor.scope, "next-request");
   assert.equal(workModeEditAction(editor, mode, { ...owner, generation: "new-owner" }), undefined);

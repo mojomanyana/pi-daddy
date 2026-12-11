@@ -1,4 +1,4 @@
-/** Features as settings: the environment, the saved list and the default (extensions/features.ts; 2026-12-06). */
+/** Features as settings: the environment, the saved list and the default (extensions/features.ts; 2026-12-06, 2026-12-11). */
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,15 +29,19 @@ test("the environment decides alone when it is set, then the saved settings, the
   // saved features, saved settings are ignored when the variable is unset, or something is on that nobody named.
   const env = await profile();
   assert.deepEqual(namedFeatures(env), { names: [...DEFAULT_FEATURES], source: "default" });
-  // The shipped default is the four features whose marks held on the holdout run (AGENTS.md, 2026-12-07). One that
-  // missed a mark, was dropped, or sends requests to another provider is never on unless somebody names it.
-  assert.deepEqual(DEFAULT_FEATURES, ["editcheck", "brief", "answer", "fixfirst"]);
-  assert.deepEqual(on(env), ["editcheck", "brief", "answer", "fixfirst"]);
-  for (const off of ["ledger", "oracle", "acceptance", "profile"] as const) assert.equal(featureOn(off, env), false);
+  // The shipped default is the three guards whose marks held on the holdout run (AGENTS.md, 2026-12-07). The verify
+  // review and the tournament tool are on only when somebody names them (decision 2026-12-11).
+  assert.deepEqual(DEFAULT_FEATURES, ["editcheck", "brief", "answer"]);
+  assert.deepEqual(on(env), ["editcheck", "brief", "answer"]);
+  for (const off of ["verify", "tournament"] as const) assert.equal(featureOn(off, env), false);
 
-  saveEcosystemConfig({ features: ["editcheck", "Acceptance", "no-such-feature"] }, env);
-  assert.deepEqual(namedFeatures(env), { names: ["editcheck", "acceptance", "no-such-feature"], source: "settings" });
-  assert.deepEqual(on(env), ["editcheck", "ledger", "acceptance"], "acceptance brings the ledger with it");
+  // A name removed on 2026-12-11 (or never known) in an old file is ignored.
+  saveEcosystemConfig({ features: ["editcheck", "Verify", "probes", "no-such-feature"] }, env);
+  assert.deepEqual(namedFeatures(env), {
+    names: ["editcheck", "verify", "probes", "no-such-feature"],
+    source: "settings",
+  });
+  assert.deepEqual(on(env), ["editcheck", "verify"]);
 
   assert.deepEqual(on({ ...env, PI_DADDY_FEATURES: "" }), [], "an empty variable means none, not the settings");
   assert.deepEqual(namedFeatures({ ...env, PI_DADDY_FEATURES: "brief" }), { names: ["brief"], source: "environment" });
@@ -51,69 +55,41 @@ test("the environment decides alone when it is set, then the saved settings, the
 });
 
 test("a feature is switched in the saved settings, and refused where the switch would do nothing", async () => {
-  // Breaks if: a toggle rewrites other settings, saves an unknown name, appears to work while the environment
-  // overrides it, or turns the ledger off underneath the features that need it.
+  // Breaks if: a toggle rewrites other settings, saves an unknown name, or appears to work while the environment
+  // overrides it.
   const env = await profile();
   saveEcosystemConfig({ models: { strong: "p/strong" }, dashboard: { autoStart: true } }, env);
   // Starting from an empty saved list, so the defaults play no part in what is written.
   saveEcosystemConfig({ models: { strong: "p/strong" }, dashboard: { autoStart: true }, features: [] }, env);
-  assert.equal(setFeature("fixfirst", true, env), "feature fixfirst=on");
-  assert.equal(setFeature("acceptance", true, env), "feature acceptance=on");
+  assert.equal(setFeature("verify", true, env), "feature verify=on");
+  assert.equal(setFeature("tournament", true, env), "feature tournament=on");
   assert.deepEqual(readEcosystemConfig(env), {
     models: { strong: "p/strong" },
     dashboard: { autoStart: true },
-    features: ["acceptance", "fixfirst"],
+    features: ["verify", "tournament"],
   });
-  assert.deepEqual(on(env), ["ledger", "acceptance", "fixfirst"]);
-  assert.throws(() => setFeature("ledger", false, env), /ledger is needed by oracle and acceptance/);
-  assert.equal(setFeature("acceptance", false, env), "feature acceptance=off");
-  assert.deepEqual(on(env), ["fixfirst"]);
-  assert.throws(() => setFeature("everything", true, env), /Unknown feature/);
+  assert.deepEqual(on(env), ["verify", "tournament"]);
+  assert.equal(setFeature("tournament", false, env), "feature tournament=off");
+  assert.deepEqual(on(env), ["verify"]);
+  for (const removed of ["everything", "probes", "nosignoff", "ledger"])
+    assert.throws(() => setFeature(removed, true, env), /Unknown feature/);
   assert.throws(
     () => setFeature("brief", true, { ...env, PI_DADDY_FEATURES: "" }),
     /PI_DADDY_FEATURES is set in this session's environment and decides the features/,
   );
-  assert.deepEqual(readEcosystemConfig(env)?.features, ["fixfirst"]);
+  assert.deepEqual(readEcosystemConfig(env)?.features, ["verify"]);
 
-  // One step for everything: all on leaves out the feature that sends requests elsewhere and the one that takes a
-  // check away, unless either was already on.
-  const namedOnly = ["profile", "nosignoff"];
+  // One step for everything, and back.
   assert.equal(setFeature("all", true, env), "feature all=on");
-  assert.deepEqual(
-    readEcosystemConfig(env)?.features,
-    FEATURES.filter((feature) => !namedOnly.includes(feature)),
-  );
-  setFeature("profile", true, env);
-  setFeature("all", true, env);
-  assert.deepEqual(
-    readEcosystemConfig(env)?.features,
-    FEATURES.filter((feature) => feature !== "nosignoff"),
-  );
-  // Breaks if: `all` starts to switch the sign-off review off. `nosignoff` is the one feature that removes a check,
-  // so it is on only when it is named, in the settings and in the environment alike.
-  assert.equal(featureOn("nosignoff", env), false);
-  assert.equal(featureOn("nosignoff", { ...env, PI_DADDY_FEATURES: "all" }), false);
-  assert.equal(featureOn("nosignoff", { ...env, PI_DADDY_FEATURES: "editcheck,nosignoff" }), true);
-  assert.equal(setFeature("nosignoff", true, env), "feature nosignoff=on");
-  assert.equal(featureOn("nosignoff", env), true);
-  setFeature("all", true, env);
   assert.deepEqual(readEcosystemConfig(env)?.features, [...FEATURES]);
   setFeature("all", false, env);
   assert.deepEqual(readEcosystemConfig(env)?.features, []);
   assert.deepEqual(namedFeatures(env), { names: [], source: "settings" });
 
-  // `all` in a hand-edited file is written out as the features it stands for, without the one that sends data.
+  // `all` in a hand-edited file is written out as the features it stands for.
   saveEcosystemConfig({ features: ["all"] }, env);
   setFeature("answer", false, env);
-  assert.deepEqual(readEcosystemConfig(env)?.features, [
-    "editcheck",
-    "brief",
-    "ledger",
-    "oracle",
-    "acceptance",
-    "fixfirst",
-    "probes",
-  ]);
+  assert.deepEqual(readEcosystemConfig(env)?.features, ["editcheck", "brief", "verify", "tournament"]);
   assert.throws(
     () => saveEcosystemConfig({ features: "all" as never }, env) && readEcosystemConfig(env),
     /list of feature names/,
@@ -132,7 +108,7 @@ test("the dashboard shows each feature with who decided it, and its toggle reach
   );
   // The first toggle from the defaults writes the defaults out with the change, so nothing else flips with it.
   setFeature("brief", false, env);
-  assert.deepEqual(readEcosystemConfig(env)?.features, ["editcheck", "answer", "fixfirst"]);
+  assert.deepEqual(readEcosystemConfig(env)?.features, ["editcheck", "answer"]);
   saveEcosystemConfig({ features: [] }, env);
   const states = featureStates(env);
   assert.equal(states.source, "settings");
@@ -141,8 +117,8 @@ test("the dashboard shows each feature with who decided it, and its toggle reach
     [...FEATURES],
   );
   assert.ok(states.items.every((item) => item.on === false && item.note === FEATURE_NOTES[item.name]));
-  for (const costly of ["oracle", "acceptance"] as const) assert.match(FEATURE_NOTES[costly], /extra cost/);
-  assert.match(FEATURE_NOTES.profile, /sends it to that model's provider/);
+  assert.match(FEATURE_NOTES.verify, /about a minute more/);
+  assert.match(FEATURE_NOTES.tournament, /several builds' cost/);
 
   const state = (): WebDashboardState =>
     ({
@@ -206,12 +182,12 @@ test("the dashboard shows each feature with who decided it, and its toggle reach
   assert.match(panel, /Quality features/);
   assert.match(panel, /\[u\] Choose a feature to toggle \(next request\)/);
   assert.match(panel, /\[x\] editcheck {2}Check the syntax of a file after each edit/);
-  assert.match(panel, /\[ \] acceptance {2}Tests written first on the strong tier/);
-  const fixed = { ...state(), features: featureStates({ ...env, PI_DADDY_FEATURES: "ledger" }) } as WebDashboardState;
+  assert.match(panel, /\[ \] verify\s+Review each delivered change with probes/);
+  const fixed = { ...state(), features: featureStates({ ...env, PI_DADDY_FEATURES: "verify" }) } as WebDashboardState;
   const fixedPanel = renderTerminalPanel(fixed, "", 100, 5, 80);
   assert.match(fixedPanel, /Set by PI_DADDY_FEATURES for this session/);
   assert.doesNotMatch(fixedPanel, /\[u\] Choose a feature/);
-  assert.match(fixedPanel, /\[x\] ledger/);
+  assert.match(fixedPanel, /\[x\] verify/);
   assert.match(fixedPanel, /\[ \] editcheck/);
 });
 
@@ -259,21 +235,21 @@ test("the running dashboard of a real session lists the features and saves a tog
     const at = (path: string) => `${url.origin}${path}${url.search}`;
     const read = async () => ((await (await fetch(at("/api/state"))).json()) as WebDashboardState).features!;
     assert.equal((await read()).source, "default");
-    assert.equal(featureOn("ledger"), false);
+    assert.equal(featureOn("verify"), false);
     const posted = await fetch(at("/api/config"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toggleFeature: { name: "ledger", enabled: true } }),
+      body: JSON.stringify({ toggleFeature: { name: "verify", enabled: true } }),
     });
     assert.equal(posted.status, 200);
-    assert.deepEqual(readEcosystemConfig()?.features, ["editcheck", "brief", "answer", "ledger", "fixfirst"]);
+    assert.deepEqual(readEcosystemConfig()?.features, ["editcheck", "brief", "answer", "verify"]);
     const after = await read();
     assert.equal(after.source, "settings");
     assert.deepEqual(
       after.items.filter((item) => item.on).map((item) => item.name),
-      ["editcheck", "brief", "answer", "ledger", "fixfirst"],
+      ["editcheck", "brief", "answer", "verify"],
     );
-    assert.equal(featureOn("ledger"), true, "the session itself sees it from the next request");
+    assert.equal(featureOn("verify"), true, "the session itself sees it from the next request");
   } finally {
     await dashboard.handler("stop", ctx);
   }

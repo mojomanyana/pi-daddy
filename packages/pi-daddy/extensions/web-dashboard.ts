@@ -2,7 +2,7 @@
  * Standalone /dashboard command + auto-attach locator + Pi TUI live footer.
  * Supports 5-tab Terminal Side Panel (`pi-daddy panel`) & Web UI, live steering, usage/cost,
  * Bookie/Scout observations, auto-split (tmux, WezTerm, Kitty, Ghostty, macOS iTerm2, Windows Terminal),
- * strong-model escalation, and 2-stage classifier-driven session harvesting.
+ * and 2-stage classifier-driven session harvesting.
  */
 import { ecosystemToolLabel, summarizeObservations } from "./dashboard-activity.ts";
 import { connectedEcosystemPreferences, repairUnavailableTiers } from "./ecosystem-preferences.ts";
@@ -20,6 +20,7 @@ import {
 } from "../src/products/web-dashboard.ts";
 import { PanelServerLifecycle } from "../src/products/panel-server-lifecycle.ts";
 import { featureStates, setFeature } from "./features.ts";
+import { reconcileActiveDelegationTools } from "./delegation-activation.ts";
 import {
   openInBrowser,
   openTerminalSplit,
@@ -52,7 +53,8 @@ import { requestHealthFeed } from "./request-health.ts";
 
 const MAX_EVENTS = 60;
 const MAX_TASKS = 30;
-const OPTIONAL_TOOLS = ["delegate_tournament", "quick_review", "delegate_all", "delegate_chain"] as const;
+// `delegate_tournament` is the `tournament` feature in Settings (decision 2026-12-11), not a session toggle.
+const OPTIONAL_TOOLS = ["quick_review", "delegate_all"] as const;
 const THINKING_ALLOWED = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): void {
@@ -213,7 +215,11 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     if (patch.toggleTool && !(OPTIONAL_TOOLS as readonly string[]).includes(patch.toggleTool.name))
       throw new Error("Unknown toggleable tool");
     // Saved for every session of this profile; it applies from the next request (extensions/features.ts).
-    if (patch.toggleFeature) record("config", setFeature(patch.toggleFeature.name, patch.toggleFeature.enabled));
+    if (patch.toggleFeature) {
+      record("config", setFeature(patch.toggleFeature.name, patch.toggleFeature.enabled));
+      // The tournament tool is offered or withdrawn at once, not from the next session.
+      if (patch.toggleFeature.name === "tournament") reconcileActiveDelegationTools(pi, session);
+    }
     if (patch.modelTiers) {
       const cfg = readEcosystemConfig() ?? {};
       const models = { ...cfg.models };
@@ -307,12 +313,6 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
             record("auto", enabled ? "ON" : "OFF");
           },
           onConfigChange: applyConfig,
-          onEscalate: (reason) => {
-            harvestTracker.markEscalated();
-            recordTask("escalate", "requested", reason ?? "manual escalation");
-            pi.events?.emit("pi-daddy:escalate-request:v1", { reason: reason ?? "panel" });
-            record("escalate", reason ?? "manual escalation");
-          },
           onHarvest: (reason) => {
             const pending = pendingHarvestSuggestion;
             const cwd = pending?.cwd ?? lastCtx?.cwd ?? session.cwd;
@@ -445,7 +445,6 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     const p = payload as { command?: string; signature?: string } | undefined;
     harvestTracker.markThrash(`${p?.command ?? "check"}: ${p?.signature ?? "thrash"}`);
   });
-  pi.events?.on?.("pi-daddy:escalate-request:v1", () => harvestTracker.markEscalated());
   pi.events?.on?.("pi-daddy:review-blocker:v1", (payload: unknown) => {
     harvestTracker.markReviewBlocker((payload as { feedback?: string } | undefined)?.feedback);
   });

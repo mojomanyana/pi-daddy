@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -510,13 +510,12 @@ test("the quality features' traces are read from the session file", () => {
   });
   const source = (file) => readFileSync(join(REPOSITORY_ROOT, "packages/pi-daddy", file), "utf8");
   assert.ok(source("extensions/workspace-brief.ts").includes(`"${QUALITY_MARKS.brief}`));
-  assert.ok(source("src/kernel/oracle.ts").includes(`"${QUALITY_MARKS.oracle}`));
   assert.ok(source("extensions/edit-check.ts").includes(`\`${QUALITY_MARKS.editNote}`));
-  for (const name of ["pi-daddy-request-brief", "pi-daddy-requirements-check"])
-    assert.ok(source("extensions/quality.ts").includes(`"${name}"`), name);
-  assert.ok(source("extensions/request-health.ts").includes('"pi-daddy-acceptance"'));
-  // The request profile's entry (readProfile) is named the same in pi-daddy.
-  assert.ok(source("extensions/request-profile.ts").includes('"pi-daddy-request-profile"'));
+  assert.ok(source("extensions/quality.ts").includes('"pi-daddy-request-brief"'));
+  // The planning advice, the requirements check, the acceptance record and the request profile were removed from
+  // pi-daddy in 2.0.0 (decision 2026-12-11); they are still read, so a run of an earlier pi-daddy reports the same.
+  for (const gone of ["src/kernel/oracle.ts", "extensions/acceptance-tests.ts", "extensions/request-profile.ts"])
+    assert.ok(!existsSync(join(REPOSITORY_ROOT, "packages/pi-daddy", gone)), gone);
 });
 
 // Breaks if readProfile stops keeping the last request's profile (a session has one entry per request), lets a

@@ -71,7 +71,7 @@ test("missing, duplicate, mismatched, overridden and synthetic tool origins neve
 
 test("Daddy tools require their actual explicit entrypoint and the existing delegation capability", () => {
   const extensionPath = "/selected/grants.ts";
-  const childToolSources = ["delegate", "delegate_all", "delegate_chain", "delegate_describe"].map((name) => ({
+  const childToolSources = ["delegate", "delegate_all", "delegate_describe"].map((name) => ({
     name,
     sourceInfo: { source: "local", path: extensionPath },
   }));
@@ -82,11 +82,11 @@ test("Daddy tools require their actual explicit entrypoint and the existing dele
     catalog: undefined,
     ownGrant: childToolSources.map(({ name }) => `tool:${name}`),
   };
-  const plan = planDelegation({ task: "coordinate", tools: ["delegate", "delegate_chain"] }, ctx);
+  const plan = planDelegation({ task: "coordinate", tools: ["delegate", "delegate_all"] }, ctx);
   assert.equal(plan.ok, true);
   assert.equal(plan.args[plan.args.indexOf("-e") + 1], extensionPath);
-  assert.equal(plan.args[plan.args.indexOf("--tools") + 1], "delegate,delegate_chain");
-  assert.equal(planDelegation({ task: "coordinate", tools: ["delegate_chain"] }, ctx).ok, false);
+  assert.equal(plan.args[plan.args.indexOf("--tools") + 1], "delegate,delegate_all");
+  assert.equal(planDelegation({ task: "coordinate", tools: ["delegate_all"] }, ctx).ok, false);
   assert.equal(
     planDelegation({ task: "coordinate", tools: ["delegate"] }, { ...ctx, extensionPath: undefined }).ok,
     false,

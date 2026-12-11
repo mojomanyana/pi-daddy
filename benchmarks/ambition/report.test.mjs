@@ -437,7 +437,7 @@ test("a run with a strong model reports where the independent checks ran and wha
   const markdown = renderMarkdown(report);
   assert.match(
     markdown,
-    /^Strong model: `p\/strong`\. In `standard-strong-review` pi-daddy's reviews .* stay on `p\/cheap`\.$/m,
+    /^Strong model: `p\/strong`\. In `standard-strong-review` pi-daddy's verify review .* stay on `p\/cheap`\.$/m,
   );
   assert.match(markdown, /\| `standard-strong-review` \| `p\/strong` x1 \| `p\/cheap` x1, `p\/strong` x1 \|/);
   assert.match(markdown, /\| `ambitious` \| `p\/cheap` x1 \| `p\/cheap` x1 \|/);
@@ -827,14 +827,14 @@ test("what followed a FAIL sign-off is summarised per arm against the verifier",
 
 // Breaks if a run whose strong model only plans and writes tests is again described as reviewing on it: the smoke
 // run of 2026-12-06 printed "In  pi-daddy's reviews ... are set to run on it" with no arm named.
-test("a strong model that no arm reviews on is described as the planner's model", () => {
+test("a strong model that no arm reviews on is said to be used by none", () => {
   const tasks = [task("t1", "working")];
   const planner = buildReport({
     manifest: { ...manifest(tasks, ["standard"], 1), strongModel: "p/strong", strongReviewArms: [] },
     sessions: [session("t1", "standard", 1)],
   });
   const text = renderMarkdown(planner);
-  assert.match(text, /Strong model: `p\/strong`\. No arm of this run reviews on it\./);
+  assert.match(text, /Strong model: `p\/strong`\. No arm of this run reviews on it;/);
   assert.doesNotMatch(text, /In {2}pi-daddy/);
 });
 

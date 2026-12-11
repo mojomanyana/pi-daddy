@@ -33,7 +33,10 @@ import type { ChildUsageTotals } from "../governance/ledger-events.ts";
  */
 export const MODEL_USAGE_ENTRY = "pi-daddy:model-usage:v1";
 
-/** The tools whose results report children's usage. `delegate_describe` starts nothing. */
+/**
+ * The tools whose results report children's usage. `delegate_describe` starts nothing. `delegate_chain` was removed in
+ * 2.0.0; its results are still read, so a session written before then counts its children the same.
+ */
 export const DELEGATION_RESULT_TOOLS: ReadonlySet<string> = new Set(["delegate", "delegate_all", "delegate_chain"]);
 
 /**

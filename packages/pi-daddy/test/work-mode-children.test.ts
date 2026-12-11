@@ -6,7 +6,8 @@ import { parseSkillDefinition } from "../src/kernel/definitions.ts";
 import { ENV_WORK_MODE, parseWorkMode, type WorkModeSelection } from "../src/kernel/work-mode.ts";
 import { mergeChildEnv } from "../src/kernel/propagation.ts";
 
-const ambitious = (): WorkModeSelection => ({ mode: "ambitious", emphases: ["depth", "range"] });
+/** Since 2.0.0 Ambitious takes no emphases and gives a child no guidance; the mode still travels to it. */
+const ambitious = (): WorkModeSelection => ({ mode: "ambitious", emphases: [] });
 const context = (extra: Partial<DelegationContext> = {}): DelegationContext => ({
   ownGrant: ["tool:read", "tool:write", "tool:delegate"],
   depth: 0,
@@ -27,7 +28,9 @@ test("Standard preserves the exact existing spawn and delegation plans", () => {
   assert.equal(ENV_WORK_MODE in planDelegation(request, context()).env, false);
 });
 
-test("child guidance stays separate from the exact task and skill definition", () => {
+// Breaks if a child is given working-style guidance again (decision 2026-12-11), or if the mode changes the task,
+// the definition, the model or the grant.
+test("Ambitious adds no guidance to a child and leaves its task and skill definition exact", () => {
   const definition = parseSkillDefinition(
     "/skills/review/SKILL.md",
     "---\nname: review\ndescription: Review the supplied work\nallowed-tools: read\n---\nReview only; do not modify files.",
@@ -45,10 +48,7 @@ test("child guidance stays separate from the exact task and skill definition", (
   assert.equal(steered.args.at(-1), ordinary.args.at(-1));
   assert.equal(steered.args[steered.args.indexOf("--model") + 1], request.model);
   assert.equal(steered.args[steered.args.indexOf("--thinking") + 1], request.thinking);
-  const additions = prompts(steered.args).filter((text) => !prompts(ordinary.args).includes(text));
-  assert.equal(additions.length, 1);
-  assert.match(additions[0], /Deeper proof/);
-  assert.match(additions[0], /Broader approaches/);
+  assert.deepEqual(prompts(steered.args), prompts(ordinary.args), "no guidance is appended");
   assert.deepEqual(steered.effective, ordinary.effective);
   assert.deepEqual(steered.result, ordinary.result);
   const { [ENV_WORK_MODE]: mode, ...rest } = steered.env;
@@ -61,7 +61,7 @@ test("child mode is explicitly inherited by grandchildren without global or sibl
   const task = { task: "Inspect source", tools: ["read", "delegate"] };
   const first = planDelegation(task, context({ workMode: selection }));
   assert.ok(first.ok, first.reason);
-  selection.emphases.splice(0, selection.emphases.length, "speed");
+  selection.mode = "standard";
   const inherited = parseWorkMode(JSON.parse(first.env[ENV_WORK_MODE]));
   const grandchild = planDelegation(
     { task: "Inspect one file", tools: ["read"] },

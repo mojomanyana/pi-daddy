@@ -144,8 +144,6 @@ export function toolPurpose(tool: string, args?: unknown): string {
     }
     case "delegate_all":
       return "Assign tasks to multiple subagents";
-    case "delegate_chain":
-      return "Assign a sequence of tasks to subagents";
     case "delegate_describe":
       return "Check a subagent's instructions";
     case "principal_workflow":

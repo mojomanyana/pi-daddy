@@ -48,7 +48,7 @@ test("native Pi origins admit builtins and Daddy tools, preserve selected prompt
       process.env.DADDY_TEST_PI_CLI ??
       fileURLToPath(new URL("./cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
     const extensionPath = fileURLToPath(new URL("../../extensions/grants.ts", import.meta.url));
-    const governed = ["delegate", "delegate_all", "delegate_chain", "delegate_describe"];
+    const governed = ["delegate", "delegate_all", "delegate_tournament", "delegate_describe"];
     const ownGrant = ["read", "write", "fixture_remote", ...governed].map((name) => `tool:${name}`);
     const captureInventory = (args: string[], env: Record<string, string> = {}) => {
       const result = spawnSync(process.execPath, [cli, ...args], {

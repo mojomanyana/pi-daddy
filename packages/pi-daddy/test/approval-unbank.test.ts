@@ -24,7 +24,7 @@ import { after, afterEach, test } from "node:test";
 import { ENV_APPROVED, ENV_GATED, ENV_GRANT, ENV_LEDGER } from "../src/kernel/propagation.ts";
 import { ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
-import { harness, restoreEnv } from "./chain-harness.ts";
+import { harness, restoreEnv } from "./delegation-harness.ts";
 
 after(cleanupTempDirs);
 afterEach(restoreEnv);

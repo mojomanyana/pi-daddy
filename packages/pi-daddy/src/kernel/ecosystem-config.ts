@@ -57,13 +57,13 @@ export interface EcosystemDelegationConfig {
   /** Configurable tournament candidate timeout in seconds (30..1800). Default 180. */
   tournamentTimeoutSec?: number;
   /**
-   * Seconds the automatic cold review and an escalation review wait for the review model (30..1800). Default 120
-   * (`REVIEW_TIMEOUT_SEC`, extensions/review-deadline.ts; decision 2026-12-02).
+   * Seconds the automatic cold review and an escalation review waited for the review model (30..1800). Both were
+   * removed in 2.0.0 (decision 2026-12-11); the key is still accepted so an existing file loads, and is not used.
    */
   reviewTimeoutSec?: number;
   /**
-   * Thinking level of both review gates, the automatic cold review and the final sign-off review (decision
-   * 2026-12-04). Unset: both think at medium (`reviewThinking`, extensions/review-deadline.ts).
+   * Thinking level of the verify review (decision 2026-12-04). Unset: medium (`reviewThinking`,
+   * extensions/review-deadline.ts).
    * `PI_DADDY_REVIEW_THINKING` overrides it.
    */
   reviewThinking?: string;
@@ -80,6 +80,7 @@ export interface EcosystemConfig {
   dashboard?: { autoStart?: boolean; autoSplit?: boolean };
   /** Features turned on in the dashboard's settings (extensions/features.ts); PI_DADDY_FEATURES overrides it. */
   features?: string[];
+  /** The automatic strong-model escalation's switch. Removed in 2.0.0 (decision 2026-12-11): accepted, not used. */
   escalation?: { auto?: boolean };
   harvest?: EcosystemHarvestConfig;
   scout?: { directUrls?: boolean; model?: string; thinking?: string };

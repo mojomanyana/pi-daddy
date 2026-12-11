@@ -4,17 +4,17 @@
  *
  * Production changes that break it: resetting the round count when a continuation runs (it must survive until the
  * request settles); exempting a pending sign-off `delegate` to `review` from every bound again (work-mode.ts
- * tool_call hook, before claimSignoffReview in final-review.ts); or no longer counting sign-off review calls toward
+ * tool_call hook, before claimSignoffReview in final-review.ts); or no longer counting verify review calls toward
  * MAX_SIGNOFF_REVIEWS. Forced by the 2026-12-01 release benchmark: Standard floor-area ran five review delegates in
  * one request although 1.4.0 allowed two rounds.
  *
- * A sign-off call that fails before a review child is launched (the tools-list refusal of the 2026-12-03 live smoke
- * run) gives its sign-off review back: refusedSignoff below. Breaks if tool_execution_end stops releasing such a
- * claim (work-mode.ts → review-budget.ts toolEnded → releaseSignoffClaim in final-review.ts).
+ * A verify review call that fails before a review child is launched (the tools-list refusal of the 2026-12-03 live
+ * smoke run) gives its review back: refusedSignoff below. Breaks if tool_execution_end stops releasing such a claim
+ * (work-mode.ts → review-budget.ts toolEnded → releaseSignoffClaim in final-review.ts).
  *
- * Since the decision of 2026-12-03 this budget is Ambitious's, and Standard's only where Daddy has no `review` child
- * to ask for sign-off; both run here and must behave alike. A Standard session that can be asked has no rounds below
- * large and one sign-off armed by its delivery: standard-signoff.it.ts. Breaks too if that rule leaks into either.
+ * Since 2.0.0 (decision 2026-12-11) both modes have the same budget: review rounds by size (one for large work), and
+ * one at any size when the user's request asks for a review; then, with a `review` child to ask, one verify review
+ * hold with at most MAX_SIGNOFF_REVIEWS reviews. The request here asks for a review, so both modes behave alike.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -37,9 +37,11 @@ const reviewer = {
   definitions: new Map([["review", { allowedTools: "read, grep, find, ls" }]]),
 };
 const cases = [
-  { label: "Ambitious", ambitious: true, extra: reviewer },
-  { label: "Standard without a review definition", ambitious: false, extra: { ...reviewer, definitions: new Map() } },
+  { label: "Ambitious", ambitious: true },
+  { label: "Standard", ambitious: false },
 ];
+/** A medium request that asks for a review: one round during the work, and the verify review of any change. */
+const REQUEST = "Build floor area for rooms with negative widths rejected, and have the change reviewed";
 for (const mode of cases)
   test(`${mode.label}: review rounds and sign-off reviews are bounded across the settle continuation`, () =>
     bounded(mode));
@@ -50,7 +52,7 @@ async function bounded(mode: (typeof cases)[number]) {
     ownerBound: true,
     depth: 0,
     reloadLifecycle: { root: {} },
-    ...mode.extra,
+    ...reviewer,
   } as unknown as GrantsSession;
   const ran: string[] = [];
   let starts = 0;
@@ -86,8 +88,7 @@ async function bounded(mode: (typeof cases)[number]) {
       pi.on("session_start", async (event, ctx) => {
         await initializeSessionAutoMode(owner, {}, ctx.sessionManager.getSessionId());
         initializeWorkMode(pi, owner, ctx, event.reason, {});
-        // "Broader approaches" alone changes no thinking level and exposes no tool this fixture lacks.
-        if (mode.ambitious) setWorkMode(owner, { mode: "ambitious", emphases: ["range"] }, "session");
+        if (mode.ambitious) setWorkMode(owner, { mode: "ambitious", emphases: [] }, "session");
       });
       pi.on("before_agent_start", () => {
         starts++;
@@ -112,7 +113,7 @@ async function bounded(mode: (typeof cases)[number]) {
     },
   });
   try {
-    await f.session.prompt("Build floor area for rooms with negative widths rejected");
+    await f.session.prompt(REQUEST);
     assert.equal(starts, 1, "the settle continuation is the same request: before_agent_start runs once");
     // The health line and its chat message follow the verdict once the request settled (decision 2026-12-05).
     const entries = f.manager
@@ -120,11 +121,12 @@ async function bounded(mode: (typeof cases)[number]) {
       .map((entry) => (entry as { customType?: string }).customType)
       .filter((type) => !type?.startsWith("pi-daddy-request-health"));
     assert.equal(entries.filter((type) => type === "pi-daddy-final-review").length, 1, "one settle hold");
-    assert.deepEqual(ran, ["round-1", "round-2", "signoff-1", "signoff-2"], "two rounds and two sign-off reviews");
+    assert.deepEqual(ran, ["round-1", "signoff-1", "signoff-2"], "one round and two verify reviews");
     const results = f.requests.at(-1)!.context.messages.filter((m) => (m as { role: string }).role === "toolResult");
     const reason = (id: string) => text(results.find((m) => (m as { toolCallId: string }).toolCallId === id));
     assert.match(reason("signoff-3"), /every final sign-off review this request allows has run/);
-    assert.match(reason("round-3"), /already had 2 review rounds/);
+    assert.match(reason("round-2"), /already had 1 review round, all it allows/);
+    assert.match(reason("round-3"), /already had 1 review round, all it allows/);
     assert.equal(entries.at(-1), "pi-daddy-final-review-blocked", "the request settles BLOCKED, fail-closed");
     assert.equal(f.errors.length, 0, text(f.errors));
   } finally {
@@ -133,7 +135,7 @@ async function bounded(mode: (typeof cases)[number]) {
   }
 }
 
-test("Ambitious: a sign-off call refused before launch gives its sign-off review back across the continuation", () =>
+test("Ambitious: a verify review call refused before launch gives its review back across the continuation", () =>
   refusedSignoff());
 
 async function refusedSignoff() {
@@ -175,7 +177,7 @@ async function refusedSignoff() {
       pi.on("session_start", async (event, ctx) => {
         await initializeSessionAutoMode(owner, {}, ctx.sessionManager.getSessionId());
         initializeWorkMode(pi, owner, ctx, event.reason, {});
-        setWorkMode(owner, { mode: "ambitious", emphases: ["range"] }, "session");
+        setWorkMode(owner, { mode: "ambitious", emphases: [] }, "session");
       });
       pi.registerTool({
         name: "delegate",
@@ -194,8 +196,8 @@ async function refusedSignoff() {
     },
   });
   try {
-    await f.session.prompt("Build floor area for rooms with negative widths rejected");
-    assert.deepEqual(ran, ["round-1", "signoff-1", "signoff-2"], "the refused call left both sign-off reviews");
+    await f.session.prompt(REQUEST);
+    assert.deepEqual(ran, ["round-1", "signoff-1", "signoff-2"], "the refused call left both verify reviews");
     const results = f.requests.at(-1)!.context.messages.filter((m) => (m as { role: string }).role === "toolResult");
     const reason = (id: string) => text(results.find((m) => (m as { toolCallId: string }).toolCallId === id));
     assert.match(reason("signoff-refused"), /tools list/);

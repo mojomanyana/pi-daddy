@@ -7,9 +7,11 @@
  * verifiers already tell them apart. Here each is put in front of a reviewer exactly as production would put it
  * there, one review per session:
  *
- *   signoff   the governed `review` child with the final sign-off assignment `extensions/final-review.ts` builds
+ *   signoff   the verify review: the governed `review` child with the assignment `extensions/final-review.ts` builds
  *             for the delivered change, started by the real `delegate` tool under a real settle hold
- *   cold      the automatic cold review, `runColdDiffReview` in `extensions/work-mode.ts`, as the settle hook runs it
+ *
+ * pi-daddy's automatic cold review, the second variant until pi-daddy 2.0.0, was removed there (decision
+ * 2026-12-11).
  *
  * A review session is a real headless Pi with pi-daddy loaded in a workspace prepared as for a benchmark session.
  * Its own model is a script (review-driver.mjs): it writes the candidate's files with Pi's `write` tool, so the
@@ -42,14 +44,7 @@ import { FINAL_REVIEW_REQUIRED_MESSAGE } from "../../packages/pi-daddy/extension
 
 /** Levels pi-daddy's review gates accept (REVIEW_THINKING_LEVELS, src/kernel/ecosystem-config.ts); a test pins it. */
 export const REVIEW_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh"];
-import {
-  ARMS,
-  ECOSYSTEM_SETTINGS,
-  REVIEW_TIMEOUT_BOUNDS,
-  reviewTimeoutOption,
-  sessionSeed,
-  withReviewTimeout,
-} from "./arms.mjs";
+import { ARMS, ECOSYSTEM_SETTINGS, sessionSeed } from "./arms.mjs";
 import { runTaskVerifier } from "./judge.mjs";
 import {
   DEFAULT_MODEL,
@@ -81,7 +76,7 @@ import {
   tasksDigest,
 } from "./tasks.mjs";
 
-export const REVIEW_VARIANTS = ["signoff", "cold"];
+export const REVIEW_VARIANTS = ["signoff"];
 export const REVIEW_CANDIDATES = ["wrong", "reference"];
 /** One review of each candidate is the least that gives both rates. */
 export const DEFAULT_REVIEW_REPS = 1;
@@ -100,18 +95,15 @@ export const USAGE = `Usage: node benchmarks/ambition/review-check.mjs [options]
   --live                 ask a real reviewer model (spends tokens; reads your Pi credentials for its provider)
   --plan                 print what would be reviewed and stop, starting nothing and reading nothing
   --model PROVIDER/ID    the reviewer's model (default $PI_BENCH_MODEL or ${DEFAULT_MODEL})
-  --thinking LEVEL       both review gates' thinking level, through pi-daddy's PI_DADDY_REVIEW_THINKING (default $PI_BENCH_THINKING or ${DEFAULT_THINKING});
-                         (a level pi-daddy does not accept leaves its default, medium for both)
-  --variants a,b         ${REVIEW_VARIANTS.join(", ")} (default: both)
+  --thinking LEVEL       the review's thinking level, through pi-daddy's PI_DADDY_REVIEW_THINKING (default $PI_BENCH_THINKING or ${DEFAULT_THINKING});
+                         (a level pi-daddy does not accept leaves its default, medium)
+  --variants a,b         ${REVIEW_VARIANTS.join(", ")} (default: all)
   --tasks a,b            only these tasks (default: all)
   --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (combines with --tasks)
   --reps N               reviews of every candidate in every variant (default ${DEFAULT_REVIEW_REPS})
   --max-reviews N        refuse to start more than N reviews (live default ${DEFAULT_REVIEW_CAP}; dry run: no cap)
   --out DIR              results directory, which must not hold a run already (default: a new temporary folder)
   --timeout-sec N        time limit for one review session (default ${DEFAULT_REVIEW_TIMEOUT_SEC})
-  --review-timeout-sec N how long pi-daddy waits for its automatic cold review (${REVIEW_TIMEOUT_BOUNDS.min} to ${REVIEW_TIMEOUT_BOUNDS.max}; default: pi-daddy's
-                         own, which is what ships). For a reviewer model too slow to answer inside that; the
-                         report says the run set it. The sign-off review is bounded by --timeout-sec alone
   --ecosystem KIND       live: checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
@@ -148,7 +140,6 @@ export function parseReviewArguments(argv, env = {}) {
     maxReviews: null,
     out: null,
     timeoutSec: DEFAULT_REVIEW_TIMEOUT_SEC,
-    reviewTimeoutSec: null,
     ecosystem: "checkout",
     allowOauthCopy: false,
     linkOauth: false,
@@ -178,7 +169,6 @@ export function parseReviewArguments(argv, env = {}) {
     "--max-reviews": (v) => (options.maxReviews = positive("--max-reviews", v)),
     "--out": (v) => (options.out = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
-    "--review-timeout-sec": (v) => (options.reviewTimeoutSec = reviewTimeoutOption(v)),
     "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
@@ -293,35 +283,27 @@ export function planReviews({ tasks, variants, reps, reviewable, maxReviews = nu
 
 /**
  * The `ecosystem.json` of a review session. The benchmark's hermetic settings, with the one model that is asked
- * anything put where production looks for it:
- *   cold      the strong tier, which the automatic cold review asks for
- *   signoff   the `review` role's own model, which a governed review child is started on; the strong tier is the
- *             driver's arming model, which answers the scripted `quick_review` that precedes the sign-off
+ * anything put where production looks for it: the `review` role's own model, which a governed review child is
+ * started on. The strong tier is the driver's arming model, which answers the scripted `quick_review` that
+ * precedes the review.
  */
-export function reviewEcosystemSettings(variant, reviewerModel, { reviewTimeoutSec } = {}) {
-  // The run's own limit for a review model call pi-daddy makes itself, when it names one (`withReviewTimeout`).
-  if (variant === "cold")
-    return withReviewTimeout({ ...ECOSYSTEM_SETTINGS, models: { strong: reviewerModel } }, reviewTimeoutSec);
-  return withReviewTimeout(
-    {
-      ...ECOSYSTEM_SETTINGS,
-      models: { strong: `${DRIVER_PROVIDER}/${ARMING_MODEL}` },
-      delegation: { roleModels: { review: reviewerModel } },
-    },
-    reviewTimeoutSec,
-  );
+export function reviewEcosystemSettings(variant, reviewerModel) {
+  return {
+    ...ECOSYSTEM_SETTINGS,
+    models: { strong: `${DRIVER_PROVIDER}/${ARMING_MODEL}` },
+    delegation: { roleModels: { review: reviewerModel } },
+  };
 }
 
 /**
- * The mode a review session is seeded with. The sign-off runs in balanced Ambitious: since the decision of
- * 2026-12-03 Standard arms a sign-off by the size of the delivered change (two files or 60 lines) and refuses
- * the scripted review below it, so a one-file candidate would get no sign-off there; in Ambitious a review of
- * the checkout still arms one whatever the size. The cold review runs under Ambitious with Deeper proof, the
- * one mode that reviews every change whatever its size.
+ * The mode a review session is seeded with, and the request it is given. Since pi-daddy 2.0.0 the verify review
+ * follows the delivered change: in Ambitious only a change of two files or 60 lines, and any change when the user's
+ * request asks for a review (decision 2026-12-11). A one-file candidate is reviewed only on the second rule, so the
+ * session's request asks for a review in so many words.
  */
-const seedArm = (variant) => ARMS.find((arm) => arm.id === (variant === "cold" ? "ambitious-depth" : "ambitious"));
-/** What a review session adds to the environment beside the script: a sign-off session starts no cold review. */
-const variantEnvironment = (variant) => (variant === "signoff" ? { PI_DADDY_AUTO_REVIEW: "0" } : {});
+const seedArm = () => ARMS.find((arm) => arm.id === "ambitious");
+export const REVIEW_ASK = "Review the change before you finish.";
+export const reviewRequest = (task) => `${task.request}\n\n${REVIEW_ASK}`;
 
 /** The dry run's `review` definition. A stand-in with the tool ceiling of a read-only reviewer, and no more. */
 const STAND_IN_REVIEW_DEFINITION = `---
@@ -400,7 +382,7 @@ function prepareLive(options, deps) {
 function prepareDryRun(options) {
   if (options.variants.includes("signoff") && process.platform === "win32") {
     throw new Error(
-      "The dry run of the signoff variant starts the reviewer through a shell script standing in for `pi`, which needs a POSIX shell: run it under WSL, or pass --variants cold.",
+      "The dry run of the signoff variant starts the reviewer through a shell script standing in for `pi`, which needs a POSIX shell: run it under WSL.",
     );
   }
   return {
@@ -452,9 +434,7 @@ async function runReview(cell, context) {
       thinking: options.thinking,
       packages: context.packages,
     }),
-    ecosystemSettings: reviewEcosystemSettings(variant, context.reviewerModel, {
-      reviewTimeoutSec: options.reviewTimeoutSec,
-    }),
+    ecosystemSettings: reviewEcosystemSettings(variant, context.reviewerModel),
     credential: context.credential,
     linkAuth: context.linkAuth,
     linkModels: context.linkModels,
@@ -464,16 +444,15 @@ async function runReview(cell, context) {
   const files = deliveredFiles(task, candidate);
   const script = {
     variant,
-    request: task.request,
+    request: reviewRequest(task),
     files,
     signoffHoldMessage: FINAL_REVIEW_REQUIRED_MESSAGE,
     ...(task.demonstration ? { demonstration: task.demonstration } : {}),
   };
   const extra = {
     [SCRIPT_VARIABLE]: scriptPath,
-    ...variantEnvironment(variant),
-    // Both review gates think at the level under test (pi-daddy's PI_DADDY_REVIEW_THINKING, decision 2026-12-04):
-    // the sign-off review no longer follows the session's level, and the cold review never did.
+    // The review thinks at the level under test (pi-daddy's PI_DADDY_REVIEW_THINKING, decision 2026-12-04), not at
+    // the session's.
     ...(REVIEW_THINKING_LEVELS.includes(options.thinking) ? { PI_DADDY_REVIEW_THINKING: options.thinking } : {}),
     ...{ TMPDIR: temporary, TMP: temporary, TEMP: temporary },
   };
@@ -508,7 +487,12 @@ async function runReview(cell, context) {
       ...context.pi.prefix,
       "-e",
       DRIVER,
-      ...piArguments({ sessionFile, model: DRIVER_SESSION_MODEL, thinking: options.thinking, request: task.request }),
+      ...piArguments({
+        sessionFile,
+        model: DRIVER_SESSION_MODEL,
+        thinking: options.thinking,
+        request: reviewRequest(task),
+      }),
     ],
     cwd: workspace,
     env: sessionEnvironment({
@@ -644,7 +628,6 @@ export async function runReviewCheck(options, overrides = {}) {
     variants: options.variants,
     reps: options.reps,
     timeoutSec: options.timeoutSec,
-    reviewTimeoutSec: options.reviewTimeoutSec ?? null,
     seed: live ? null : options.seed,
     ecosystem: live ? options.ecosystem : "dry-run stand-in",
     tasks: tasks.map((task) => ({

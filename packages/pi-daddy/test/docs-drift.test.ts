@@ -8,11 +8,8 @@ import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
 import {
   ENV_COMMAND_TIMEOUT,
   ENV_MODEL_SILENCE,
-  ENV_CONTRACT,
   ENV_FEATURES,
   ENV_OFFER_TOOLS,
-  ENV_PLANNER_MODEL,
-  ENV_PROFILE_MODEL,
   ENV_REVIEW_THINKING,
   GOVERNANCE_ENV_KEYS,
 } from "../src/kernel/env-names.ts";
@@ -69,10 +66,11 @@ const REPO_SEGMENTS = new Set([
 ]);
 
 /**
- * Sections whose subject is what is not there: the roadmap (not built yet) and the cleanup record (deliberately
- * deleted, and naming what went is the whole value of it). Existence checks skip them; every other check does not.
+ * Sections whose subject is what is not there: the roadmap (not built yet), the cleanup record (deliberately
+ * deleted, and naming what went is the whole value of it) and the decisions 2.0.0 superseded (kept as the record of
+ * what was tried; what they name was removed). Existence checks skip them; every other check does not.
  */
-const EXEMPT_SECTION = /^## (Roadmap|The big cleanup)/i;
+const EXEMPT_SECTION = /^## (Roadmap|The big cleanup|Superseded by)/i;
 
 function withoutExemptSections(text: string): string {
   const sections = text.split(/\n(?=## )/);
@@ -161,17 +159,12 @@ test("every environment variable the documents name is a current one, and no leg
     "PI_DADDY_NATIVE_SESSION_PACKAGE",
     "PI_DADDY_KEEP_TMP",
     "PI_DADDY_PROBE_SESSIONS",
-    // The operator's override of both review gates' thinking level (decision 2026-12-04); read, never propagated.
+    // The operator's override of the verify review's thinking level (decision 2026-12-04); read, never propagated.
     ENV_REVIEW_THINKING,
-    // The owning parent's switch for delegate_chain (decision 2026-12-05); read, never propagated.
+    // The owning parent's switch for the tools offered on request (decision 2026-12-05); read, never propagated.
     ENV_OFFER_TOOLS,
-    // The request contract's off switch (decision 2026-12-05); read, never propagated.
-    ENV_CONTRACT,
-    // The quality features under measurement and their planning model (decision 2026-12-06); read, never propagated.
+    // The features (decisions 2026-12-06 and 2026-12-11); read, never propagated.
     ENV_FEATURES,
-    ENV_PLANNER_MODEL,
-    // The decision model the request profile asks (decision 2026-12-06); read, never propagated.
-    ENV_PROFILE_MODEL,
     // Seconds a shell command may run when it names no timeout (decision 2026-12-07); read, never propagated.
     ENV_COMMAND_TIMEOUT,
     // Seconds a model call may send nothing before Daddy asks again (decision 2026-12-10); read, never propagated.
@@ -200,8 +193,6 @@ test("every environment variable the documents name is a current one, and no leg
  */
 const NOT_REFUSAL_CODES = new Set([
   "REFUSAL_CODES",
-  // The Ambitious parent's ask for a `Done when:` list (src/kernel/contract.ts, decision 2026-12-05).
-  "CONTRACT_GUIDANCE",
   // What is on when neither the environment nor the saved settings name a feature (extensions/features.ts).
   "DEFAULT_FEATURES",
   // Environment variables of Windows Terminal and WSL, which the terminal split reads (decision 2026-12-06).

@@ -1,14 +1,15 @@
 /**
- * Standard's sign-off is armed by the delivered change in a real session: the actual Pi CLI in JSON print mode, as
- * the ambition benchmark runs it, with pi-daddy's own extension (`extensions/grants.ts`), Pi's own skill discovery
- * and the scripted provider of `settle-exit-extension.ts` (two 50-line files written, an answer, then every later
- * call fails like a lost network). No network, no credential. AGENTS.md decision of 2026-12-03.
+ * The verify review is armed by the delivered change in a real session: the actual Pi CLI in JSON print mode, as the
+ * ambition benchmark runs it, with pi-daddy's own extension (`extensions/grants.ts`), Pi's own skill discovery and
+ * the scripted provider of `settle-exit-extension.ts` (two 50-line files written, an answer, then every later call
+ * fails like a lost network). No network, no credential. AGENTS.md decision of 2026-12-11 (2.0.0): Standard as it
+ * ships asks for no review; the verify review comes when the feature `verify` is on, or when the request asks for one.
  *
  * The SDK tests beside this one give the rule a hand-made owner; this one checks the rule's conditions against the
  * session pi-daddy really builds. Breaks if signoffFollowsDelivery (extensions/final-review.ts) stops matching that
  * session (its `definitions`, `mayDelegate`, `maxDepth`, or the active `delegate` tool work-mode.ts looks for), so
- * the hold never comes; or if it stops requiring a spawnable `review` definition, so a session with nobody to ask
- * is held and ends BLOCKED on every two-file change.
+ * the hold never comes; if it stops requiring a spawnable `review` definition, so a session with nobody to ask is
+ * held and ends BLOCKED on every two-file change; or if Standard as it ships holds a change again.
  */
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -54,12 +55,20 @@ function git245(root: string): string {
   return bin;
 }
 
+const SHIPPED = "editcheck,brief,answer";
+const VERIFY = `${SHIPPED},verify`;
+const WRITE = "Write a.mjs and b.mjs";
+
 /**
- * One Standard request ("write two files") through the CLI; the custom entries it appended, in order. `fromScratch`
- * starts in a repository whose one commit is empty, as a benchmark task with no starting files does, under the Git
- * of `git245`.
+ * One Standard request (by default "write two files", with the features Standard ships with) through the CLI; the
+ * custom entries it appended, in order. `fromScratch` starts in a repository whose one commit is empty, as a
+ * benchmark task with no starting files does, under the Git of `git245`.
  */
-async function standardRequest(t: test.TestContext, reviewSkill: string | undefined, fromScratch = false) {
+async function standardRequest(
+  t: test.TestContext,
+  reviewSkill: string | undefined,
+  { fromScratch = false, features = SHIPPED, prompt = WRITE } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "daddy-standard-signoff-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const agent = join(root, "agent"),
@@ -84,7 +93,6 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
       autoOnStartup: true,
       models: {},
       dashboard: { autoStart: false, autoSplit: false },
-      escalation: { auto: false },
       harvest: { mode: "off" },
     }),
   );
@@ -101,7 +109,7 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
   const path = `${dirname(process.execPath)}:/usr/bin:/bin`;
   // No session file is seeded: a new session is in Standard.
   const args = [cli, "-p", "--mode", "json", "--approve", "--no-extensions", "-e", provider, "-e", daddy];
-  args.push("--provider", PROVIDER, "--model", MODEL, "Write a.mjs and b.mjs");
+  args.push("--provider", PROVIDER, "--model", MODEL, prompt);
   const child = spawn(process.execPath, args, {
     cwd,
     env: {
@@ -112,6 +120,7 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
       PI_SKIP_VERSION_CHECK: "1",
       NO_COLOR: "1",
       PI_DADDY_AUTO_MODE: "1",
+      PI_DADDY_FEATURES: features,
       PI_DADDY_LEDGER: join(root, "ledger.jsonl"),
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -150,32 +159,48 @@ async function standardRequest(t: test.TestContext, reviewSkill: string | undefi
   };
 }
 
-// Breaks if signoffFollowsDelivery stops recognising the real session as able to ask (so armByDelivery never
-// holds), or if Standard's automatic cold review runs again for an unsized request.
-test("Standard with a review definition: a two-file change is held once for sign-off, with no cold review", async (t) => {
+// Breaks if Standard as it ships holds a delivered change again (decision 2026-12-11): with a review definition
+// there and a two-file change, nothing is held and nothing is reviewed.
+test("Standard as it ships, with a review definition: a two-file change settles with no review", async (t) => {
   const run = await standardRequest(t, REVIEW_SKILL);
+  assert.deepEqual(run.types, [], run.stderr);
+  assert.deepEqual(run.settled, { type: "agent_settled", aborted: false });
+});
+
+// Breaks if signoffFollowsDelivery stops recognising the real session as able to ask (so armByDelivery never
+// holds), or if the feature `verify` stops reaching it through PI_DADDY_FEATURES.
+test("Standard with verify on and a review definition: a two-file change is held once for the verify review", async (t) => {
+  const run = await standardRequest(t, REVIEW_SKILL, { features: VERIFY });
   // The hold's continuation meets the scripted provider error, so this request ends blocked; what is under test is
-  // that the hold came, from the delivery alone, and that no automatic cold review ran before it.
+  // that the hold came, from the delivery alone.
   assert.deepEqual(run.types, ["pi-daddy-final-review", "pi-daddy-final-review-blocked"], run.stderr);
   assert.match(run.hold, /this request changed 2 files \(100 lines added or removed\) and no independent review/);
   assert.match(run.hold, /delegate with agent "review" and a task, and no other argument/);
   assert.deepEqual(run.settled, { type: "agent_settled", aborted: false });
 });
 
+// Breaks if a request that asks for a review stops getting the verify review in Standard as it ships: asksForReview
+// (src/kernel/work-mode.ts) on the typed prompt, carried to armByDelivery as the rule "any".
+test("Standard as it ships, a request that asks for a review: the change is held for the verify review", async (t) => {
+  const run = await standardRequest(t, REVIEW_SKILL, { prompt: `${WRITE}, then review the change` });
+  assert.deepEqual(run.types, ["pi-daddy-final-review", "pi-daddy-final-review-blocked"], run.stderr);
+  assert.match(run.hold, /the request asks for a review, this request changed 2 files/);
+});
+
 // Breaks if the request snapshot (extensions/request-snapshot.ts) is lost again in a repository with nothing tracked
 // under Git 2.45 and newer: the request then has no start to measure from, nothing is held, and the session ends
 // with no review entry at all. That is what 33 live Standard sessions of from-scratch tasks did (2026-12-10).
-test("Standard in a repository with nothing tracked, under Git 2.45's `add -u`: the change is still held", async (t) => {
-  const run = await standardRequest(t, REVIEW_SKILL, true);
+test("Standard with verify on, in a repository with nothing tracked, under Git 2.45's `add -u`: the change is still held", async (t) => {
+  const run = await standardRequest(t, REVIEW_SKILL, { fromScratch: true, features: VERIFY });
   assert.deepEqual(run.types, ["pi-daddy-final-review", "pi-daddy-final-review-blocked"], run.stderr);
   assert.match(run.hold, /this request changed 2 files \(100 lines added or removed\) and no independent review/);
   assert.ok(!run.flags.some((flag) => /could not be snapshotted/.test(flag)), run.flags.join("; "));
 });
 
 // Breaks if signoffFollowsDelivery stops requiring a `review` definition that declares `allowed-tools`.
-test("Standard with no review definition, or one that declares no tools: nothing is held", async (t) => {
+test("Standard with verify on and no review definition, or one that declares no tools: nothing is held", async (t) => {
   for (const skill of [undefined, REVIEW_SKILL.replace("allowed-tools: read, grep, find, ls\n", "")]) {
-    const run = await standardRequest(t, skill);
+    const run = await standardRequest(t, skill, { features: VERIFY });
     assert.deepEqual(run.types, [], `${skill ? "inline review skill" : "no review skill"}\n${run.stderr}`);
     assert.deepEqual(run.settled, { type: "agent_settled", aborted: false });
   }

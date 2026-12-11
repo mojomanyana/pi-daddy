@@ -38,6 +38,8 @@ const ceilings: Record<string, string> = {
   coordinator: "read delegate delegate_all",
   "scout-public": "scout_research",
   "scout-mixed": "read scout_research",
+  // A Principal orchestrator before principal-pi-skills 7.4.0 still names `delegate_chain`, which 2.0.0 removed. It
+  // is an optional runtime tool (src/kernel/child-tools.ts), so the definition is offered and starts without it.
   "chain-only": "read delegate_chain",
 };
 const held = [
@@ -133,8 +135,8 @@ test("the advertised list and the planner agree in both directions on the same i
     {
       name: "observed parent inventory",
       inventory: parentInventory,
-      accepted: ["coordinator", "handoff-reader", "native-only", "tool-less"],
-      undeliverable: ["chain-only", "scout-mixed", "scout-public"],
+      accepted: ["chain-only", "coordinator", "handoff-reader", "native-only", "tool-less"],
+      undeliverable: ["scout-mixed", "scout-public"],
     },
     {
       // A parent extension replaced native `read`, so no child can be promised it.
@@ -144,6 +146,7 @@ test("the advertised list and the planner agree in both directions on the same i
       undeliverable: ["chain-only", "coordinator", "handoff-reader", "native-only", "scout-mixed", "scout-public"],
     },
     {
+      // Unobserved: nothing attenuates an optional runtime tool, so the removed `delegate_chain` is refused.
       name: "no inventory supplied",
       accepted: ["coordinator", "handoff-reader", "native-only", "tool-less"],
       undeliverable: ["chain-only", "scout-mixed", "scout-public"],
@@ -221,11 +224,11 @@ test("an unreadable or changed inventory never throws into a hook and reaches bo
   // stops rewriting one of the two schemas (`advertised` compares them).
   let inventory: () => readonly ChildToolSource[] = parentInventory;
   const f = fixture({ inventory: () => inventory(), extensionPath });
-  assert.deepEqual(f.advertised(), ["coordinator", "handoff-reader", "native-only", "tool-less"]);
+  assert.deepEqual(f.advertised(), ["chain-only", "coordinator", "handoff-reader", "native-only", "tool-less"]);
 
   inventory = () => parentInventory().filter((tool) => tool.name !== "grep");
   f.registration.refreshSpawnable();
-  assert.deepEqual(f.advertised(), ["coordinator", "handoff-reader", "tool-less"]);
+  assert.deepEqual(f.advertised(), ["chain-only", "coordinator", "handoff-reader", "tool-less"]);
 
   // Pi's `getAllTools` throws on a stale runtime. Registration reads it too, before any refresh.
   inventory = () => {
@@ -234,6 +237,7 @@ test("an unreadable or changed inventory never throws into a hook and reaches bo
   assert.doesNotThrow(() => f.registration.refreshSpawnable());
   assert.doesNotThrow(() => registerDelegationTools({ registerTool: () => {} } as never, f.session));
   // Native tools count again and the external one still does not: a subset of what the grant alone listed.
+  // Unobserved, the removed `delegate_chain` is not attenuated away, so chain-only is not offered.
   assert.deepEqual(f.advertised(), ["coordinator", "handoff-reader", "native-only", "tool-less"]);
 });
 
@@ -248,7 +252,7 @@ test("a definition whose ceiling cannot be read is not offered and does not stop
   });
   f.session.ownGrant = [...f.session.ownGrant, "agent:unreadable"];
   assert.doesNotThrow(() => f.registration.refreshSpawnable());
-  assert.deepEqual(f.advertised(), ["coordinator", "handoff-reader", "native-only", "tool-less"]);
+  assert.deepEqual(f.advertised(), ["chain-only", "coordinator", "handoff-reader", "native-only", "tool-less"]);
 });
 
 test("a definition whose tool this root runs for the child is advertised exactly when the planner admits it", async () => {

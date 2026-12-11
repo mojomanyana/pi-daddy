@@ -11,12 +11,11 @@ import {
 import { renderTerminalPanel } from "../src/products/terminal-panel.ts";
 import { standardWorkMode } from "../src/kernel/work-mode.ts";
 
-test("side-panel dashboard enforces token auth and supports steering, auto, work mode, config, escalate, and 5 terminal tabs", async () => {
+test("side-panel dashboard enforces token auth and supports steering, auto, work mode, config, and 5 terminal tabs", async () => {
   let currentMode = standardWorkMode();
   let autoEnabled = false;
   let thinking = "low";
   const steered: Array<{ message: string; deliverAs: string }> = [];
-  const escalations: string[] = [];
   const harvests: string[] = [];
   const activeTools = new Set(["read", "bash", "edit", "write", "delegate"]);
   const modelTiers = { fast: "", work: "", strong: "" };
@@ -68,9 +67,6 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
         else activeTools.delete(patch.toggleTool.name);
       }
     },
-    onEscalate: (reason) => {
-      escalations.push(reason ?? "manual");
-    },
     onHarvest: (reason) => {
       harvests.push(reason ?? "manual");
       return { saved: true, scenarioId: "auth-fix", path: "/tmp/spec.yaml" };
@@ -118,8 +114,7 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
       ).status,
       200,
     );
-    assert.equal((await post("/api/escalate", { reason: "thrash" })).status, 200);
-    assert.deepEqual(escalations, ["thrash"]);
+    assert.equal((await post("/api/escalate", { reason: "thrash" })).status, 404, "escalation was removed in 2.0.0");
     const harvestResp = await post("/api/harvest", { reason: "panel" });
     assert.equal(harvestResp.status, 200);
     assert.equal(((await harvestResp.json()) as { scenarioId?: string }).scenarioId, "auth-fix");

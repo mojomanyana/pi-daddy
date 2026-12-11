@@ -3,7 +3,8 @@
  *
  * The defect (demo of 2026-11-30): every `/grants` listing printed
  * `BLOCK orchestrator — unknown capabilities: tool:delegate, tool:delegate_all, tool:delegate_chain,
- * tool:delegate_describe — not present in this session's catalog (typo, or an uninstalled package?)`.
+ * tool:delegate_describe — not present in this session's catalog (typo, or an uninstalled package?)`
+ * (`delegate_chain` was a Daddy tool until 2.0.0).
  * The session catalog holds Pi's built-ins from the start and extension tools only after the first provider
  * request, and a lean Turn-1 surface never observes the inactive delegation tools at all. Daddy's own tools
  * were therefore "unknown" to the planner while Daddy itself had registered them, so principal-pi-skills'
@@ -35,9 +36,10 @@ function definition(name: string, allowed: string): SkillDefinition {
   return parsed;
 }
 
-// The shape of principal-pi-skills' `orchestrator` ceiling, cut to what the planner decides on.
-const ORCHESTRATOR =
-  "read, grep, find, ls, delegate, delegate_all, delegate_chain, delegate_describe, agent:plan, agent:review";
+// The shape of principal-pi-skills' `orchestrator` ceiling, cut to what the planner decides on. Before 7.4.0 it
+// also named `delegate_chain`, which Daddy removed in 2.0.0 (OLD_ORCHESTRATOR).
+const ORCHESTRATOR = "read, grep, find, ls, delegate, delegate_all, delegate_describe, agent:plan, agent:review";
+const OLD_ORCHESTRATOR = ORCHESTRATOR.replace("delegate_all,", "delegate_all, delegate_chain,");
 
 function context(
   defs: SkillDefinition[],
@@ -67,19 +69,29 @@ const defs = () => [definition("orchestrator", ORCHESTRATOR), definition("plan",
 test("an orchestrator naming Daddy's delegation tools is spawnable before any provider request", () => {
   const plan = planDelegation({ task: "(preview)", agent: "orchestrator" }, context(defs()));
   assert.equal(plan.ok, true, plan.reason);
-  for (const tool of ["delegate", "delegate_all", "delegate_chain", "delegate_describe"])
+  for (const tool of ["delegate", "delegate_all", "delegate_describe"])
     assert.ok(plan.effective.includes(`tool:${tool}`), `granted tool:${tool}`);
   // Delivered through Daddy's own entrypoint, which is what makes the tools exist in the child.
   assert.equal(plan.args[plan.args.indexOf("-e") + 1], extensionPath);
+});
+
+// Breaks if the removed `delegate_chain` makes an orchestrator of principal-pi-skills before 7.4.0 unspawnable
+// (refused as an unknown capability) instead of being dropped from its ceiling (OPTIONAL_RUNTIME_TOOLS).
+test("an older orchestrator that still names delegate_chain spawns without it", () => {
+  const plan = planDelegation(
+    { task: "(preview)", agent: "orchestrator" },
+    context([definition("orchestrator", OLD_ORCHESTRATOR), ...defs().slice(1)]),
+  );
+  assert.equal(plan.ok, true, plan.reason);
+  assert.equal(plan.effective.includes("tool:delegate_chain"), false);
+  assert.ok(plan.effective.includes("tool:delegate_all"));
 });
 
 test("a parent that does not hold a delegation tool is refused for that, not told the tool does not exist", () => {
   // An explicit (non-wildcard) grant observed on a lean Turn-1 surface: only `delegate` is active, so the derived
   // grant drops the other delegation tools. (A `tool:*` holder keeps its wildcard by `deriveOwnGrant`'s rule.)
   const inherited = [
-    ...["read", "grep", "find", "ls", "delegate", "delegate_all", "delegate_chain", "delegate_describe"].map(
-      (name) => `tool:${name}`,
-    ),
+    ...["read", "grep", "find", "ls", "delegate", "delegate_all", "delegate_describe"].map((name) => `tool:${name}`),
     "agent:orchestrator",
     "agent:plan",
     "agent:review",

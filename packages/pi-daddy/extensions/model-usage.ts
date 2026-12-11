@@ -2,8 +2,8 @@
  * Model calls this package makes itself, on the session's behalf, recorded in the session file (decision 2026-12-01).
  *
  * Pi records the session's own model calls on its assistant messages, and the governance ledger records each governed
- * child's. A call an extension makes through `ctx.modelRegistry` (the automatic cold review, an escalation review,
- * `quick_review`, a tournament's judge, the harvest and routing classifiers) or a tournament candidate's own `pi`
+ * child's. A call an extension makes through `ctx.modelRegistry` (`quick_review`, a tournament's judge, the harvest
+ * and routing classifiers) or a tournament candidate's own `pi`
  * process was in neither, so nobody reading the session could say what it cost. Each one now appends custom session
  * entries of type `pi-daddy:model-usage:v1`, never sent to a model:
  *
@@ -34,17 +34,12 @@ import type { ChildUsageTotals } from "../src/governance/ledger-events.ts";
 export { MODEL_USAGE_ENTRY };
 
 export type ModelUsagePurpose =
-  | "cold-review"
-  | "escalation-review"
   | "quick-review"
   | "tournament-judge"
   | "tournament-candidate"
   | "harvest-classifier"
   | "classifier-routing"
-  | "classifier-test"
-  | "planning-oracle"
-  | "acceptance-tests"
-  | "request-profile";
+  | "classifier-test";
 
 export type RecordedUsage = ChildUsageTotals & { cost: ChildUsageTotals["cost"] & { totalFromProvider?: true } };
 

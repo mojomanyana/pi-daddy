@@ -4,7 +4,7 @@
  * and the scripted provider of `silence-extension.ts`. No network, no credential. The limit is set to 2 seconds.
  *
  * Breaks if Daddy stops waiting on a call that sends nothing; if its continuation is lost in print mode; if the
- * continuation starts a new request, so the sign-off no longer sees the change made before the stop; if a call that
+ * continuation starts a new request, so the verify review no longer sees the change made before the stop; if a call that
  * keeps sending is stopped; or if the continuations do not end after MAX_SILENCE_CONTINUATIONS.
  */
 import assert from "node:assert/strict";
@@ -50,7 +50,6 @@ async function run(t: test.TestContext, script: string[]) {
       autoOnStartup: true,
       models: {},
       dashboard: { autoStart: false, autoSplit: false },
-      escalation: { auto: false },
       harvest: { mode: "off" },
     }),
   );
@@ -75,6 +74,8 @@ async function run(t: test.TestContext, script: string[]) {
       PI_DADDY_AUTO_MODE: "1",
       PI_DADDY_LEDGER: join(root, "ledger.jsonl"),
       PI_DADDY_MODEL_SILENCE: "2",
+      // The verify review on, so the change made before a stop is held and its hold names it (decision 2026-12-11).
+      PI_DADDY_FEATURES: "editcheck,brief,answer,verify",
       SILENCE_SCRIPT: script.join(","),
     },
     stdio: ["ignore", "pipe", "pipe"],

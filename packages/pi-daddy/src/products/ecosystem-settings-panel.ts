@@ -19,11 +19,6 @@ export const preferenceFields = [
     "Bookie saves a local reference when a review finishes and checks for missed reviews when Pi starts or resumes.",
   ],
   [
-    "autoEscalate",
-    "Automatic escalation",
-    "Request a strong-model review when Principal detects a repeated failing check.",
-  ],
-  [
     "workspaceMemory",
     "Bookie workspace memory",
     "Switch Bookie now and remember this choice for startup. Changing Daddy Auto also switches Bookie for this session. Changing Bookie leaves Auto as it is.",

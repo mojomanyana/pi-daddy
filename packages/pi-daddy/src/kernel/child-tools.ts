@@ -33,21 +33,22 @@ const mutatingOrShellTools = new Set([
   "tool:write",
   "tool:*",
 ]);
-const governedTools = new Set([
-  "delegate",
-  "delegate_all",
-  "delegate_chain",
-  "delegate_describe",
-  "quick_review",
-  "delegate_tournament",
-]);
+const governedTools = new Set(["delegate", "delegate_all", "delegate_describe", "quick_review", "delegate_tournament"]);
 
 /**
  * Optional Pi 1.6.1+ runtime tools that named specialist definitions may declare alongside core tools.
  * When absent from the current Pi host's catalog/tool surface, named definitions attenuate them away
  * cleanly instead of refusing spawn; when present, read-only `codemode`/`parallel` and `edit-diff` flow through.
+ *
+ * `delegate_chain` was removed from Daddy in 2.0.0 (decision 2026-12-11). principal-pi-skills before 7.4.0 still
+ * names it in its orchestrator's allowed-tools; it attenuates away the same way, so that orchestrator still spawns.
  */
-export const OPTIONAL_RUNTIME_TOOLS: ReadonlySet<string> = new Set(["codemode", "parallel", "edit-diff"]);
+export const OPTIONAL_RUNTIME_TOOLS: ReadonlySet<string> = new Set([
+  "codemode",
+  "parallel",
+  "edit-diff",
+  "delegate_chain",
+]);
 
 /**
  * True when a capability set has no file-mutation or shell capabilities, making child `codemode` read-only safe.

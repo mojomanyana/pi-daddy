@@ -79,7 +79,8 @@ function applyPreset(
     models,
     ...(existing.modelFallbacks || Object.keys(modelFallbacks).length ? { modelFallbacks } : {}),
     dashboard: { ...base.dashboard, ...existing.dashboard },
-    escalation: { ...base.escalation, ...existing.escalation },
+    // `escalation` (removed in 2.0.0) is kept as the file had it, and not used.
+    ...(existing.escalation ? { escalation: existing.escalation } : {}),
     harvest: { ...base.harvest, ...existing.harvest },
     scout: { ...base.scout, ...existing.scout },
     bookie: { ...base.bookie, ...existing.bookie },

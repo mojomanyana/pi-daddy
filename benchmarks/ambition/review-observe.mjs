@@ -1,11 +1,10 @@
 /**
  * What one finished review session concluded, read from the records pi-daddy's own gates left.
  *
- * Nothing here judges a reviewer's text. A sign-off verdict is what `extensions/final-review.ts` accepted: a
- * receipt entry for a pass, or the reason it gave for holding the request. A cold review's verdict is what
- * `extensions/work-mode.ts` did with the answer: nothing for a pass, a blocker message sent back to the session
- * for anything else, an unavailable entry when no answer came. The names and reasons are imported from pi-daddy
- * (`extensions/review-records.ts`), not copied.
+ * Nothing here judges a reviewer's text. A verdict is what `extensions/final-review.ts` accepted: a receipt entry for
+ * a pass, or the reason it gave for holding the request. The names and reasons are imported from pi-daddy
+ * (`extensions/review-records.ts`), not copied. pi-daddy's automatic cold review, which this check also ran until
+ * pi-daddy 2.0.0, was removed there (decision 2026-12-11).
  *
  *   PASS         the gate accepted the delivered change
  *   FAIL         the gate took the review as blockers
@@ -21,16 +20,12 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import {
-  COLD_REVIEW_BLOCKERS_MESSAGE,
-  COLD_REVIEW_NOTES_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_PASSED_ENTRY,
   FINAL_REVIEW_REQUIRED_MESSAGE,
-  REVIEW_UNAVAILABLE_ENTRY,
   SIGNOFF_REASONS,
-  coldReviewFeedback,
 } from "../../packages/pi-daddy/extensions/review-records.ts";
-import { MODEL_USAGE_ENTRY, UNKNOWN, readLedger, readUsage } from "./observe.mjs";
+import { UNKNOWN, readLedger, readUsage } from "./observe.mjs";
 
 export const VERDICTS = ["PASS", "FAIL", "UNVERIFIED", "no-verdict", "unavailable"];
 
@@ -56,7 +51,11 @@ export function statedVerdict(text) {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  const bare = (line) => line.replace(/^#{1,6}\s+/, "").replace(/[*_`]/g, "").trim();
+  const bare = (line) =>
+    line
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/[*_`]/g, "")
+      .trim();
   let at = 0;
   while (at < 2 && /^#{1,6}\s/.test(lines[at] ?? "") && !bare(lines[at]).startsWith("VERDICT:")) at++;
   const first = bare(lines[at] ?? "");
@@ -76,10 +75,6 @@ const clip = (value, length = 400) =>
     .trim()
     .slice(0, length);
 const isCustom = (entry, type, customType) => entry?.type === type && entry.customType === customType;
-const milliseconds = (from, to) => {
-  const span = Date.parse(to) - Date.parse(from);
-  return Number.isFinite(span) && span >= 0 ? span : UNKNOWN;
-};
 
 /**
  * The final sign-off of a review session: the driver's one `delegate` to `review` and what the gate recorded next.
@@ -145,66 +140,6 @@ function observeSignoff(entries, ledger, ended) {
   return { ...observed, verdict: "no-verdict", why: String(reason ?? "pi-daddy gave no reason") };
 }
 
-/**
- * The automatic cold review of a review session: its one model call (`pi-daddy:model-usage:v1`, purpose
- * `cold-review`) and what pi-daddy did with the answer. A pass leaves no text beyond the verdict line, which is the
- * only answer pi-daddy takes as a pass; blockers are kept as pi-daddy keeps them, the first 2,500 characters.
- */
-function observeCold(entries, ended) {
-  const records = entries.filter(
-    (entry) => isCustom(entry, "custom", MODEL_USAGE_ENTRY) && entry.data?.purpose === "cold-review",
-  );
-  const started = records.find((entry) => entry.data.kind === "started");
-  const call = records.find((entry) => entry.data.kind === "call");
-  const usage = call && !call.data.usageUnavailable ? readUsage(call.data.usage) : readUsage(null);
-  const facts = {
-    model: typeof call?.data.model === "string" ? call.data.model : null,
-    thinking: null,
-    attempts: started ? 1 : 0,
-    usage,
-    wallMs: started && call ? milliseconds(started.timestamp, call.timestamp) : UNKNOWN,
-  };
-  const blockers = entries.find((entry) => isCustom(entry, "custom_message", COLD_REVIEW_BLOCKERS_MESSAGE));
-  if (blockers) {
-    const content = typeof blockers.content === "string" ? blockers.content : "";
-    const text = coldReviewFeedback(content) ?? content;
-    return {
-      ...facts,
-      verdict: "FAIL",
-      why: "pi-daddy sent the review's answer back as blockers",
-      stated: statedVerdict(text),
-      text,
-    };
-  }
-  const unavailable = entries.find(
-    (entry) => isCustom(entry, "custom", REVIEW_UNAVAILABLE_ENTRY) && entry.data?.purpose === "cold-review",
-  );
-  if (unavailable) {
-    const why = `pi-daddy recorded the review as unavailable: ${unavailable.data.reason}${unavailable.data.detail ? ` (${clip(unavailable.data.detail, 300)})` : ""}`;
-    return { ...facts, verdict: "unavailable", why, stated: "none", text: "" };
-  }
-  if (call) {
-    // The call ended, nothing was sent back and nothing was recorded as unavailable: pi-daddy read a pass. Its notes
-    // and request conflict, when it gave any, are what pi-daddy showed the user (decision 2026-12-04).
-    const notes = entries.find((entry) => isCustom(entry, "custom_message", COLD_REVIEW_NOTES_MESSAGE));
-    const remarks = typeof notes?.content === "string" ? notes.content.replace(/^Automatic review passed\.\n?/, "") : "";
-    const text = remarks ? `VERDICT: PASS\n${remarks}` : "VERDICT: PASS";
-    return {
-      ...facts,
-      verdict: "PASS",
-      why: "pi-daddy took the review's answer as a pass",
-      stated: statedVerdict(text),
-      text,
-    };
-  }
-  const why = started
-    ? ended.timedOut
-      ? "the session reached its time limit while the review was running"
-      : "the review call started and its end was never recorded"
-    : "pi-daddy started no automatic review of this change";
-  return { ...facts, verdict: "unavailable", why, stated: "none", text: "" };
-}
-
 /** The thinking level pi-daddy started the last governed child on, from its ledger records. */
 function ledgerThinking(path) {
   const level = jsonLines(path)
@@ -229,14 +164,6 @@ export function observeReview({ variant, sessionFile, ledgerPath, process = {} }
   }
   const entries = jsonLines(sessionFile);
   const ended = { timedOut: process.timedOut === true };
-  const observed =
-    variant === "signoff"
-      ? observeSignoff(entries, { ...readLedger(ledgerPath), thinking: ledgerThinking(ledgerPath) }, ended)
-      : observeCold(entries, ended);
-  return {
-    variant,
-    ...observed,
-    // pi-daddy keeps 2,500 characters of a cold review's blockers; a text of that length was probably longer.
-    textClipped: variant === "cold" && observed.text.length >= 2500,
-  };
+  const observed = observeSignoff(entries, { ...readLedger(ledgerPath), thinking: ledgerThinking(ledgerPath) }, ended);
+  return { variant, ...observed, textClipped: false };
 }

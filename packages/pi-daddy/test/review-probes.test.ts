@@ -1,7 +1,7 @@
 /**
- * Feature `probes` (AGENTS.md decisions of 2026-12-10): what the review texts say, and that they are general; the
- * user's request and the probes' runs as a review is given them. The flow through the sign-off is in
- * final-review.test.ts.
+ * The verify review's texts (AGENTS.md decisions of 2026-12-10 and 2026-12-11, until then feature `probes`): what they
+ * say, and that they are general; the user's request and the probes' runs as a review is given them. The flow through
+ * the review is in final-review.test.ts.
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -9,14 +9,9 @@ import { join } from "node:path";
 import test from "node:test";
 import {
   BLOCKER_STANDARD,
-  blockerStandard,
-  PROBE_BLOCKER_STANDARD,
   PROBE_EVIDENCE_RULE,
   originalRequestSection,
-  PROBE_SIGNOFF_ANSWER_FORMAT,
   SIGNOFF_ANSWER_FORMAT,
-  SIGNOFF_PROBES_FIRST,
-  signoffAnswerFormat,
 } from "../extensions/review-rules.ts";
 import { signoffProbeRound } from "../extensions/final-review.ts";
 import {
@@ -28,39 +23,27 @@ import {
 } from "../extensions/review-evidence.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 
-// Breaks if the switch stops choosing the texts, or the texts lose what makes them the fix.
+// Breaks if the texts lose what makes them the fix.
 test("the probe texts: behaviour only by a run, a probe per behaviour, blockers only on inputs the request covers", () => {
-  assert.equal(blockerStandard(false), BLOCKER_STANDARD);
-  assert.equal(blockerStandard(true), PROBE_BLOCKER_STANDARD);
-  assert.equal(signoffAnswerFormat(false), SIGNOFF_ANSWER_FORMAT);
-  assert.equal(signoffAnswerFormat(true), PROBE_SIGNOFF_ANSWER_FORMAT);
-  assert.match(PROBE_BLOCKER_STANDARD, /3\. It gives a wrong result or crashes on an input the request covers/);
-  assert.match(PROBE_BLOCKER_STANDARD, /quote the sentence of the ORIGINAL REQUEST word for word \(the user's words/);
-  assert.match(PROBE_BLOCKER_STANDARD, /an input the request does not cover .* Notes never fail a review/s);
-  assert.match(
-    PROBE_SIGNOFF_ANSWER_FORMAT,
-    /reading the code confirms what is not behaviour .*never what the code does/s,
-  );
-  assert.match(
-    PROBE_SIGNOFF_ANSWER_FORMAT,
-    /run: one shell command .* — expect: the exact output the request requires/s,
-  );
-  assert.match(PROBE_SIGNOFF_ANSWER_FORMAT, /a run of one case confirms that case only/);
+  assert.match(BLOCKER_STANDARD, /3\. It gives a wrong result or crashes on an input the request covers/);
+  assert.match(BLOCKER_STANDARD, /quote the sentence of the ORIGINAL REQUEST word for word \(the user's words/);
+  assert.match(BLOCKER_STANDARD, /an input the request does not cover .* Notes never fail a review/s);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /reading the code confirms what is not behaviour .*never what the code does/s);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /run: one shell command .* — expect: the exact output the request requires/s);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /a run of one case confirms that case only/);
   assert.match(PROBE_EVIDENCE_RULE, /The PROBE RUNS section shows the last recorded run of each probe's command/);
   assert.match(PROBE_EVIDENCE_RULE, /no recorded run of its command stays unconfirmed, unless another run/);
   // 2026-12-11: one probe per case, probes that print what they expect, and a mismatch checked before it blocks.
-  assert.match(PROBE_SIGNOFF_ANSWER_FORMAT, /write one probe for each case no run shows/);
-  assert.match(PROBE_SIGNOFF_ANSWER_FORMAT, /print everything its expectation names: when something finishes later/);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /write one probe for each case no run shows/);
+  assert.match(SIGNOFF_ANSWER_FORMAT, /print everything its expectation names: when something finishes later/);
   assert.match(PROBE_EVIDENCE_RULE, /a blocker only when what its run printed contradicts its expectation and that/);
   assert.match(PROBE_EVIDENCE_RULE, /printed nothing for part of its expectation leaves that part unconfirmed/);
-  assert.match(SIGNOFF_PROBES_FIRST, /^Before the call, run for each behaviour the request states one command/);
   assert.match(
     signoffProbeRound("- p"),
     /^It could not confirm these behaviours; each line is a probe:\n- p\nRun each/,
   );
-  // The definitions the two switches share stay the same.
   for (const rule of ["2. It breaks existing behaviour", "4. It risks security or data", "5. It makes a change"])
-    assert.ok(BLOCKER_STANDARD.includes(rule) && PROBE_BLOCKER_STANDARD.includes(rule), rule);
+    assert.ok(BLOCKER_STANDARD.includes(rule), rule);
 });
 
 // Breaks if a review text borrows from the benchmark's own tasks, which would tune the review to the test that
@@ -70,11 +53,10 @@ test("the probe texts name nothing from the benchmark's tasks", () => {
   const session = { depth: 0 } as GrantsSession;
   beginReviewEvidence(session);
   const texts = [
-    PROBE_BLOCKER_STANDARD,
-    PROBE_SIGNOFF_ANSWER_FORMAT,
+    BLOCKER_STANDARD,
+    SIGNOFF_ANSWER_FORMAT,
     PROBE_EVIDENCE_RULE,
     signoffProbeRound(""),
-    SIGNOFF_PROBES_FIRST,
     originalRequestSection(""),
     reviewEvidence(session, ["true"]),
   ]

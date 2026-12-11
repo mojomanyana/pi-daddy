@@ -4,13 +4,7 @@
     "pi": "1.6.1",
     "nodeMajor": 24
   },
-  "normalCliInstalls": [
-    "pi-bookie",
-    "pi-daddy",
-    "principal-pi-skills",
-    "pi-scout-research",
-    "skill-harness"
-  ],
+  "normalCliInstalls": ["pi-bookie", "pi-daddy", "principal-pi-skills", "pi-scout-research", "skill-harness"],
   "publicVersions": {
     "pi-bookie": "1.4.0",
     "pi-daddy": "1.7.0",

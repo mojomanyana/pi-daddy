@@ -1,4 +1,4 @@
-/** Production regressions: single/all/chain must share reservations before gates and retain them across reloads. */
+/** Production regressions: single and all must share reservations before gates and retain them across reloads. */
 import assert from "node:assert/strict";
 import { chmod, mkdir, readFile, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
@@ -114,7 +114,6 @@ test("single caller spends its own slot, blocks overlapping calls before approva
   assert.equal((await h.readStarts())[0].allowance, "0");
   await assert.rejects(h.call("delegate", task), exhausted);
   await assert.rejects(h.call("delegate_all", { children: [task] }), exhausted);
-  await assert.rejects(h.call("delegate_chain", { steps: [task, task] }), exhausted);
   assert.equal((await h.readStarts()).length, 1);
   await writeFile(h.gate, "go");
   const first = await pending;
@@ -124,7 +123,7 @@ test("single caller spends its own slot, blocks overlapping calls before approva
   assert.equal((await h.readStarts()).length, 4);
 });
 
-test("parallel calls reserve disjoint shares and a sequential chain counts one actual step at a time", async (t) => {
+test("parallel calls reserve disjoint shares and sequential calls count one actual child at a time", async (t) => {
   const h = await harness(t, "3");
   const parallel = h.call("delegate_all", { children: [task, task] });
   await h.untilStarts(2);
@@ -138,9 +137,10 @@ test("parallel calls reserve disjoint shares and a sequential chain counts one a
   await writeFile(h.gate, "go");
   assert.equal((await parallel).isError, false);
   assert.equal((await third).isError, false);
-  const chain = await h.call("delegate_chain", { steps: [task, task, task, task] });
-  assert.equal(chain.isError, false, JSON.stringify(chain));
-  assert.equal(chain.details.completed, 4);
+  for (let i = 0; i < 4; i++) {
+    const sequential = await h.call("delegate", task);
+    assert.equal(sequential.isError, false, JSON.stringify(sequential));
+  }
   assert.deepEqual(
     (await h.readStarts()).slice(3).map((x) => x.allowance),
     ["2", "2", "2", "2"],
@@ -193,7 +193,7 @@ test("prelaunch planning refusals release the reservation before a later valid p
   assert.equal((await h.readStarts()).length, 1);
 });
 
-for (const name of ["delegate", "delegate_all", "delegate_chain"] as const) {
+for (const name of ["delegate", "delegate_all"] as const) {
   test(`${name} recovers retained capacity only after an exact durable receipt arrives`, async (t) => {
     const h = await harness(t, "1", "instant");
     const reserved = h.capacity.reserve("late-proof", 0);
@@ -214,7 +214,7 @@ for (const name of ["delegate", "delegate_all", "delegate_chain"] as const) {
     const saved = identity.receiptPath + ".delayed";
     await rename(identity.receiptPath, saved);
     assert.equal(item.finalize({ state: "unknown", identity, reason: "receipt not observed" }), "retained");
-    const args = name === "delegate" ? task : name === "delegate_all" ? { children: [task] } : { steps: [task] };
+    const args = name === "delegate" ? task : { children: [task] };
     await assert.rejects(h.call(name, args), exhausted);
     assert.equal(h.capacity.available, 0);
     const receipt = JSON.parse(await readFile(saved, "utf8"));

@@ -360,7 +360,7 @@ try {
   const { collectReviewDiff, resolveReviewScope, registerWorkMode } = await loadInstalledTs(
     join(INST_DADDY, "extensions", "work-mode.ts"),
   );
-  await check("3. Simple edit + nested-workspace scoped automatic review excludes sibling/parent changes", async () => {
+  await check("3. Simple edit + nested-workspace scoped review diff excludes sibling/parent changes", async () => {
     const repo = scratch("eco-scoped-review-");
     const git = (args) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
     git(["init", "-q", "-b", "main"]);

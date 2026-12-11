@@ -190,7 +190,7 @@ test("delegate_all is registered when the session may delegate", async () => {
   assert.ok(tools.has("delegate"), "and the single form stays");
 });
 
-test("unsupported child delivery refuses single and chain without prompts while a valid fan-out sibling completes", async () => {
+test("unsupported child delivery refuses a single child without prompts while a valid fan-out sibling completes", async () => {
   const bin = await tempDir("grants-delivery-shim-");
   const started = join(bin, "started.jsonl");
   await writeFile(
@@ -222,20 +222,7 @@ test("unsupported child delivery refuses single and chain without prompts while 
       () => tools.get("delegate")!.execute("single-unavailable", unsupported, undefined, undefined, ctx),
       /child tool unavailable/,
     );
-    await assert.rejects(
-      () =>
-        tools.get("delegate_chain")!.execute(
-          "chain-unavailable",
-          {
-            steps: [{ task: "valid predecessor", tools: ["read"] }, unsupported],
-          },
-          undefined,
-          undefined,
-          ctx,
-        ),
-      /child tool unavailable/,
-    );
-    assert.equal(await readFile(started, "utf8").catch(() => ""), "", "neither single nor any chain step started");
+    assert.equal(await readFile(started, "utf8").catch(() => ""), "", "the single child did not start");
     assert.equal(prompts, 0);
     const result = (await tools.get("delegate_all")!.execute(
       "mixed-delivery",
@@ -350,41 +337,6 @@ test("a progress renderer failure cannot kill a process child", async () => {
     assert.equal(evidence.outcomes[0].cleanup.receipt.reapedAll, true);
     assert.equal(result.content[0].text, result.details.text, "authored final stays byte-identical");
     assert.ok(updates >= 2, "the final frame should still be attempted after a failed interim frame");
-  } finally {
-    process.env.PATH = oldPath;
-  }
-});
-
-test("a chain progress renderer failure cannot kill its process step", async () => {
-  const bin = await tempDir("grants-chain-progress-failure-shim-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nconsole.log('chain child completed')\n"));
-  await chmod(join(bin, "pi"), 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
-  try {
-    const { tools, ctx } = await harness({
-      [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("public-evidence-wiring-"),
-      [ENV_GRANT]: "tool:read,tool:delegate",
-      [ENV_FANOUT]: "12",
-    });
-    let updates = 0;
-    const result = (await tools.get("delegate_chain")!.execute(
-      "chain-display-failure",
-      { steps: [{ task: "finish despite display failure", tools: ["read"] }] },
-      undefined,
-      (() => {
-        updates += 1;
-        throw new Error("chain display callback failed");
-      }) as never,
-      ctx,
-    )) as any;
-    assert.match(result.content[0]?.text ?? "", /chain child completed/);
-    // Owner decision 2026-11-17: complete receipts are read from the capture; the model saw their summary.
-    const evidence = (await assertPublicCapture(result, "delegate_chain", 1)).runtimeEvidence;
-    assert.equal(evidence.tool, "delegate_chain");
-    assert.deepEqual(evidence.outcomes[0].cleanup, result.details.outcomes[0].cleanup);
-    assert.equal(evidence.outcomes[0].final.messageId, result.details.outcomes[0].final.messageId);
-    assert.ok(updates >= 2, "the chain final frame should still be attempted");
   } finally {
     process.env.PATH = oldPath;
   }
@@ -964,7 +916,7 @@ test("BLOCKED_CRITICAL_ASSURANCE from a child remains a failed delegation and th
   }
 });
 
-test("fan-out and chain cannot turn one BLOCKED_CRITICAL_ASSURANCE child into partial success", async () => {
+test("fan-out cannot turn one BLOCKED_CRITICAL_ASSURANCE child into partial success", async () => {
   const bin = await tempDir("grants-pi-partial-blocked-shim-");
   const shim = join(bin, "pi");
   await writeFile(
@@ -990,15 +942,6 @@ process.exit(blocked?3:0);
           ],
         },
       ],
-      [
-        "delegate_chain",
-        {
-          steps: [
-            { task: "good", tools: ["read"] },
-            { task: "BLOCKME", tools: ["read"] },
-          ],
-        },
-      ],
     ] as const) {
       await assert.rejects(
         () => tools.get(name)!.execute("blocked", args, undefined, undefined, ctx),
@@ -1008,84 +951,6 @@ process.exit(blocked?3:0);
         },
       );
     }
-  } finally {
-    process.env.PATH = oldPath;
-  }
-});
-
-test("partial chain results retain per-step structured refusals", async () => {
-  const bin = await tempDir("grants-chain-refusal-shim-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('OK')\n"));
-  await chmod(join(bin, "pi"), 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
-  try {
-    const { tools, ctx } = await harness({
-      [ENV_GRANT]: "tool:read,tool:bash,tool:delegate",
-      [ENV_GATED]: "tool:bash",
-    });
-    Object.assign(ctx, { hasUI: false, mode: "rpc" });
-    const result = (await tools.get("delegate_chain")!.execute(
-      "partial",
-      {
-        steps: [
-          { task: "first", tools: ["read"] },
-          { task: "second", tools: ["bash"], correlation: { run_id: "run-1" } },
-        ],
-      },
-      undefined,
-      undefined,
-      ctx,
-    )) as { details: { refusals: Array<{ code?: string } | null> } };
-    assert.equal(result.details.refusals[0], null);
-    assert.equal(result.details.refusals[1]?.code, "GATED_UNAPPROVED");
-  } finally {
-    process.env.PATH = oldPath;
-  }
-});
-
-test("chain once approvals are attributed and consumed by the step/capability they named", async () => {
-  const bin = await tempDir("grants-chain-once-shim-");
-  const shim = join(bin, "pi");
-  await writeFile(shim, piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('OK')\n"));
-  await chmod(shim, 0o755);
-  const ledger = join(await tempDir("grants-chain-once-ledger-"), "ledger.jsonl");
-  const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
-  try {
-    const { tools, ctx } = await harness({
-      [ENV_GRANT]: "tool:read,tool:bash,tool:delegate",
-      [ENV_GATED]: "tool:read,tool:bash",
-      [ENV_LEDGER]: ledger,
-    });
-    let prompts = 0;
-    Object.assign(ctx, { hasUI: true, mode: "rpc" });
-    (ctx.ui as { select: () => Promise<string | undefined> }).select = async () => {
-      prompts += 1;
-      return "Allow once";
-    };
-    await tools.get("delegate_chain")!.execute(
-      "once",
-      {
-        steps: [
-          { task: "read", tools: ["read"] },
-          { task: "shell", tools: ["bash"] },
-        ],
-      },
-      undefined,
-      undefined,
-      ctx,
-    );
-    assert.equal(prompts, 2, "the step-2 approval must not be spent or re-prompted on step 1");
-    const decisions = (await readFile(ledger, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line).body)
-      .filter((event) => event.event === "capability_decision" && !event.blocked);
-    assert.deepEqual(
-      decisions.map((record) => record.approved),
-      [["tool:read"], ["tool:bash"]],
-    );
   } finally {
     process.env.PATH = oldPath;
   }
@@ -1351,113 +1216,6 @@ test("a pre-v3 ledger line without ledgerVersion 3 is rejected as corrupt", asyn
   assert.equal(report.records, 0);
 });
 
-test("a complete final too large for required handoff blocks only the dependent step", async () => {
-  const bin = await tempDir("grants-complete-handoff-");
-  const calls = join(bin, "calls");
-  const final = "BEGIN完整\n" + "🙂".repeat(9000) + "\nEND  ";
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(
-      `require('node:fs').appendFileSync(${JSON.stringify(calls)}, 'spawn\\n');process.stdout.write(${JSON.stringify(final)});`,
-    ),
-  );
-  await chmod(join(bin, "pi"), 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
-  try {
-    const { tools, ctx } = await harness({
-      [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("public-evidence-chain-"),
-      [ENV_GRANT]: "tool:read,tool:delegate",
-      [ENV_FANOUT]: "8",
-    });
-    const result = (await tools.get("delegate_chain")!.execute(
-      "large-final",
-      {
-        steps: [
-          { task: "produce complete final", tools: ["read"] },
-          { task: "use {previous}", tools: ["read"] },
-        ],
-      },
-      undefined,
-      undefined,
-      ctx,
-    )) as any;
-    assert.equal(result.isError, true);
-    assert.equal(result.details.aborted, true);
-    assert.equal(result.details.outcomes.length, 1);
-    assert.equal(result.details.outcomes[0].text, final);
-    // Owner decision 2026-11-17: complete receipts are read from the capture; the model saw their summary.
-    const evidence = (await assertPublicCapture(result, "delegate_chain", 2)).runtimeEvidence;
-    assert.equal(evidence.requested, 2);
-    assert.equal(evidence.outcomes.length, 1, "the blocked dependent step must have no invented outcome");
-    assert.equal(evidence.outcomes[0].final.sha256, createHash("sha256").update(final).digest("hex"));
-    assert.deepEqual(evidence.outcomes[0].cleanup, result.details.outcomes[0].cleanup);
-    assert.equal(result.details.outcomes[0].final.state, "complete");
-    assert.match(result.details.blockedReason, /handoff/i);
-    assert.equal(await readFile(calls, "utf8"), "spawn\n");
-  } finally {
-    process.env.PATH = oldPath;
-  }
-});
-
-test("chain composition passes exact authored text without coordinator evidence", async () => {
-  const bin = await tempDir("grants-evidence-handoff-");
-  const calls = join(bin, "calls.jsonl");
-  const final = "exact authored final\n  ";
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(
-      `require('node:fs').appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.at(-1))+'\\n');process.stdout.write(${JSON.stringify(final)});`,
-    ),
-  );
-  await chmod(join(bin, "pi"), 0o755);
-  const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
-  try {
-    const { tools, ctx } = await harness({
-      [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("public-evidence-chain-"),
-      [ENV_GRANT]: "tool:read,tool:delegate",
-      [ENV_FANOUT]: "8",
-    });
-    const result = (await tools.get("delegate_chain")!.execute(
-      "evidence-chain",
-      {
-        steps: [
-          { task: "first", tools: ["read"] },
-          { task: "input:{previous}:end", tools: ["read"] },
-        ],
-      },
-      undefined,
-      undefined,
-      ctx,
-    )) as any;
-    assert.equal(result.isError, false);
-    const tasks = (await readFile(calls, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-    assert.equal(tasks[0], " first");
-    const handoff = /<<<PRIOR-AGENT-OUTPUT ([a-f0-9]{32})>>>\n([\s\S]*)\n<<<END \1>>>:end$/.exec(tasks[1]);
-    assert.ok(handoff, "existing data-only handoff wrapper stays intact");
-    assert.equal(handoff[2], final, "only exact authored bytes enter the next step");
-    assert.doesNotMatch(tasks[1], /Runtime execution evidence|Public evidence capture/);
-    // Owner decision 2026-11-17: complete receipts are read from the capture; the model saw their summary.
-    const evidence = (await assertPublicCapture(result, "delegate_chain", 2)).runtimeEvidence;
-    assert.equal(evidence.requested, 2);
-    assert.equal(evidence.outcomes.length, 2);
-    assert.notEqual(
-      evidence.outcomes[0].cleanup.identity.executionId,
-      evidence.outcomes[1].cleanup.identity.executionId,
-    );
-    for (const [index, outcome] of result.details.outcomes.entries()) {
-      assert.deepEqual(evidence.outcomes[index].cleanup, outcome.cleanup);
-      assert.equal(evidence.outcomes[index].final.sha256, createHash("sha256").update(final).digest("hex"));
-    }
-  } finally {
-    process.env.PATH = oldPath;
-  }
-});
-
 /** The model-visible block alone: the authored text above it is the child's and the report's, not evidence. */
 function evidenceBlock(result: any): string {
   const block = result.content.find((item: any) => item.text.startsWith("Runtime execution evidence"));
@@ -1485,7 +1243,7 @@ const briefReason = (text: string) =>
 
 // Owner decision 2026-11-17. Breaks if a real delegation without capture shows the model the complete receipt,
 // drops a child's settled cleanup or execution identity from the summary, or stops returning the receipt in details.
-test("without capture, all three tools show the model a summary while details keep every complete receipt", async () => {
+test("without capture, both tools show the model a summary while details keep every complete receipt", async () => {
   const bin = await tempDir("grants-evidence-summary-");
   await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('summary final');"));
   await chmod(join(bin, "pi"), 0o755);
@@ -1504,15 +1262,6 @@ test("without capture, all three tools show the model a summary while details ke
         undefined,
         ctx,
       )) as any;
-    const chain = (await tools
-      .get("delegate_chain")!
-      .execute(
-        "chain",
-        { steps: [read(4), { task: "use {previous}", tools: ["read"] }] },
-        undefined,
-        undefined,
-        ctx,
-      )) as any;
     const settled = (outcome: any, ordinal: number) => ({
       ordinal,
       ok: true,
@@ -1523,7 +1272,6 @@ test("without capture, all three tools show the model a summary while details ke
     for (const [tool, result, natives] of [
       ["delegate", single, [single.details]],
       ["delegate_all", all, all.details.outcomes],
-      ["delegate_chain", chain, chain.details.outcomes],
     ] as const) {
       const evidence = evidenceFromProvider(result);
       assert.deepEqual([evidence.version, evidence.tool, evidence.requested], [2, tool, natives.length]);
@@ -1643,8 +1391,8 @@ async function assertPublicCapture(result: any, tool: string, requested: number)
   return manifest;
 }
 
-// Breaks if duplicate election happens after capacity reservation, or a reference feeds a chain successor.
-test("an occupied child is reused across delegate, fanout and chain without another process", async () => {
+// Breaks if duplicate election happens after capacity reservation.
+test("an occupied child is reused across delegate and fanout without another process", async () => {
   const bin = await tempDir("operation-child-"),
     started = join(bin, "started"),
     release = join(bin, "release");
@@ -1689,17 +1437,6 @@ const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)}))
       .execute("all", { children: [spec, spec] }, undefined, undefined, ctx)) as any;
     assert.equal(all.details.outcomes.length, 2);
     assert.ok(all.details.outcomes.every((x: any) => x.operation.reused));
-    const chain = (await tools
-      .get("delegate_chain")!
-      .execute(
-        "chain",
-        { steps: [spec, { task: "must not start", tools: ["read"] }] },
-        undefined,
-        undefined,
-        ctx,
-      )) as any;
-    assert.equal(chain.details.outcomes.length, 1);
-    assert.equal(chain.details.completed, 0);
     await assert.rejects(
       tools.get("delegate")!.execute("conflict", { ...spec, task: "different" }, undefined, undefined, ctx),
       /identity conflict/,
@@ -1789,7 +1526,7 @@ const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)}))
   }
 });
 
-test("single, parallel and chained delegates bind only the display purpose to the actual child's execution", async () => {
+test("single and parallel delegates bind only the display purpose to the actual child's execution", async () => {
   const bin = await tempDir("grants-dashboard-purpose-");
   const executable = join(bin, "pi");
   await writeFile(executable, piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('fixture complete');"));
@@ -1806,7 +1543,6 @@ test("single, parallel and chained delegates bind only the display purpose to th
     for (const [name, params] of [
       ["delegate", one(1)],
       ["delegate_all", { children: [one(2), one(3)] }],
-      ["delegate_chain", { steps: [one(4), one(5)] }],
     ] as const) {
       await tools.get(name)!.execute(name, params, undefined, undefined, ctx);
     }
@@ -1815,9 +1551,9 @@ test("single, parallel and chained delegates bind only the display purpose to th
     const children = timeline.tasks.filter((task) => task.dashboardSummary);
     assert.deepEqual(
       children.map((task) => task.dashboardSummary).sort(),
-      [1, 2, 3, 4, 5].map((n) => `Check case ${n}`),
+      [1, 2, 3].map((n) => `Check case ${n}`),
     );
-    assert.equal(new Set(children.map((task) => task.id)).size, 5);
+    assert.equal(new Set(children.map((task) => task.id)).size, 3);
     for (const task of children) {
       const prompt = await detailForTimeline(
         defaultActivityTimelinePath(dir),

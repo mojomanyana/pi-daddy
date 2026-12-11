@@ -16,7 +16,7 @@
  *  - dropping the memory on `/reload`, or keeping it across `/new`, resume, fork, tree navigation or a root
  *    replacement; recording a describe that was refused or failed;
  *  - not refusing a remembered ID whose definition changed, or telling the model to copy an ID there;
- *  - giving a chain step or batch child another entry's binding, or checking it with another entry's source;
+ *  - giving a batch child another entry's binding, or checking it with another entry's source;
  *  - not recording the ID and its source in the result details, or recording one never used; writing it to the
  *    ledger, whose closed schema skill-harness pins; recording a remembered ID as the caller's request in capture;
  *  - digesting how a call got its definitionId instead of the selected definition: an identical `operation_id`
@@ -141,7 +141,7 @@ console.log("CHILD DONE");
     })),
   ];
   const native = toolSources().map((tool) => ({ ...tool, description: tool.name, parameters: {}, exposure: "direct" }));
-  const active = ["read", "bash", "delegate", "delegate_all", "delegate_chain", "delegate_describe"];
+  const active = ["read", "bash", "delegate", "delegate_all", "delegate_describe"];
   let owners = 0;
   // One stable ID per session manager, as Pi's: durable operation records are owned by it across a reload.
   const newOwner = () => {
@@ -258,7 +258,7 @@ async function probe(f: Awaited<ReturnType<typeof harness>>, spec: Record<string
   assert.fail("a probe must not launch");
 }
 
-test("without a describe, single, batch and chain children receive the selected agent's authored prompt", async () => {
+test("without a describe, single and batch children receive the selected agent's authored prompt", async () => {
   const f = await harness();
   try {
     const { definitions } = await selectedDefinitions(f.commands);
@@ -270,10 +270,7 @@ test("without a describe, single, batch and chain children receive the selected 
       assert.equal(result.isError, false, result.content[0].text);
       assert.deepEqual(result.details.definitionBinding, binding(spec.agent));
     }
-    for (const [tool, property] of [
-      ["delegate_all", "children"],
-      ["delegate_chain", "steps"],
-    ]) {
+    for (const [tool, property] of [["delegate_all", "children"]]) {
       const entries = specs(tool);
       const result = await f.call(tool, { [property]: entries });
       assert.equal(result.isError, false, result.content[0].text);
@@ -283,9 +280,9 @@ test("without a describe, single, batch and chain children receive the selected 
       );
     }
     const launches = await f.childLaunches();
-    assert.equal(launches.length, 6);
-    for (const spec of [...specs("single"), ...specs("delegate_all"), ...specs("delegate_chain")]) {
-      // The second chain step appends its predecessor's output to the task, and batch order may vary.
+    assert.equal(launches.length, 4);
+    for (const spec of [...specs("single"), ...specs("delegate_all")]) {
+      // Batch order may vary.
       const child = launches.find((launch) => launch.task.trimStart().split("\n")[0] === spec.task);
       assert.ok(child, spec.task);
       assert.deepEqual(
@@ -311,7 +308,7 @@ test("an automatically selected definition confers no grant and an unknown agent
   }
 });
 
-test("a described agent's definitionId fills delegate, a delegate_all child and a delegate_chain step", async () => {
+test("a described agent's definitionId fills delegate and a delegate_all child", async () => {
   const f = await harness("strict");
   try {
     await assert.rejects(f.call("delegate", { agent: "build", task: "before describe" }), {
@@ -337,11 +334,7 @@ test("a described agent's definitionId fills delegate, a delegate_all child and 
       all.details.outcomes.map((outcome: any) => outcome.definitionBinding),
       [remembered(id), undefined],
     );
-    const chain = await f.call("delegate_chain", { steps: [{ agent: "build", task: "three" }] });
-    assert.equal(chain.isError, false, chain.content[0].text);
-    assert.deepEqual(chain.details.outcomes[0].definitionBinding, remembered(id));
-
-    assert.equal(await f.launched(), 4);
+    assert.equal(await f.launched(), 3);
     // Fan-out children append concurrently, so the ledger is compared as a multiset.
     const decisions = await f.decisions();
     assert.deepEqual(
@@ -349,12 +342,11 @@ test("a described agent's definitionId fills delegate, a delegate_all child and 
       [
         ["build", false],
         ["build", false],
-        ["build", false],
         ["notes", false],
       ].map((row) => JSON.stringify(row)),
     );
     assertNoLedgerBinding(decisions);
-    for (const result of [single, all, chain])
+    for (const result of [single, all])
       assert.equal(JSON.stringify(result.content).includes(id), false, "the model is not handed the ID");
   } finally {
     await f.close();
@@ -396,7 +388,6 @@ test("/reload keeps the binding; a definition changed since its describe refuses
       assert.doesNotMatch(error.message, /copy|delegationArguments/i);
       return true;
     });
-    await assert.rejects(f.call("delegate_chain", { steps: [{ agent: "build", task: "stale" }] }), /changed since/);
     await assert.rejects(f.call("delegate_all", { children: [{ agent: "build", task: "stale" }] }), /changed since/);
     assert.equal((await f.decisions()).length, recorded, "a stale binding is an input error: no decision is written");
 
@@ -611,90 +602,7 @@ test("binding reads only the call: a supplied ID, even empty, is never replaced 
   assert.equal(f.binding("build"), undefined, "no lifecycle, no memory");
 });
 
-test("each chain step carries its own binding: two steps with different agents", async () => {
-  const f = await harness("strict");
-  try {
-    const id = await f.describe("build");
-    const chain = await f.call("delegate_chain", {
-      steps: [
-        { agent: "notes", task: "ordinary, never described" },
-        { agent: "build", task: "described" },
-      ],
-    });
-    assert.equal(chain.isError, false, chain.content[0].text);
-    assert.deepEqual(
-      chain.details.outcomes.map((outcome: any) => [outcome.agent, outcome.definitionBinding]),
-      [
-        ["notes", undefined],
-        ["build", remembered(id)],
-      ],
-    );
-    assert.equal(await f.launched(), 2);
-  } finally {
-    await f.close();
-  }
-});
-
-test("a refused or gated second chain step is checked with its own binding and records none", async () => {
-  const f = await harness();
-  try {
-    const build = await f.describe("build");
-    const review = await f.describe("review");
-    await f.edit("review", " changed");
-    await f.reload();
-    assert.equal(await probe(f, { agent: "build", definitionId: build }), "bound", "build itself did not change");
-    const recorded = (await f.decisions()).length;
-    // Step 1 is fine either way; step 2's refusal names how step 2 got its ID, not how step 1 did.
-    await assert.rejects(
-      f.call("delegate_chain", {
-        steps: [
-          { agent: "build", definitionId: build, task: "supplied, current" },
-          { agent: "review", task: "remembered, stale" },
-        ],
-      }),
-      (error: Error) => {
-        assert.equal(error.message.startsWith(changedSince("review") + ADMISSION), true, error.message);
-        return true;
-      },
-    );
-    await assert.rejects(
-      f.call("delegate_chain", {
-        steps: [
-          { agent: "build", task: "remembered, current" },
-          { agent: "review", definitionId: review, task: "supplied, stale" },
-        ],
-      }),
-      (error: Error) => {
-        assert.equal(error.message.startsWith(suppliedStale("review") + ADMISSION), true, error.message);
-        return true;
-      },
-    );
-    assert.equal((await f.decisions()).length, recorded, "a stale step is an input error: no decision is written");
-
-    // `bash` is gated and this session has nobody to ask, so the chain's upfront gate declines step 2.
-    await f.describe("shell");
-    await assert.rejects(
-      f.call("delegate_chain", {
-        steps: [
-          { agent: "build", task: "remembered" },
-          { agent: "shell", task: "gated" },
-        ],
-      }),
-      /was not approved for shell/,
-    );
-    const decisions = (await f.decisions()).slice(recorded);
-    assert.deepEqual(
-      decisions.map((decision) => [decision.agentType, decision.blocked]),
-      [["shell", true]],
-    );
-    assertNoLedgerBinding(decisions);
-    assert.equal(await f.launched(), 0);
-  } finally {
-    await f.close();
-  }
-});
-
-test("operation election checks the bound entry: a delegate_all child, a chain's first step and a delegate", async () => {
+test("operation election checks the bound entry: a delegate_all child and a delegate", async () => {
   const f = await harness();
   try {
     await f.describe("build");
@@ -710,13 +618,11 @@ test("operation election checks the bound entry: a delegate_all child, a chain's
       f.call("delegate_all", { children: [{ agent: "notes", task: "ordinary" }, denied("bind:denied-batch")] }),
       /context:summary/,
     );
-    await assert.rejects(f.call("delegate_chain", { steps: [denied("bind:denied-chain")] }), /context:summary/);
     await assert.rejects(f.call("delegate", denied("bind:denied-single")), /context:summary/);
     const decisions = await f.decisions();
     assert.deepEqual(
       decisions.map((decision) => [decision.agentType, decision.blocked]),
       [
-        ["build", true],
         ["build", true],
         ["build", true],
       ],
@@ -732,11 +638,11 @@ test("a remembered ID is the same operation request as the supplied one: a repea
   const f = await harness();
   try {
     const id = await f.describe("build");
-    const step = { agent: "build", task: "once", operation_id: "bind:chain-once" };
-    const first = await f.call("delegate_chain", { steps: [{ ...step, definitionId: id }] });
+    const step = { agent: "build", task: "once", operation_id: "bind:batch-once" };
+    const first = await f.call("delegate_all", { children: [{ ...step, definitionId: id }] });
     assert.equal(first.isError, false, first.content[0].text);
     assert.deepEqual(first.details.outcomes[0].definitionBinding, supplied(id));
-    const repeat = await f.call("delegate_chain", { steps: [step] });
+    const repeat = await f.call("delegate_all", { children: [step] });
     assert.equal(repeat.details.outcomes[0].operation.reused, true, repeat.content[0].text);
     assert.equal(repeat.details.outcomes[0].operation.executionId, first.details.outcomes[0].operation.executionId);
     assert.deepEqual(repeat.details.outcomes[0].definitionBinding, remembered(id));
