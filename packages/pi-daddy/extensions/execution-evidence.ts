@@ -215,7 +215,7 @@ export function executionEvidenceSummary(complete: CompleteEvidence) {
 
 /** Absent dimensions remain null, never inferred as success. Only actual returned outcomes appear. */
 export function executionEvidenceContent(
-  tool: "delegate" | "delegate_all" | "delegate_chain",
+  tool: "delegate" | "delegate_all",
   outcomes: readonly DelegationOutcome[],
   requested: number,
 ) {
@@ -233,7 +233,7 @@ export function executionEvidenceContent(
 
 /** Complete allowlisted projection: exact local capture, and the source of the model-visible summary. */
 export function executionEvidence(
-  tool: "delegate" | "delegate_all" | "delegate_chain",
+  tool: "delegate" | "delegate_all",
   outcomes: readonly DelegationOutcome[],
   requested: number,
 ) {

@@ -60,7 +60,6 @@ export function ecosystemPreferences(
     workspaceMemory: cfg.bookie?.workspaceMemory !== false,
     autoOnStartup: cfg.autoOnStartup !== false,
     autoStart: cfg.dashboard?.autoStart === true,
-    autoEscalate: cfg.escalation?.auto !== false,
   };
   if (input.action === "list")
     return {
@@ -99,7 +98,6 @@ export function ecosystemPreferences(
       cfg.bookie = { ...cfg.bookie, [key]: value };
     else if (key === "autoOnStartup") cfg.autoOnStartup = value;
     else if (key === "autoStart") cfg.dashboard = { ...cfg.dashboard, autoStart: value };
-    else if (key === "autoEscalate") cfg.escalation = { ...cfg.escalation, auto: value };
     else throw Error("Unknown ecosystem setting.");
   }
   saveEcosystemConfig(cfg);

@@ -164,7 +164,7 @@ async function harness(
   const notes: Array<[string, string]> = [];
   const executed: Array<{ name: string; args: unknown; signal?: AbortSignal }> = [];
   const native = toolSources().map((tool) => ({ ...tool, description: tool.name, parameters: {}, exposure: "direct" }));
-  const active = ["read", "scout_research", "delegate", "delegate_all", "delegate_chain", "delegate_describe"];
+  const active = ["read", "scout_research", "delegate", "delegate_all", "delegate_describe"];
   let prompts = 0;
   const ctx: Record<string, unknown> = {
     ...(options.durable ? { sessionManager: { getSessionId: () => `fixture:${dir}` } } : {}),
@@ -415,7 +415,7 @@ test("describe and the startup summary say which declared tools the root runs fo
   }
 });
 
-test("fan-out children each get their own key; a chain decides upfront with its own live context", async () => {
+test("fan-out children each get their own key", async () => {
   const f = await harness({ PI_DADDY_GRANT: "tool:read,tool:scout_research,tool:delegate" });
   try {
     const child = { task: "research", tools: ["scout_research"] };
@@ -433,28 +433,6 @@ test("fan-out children each get their own key; a chain decides upfront with its 
     assert.equal(f.executed.length, 2);
   } finally {
     await f.close();
-  }
-  // The inventory alone would admit the second step; the chain's own context cannot run it, so no step starts.
-  const g = await harness({ PI_DADDY_GRANT: "tool:read,tool:scout_research,tool:delegate" }, { nested: false });
-  try {
-    await assert.rejects(
-      g.tools.get("delegate_chain").execute(
-        "parent-chain",
-        {
-          steps: [
-            { task: "read first", tools: ["read"] },
-            { task: "then research", tools: ["scout_research"] },
-          ],
-        },
-        undefined,
-        undefined,
-        g.ctx,
-      ),
-      (error: Error) => error.message.startsWith("chain refused at step 2: child tool unavailable: scout_research — "),
-    );
-    assert.deepEqual(await g.children(), []);
-  } finally {
-    await g.close();
   }
 });
 

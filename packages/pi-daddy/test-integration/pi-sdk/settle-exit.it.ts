@@ -1,6 +1,8 @@
 /**
  * After a request settles with a blocked final review because the provider is unreachable, the actual Pi CLI in
  * JSON mode, as the ambition benchmark runs it, exits promptly with pi-daddy loaded. Scripted provider; no network.
+ * The session is Ambitious (the verify review on every larger change) with a `review` skill in the profile, so the
+ * two-file change is held, and the hold's continuation and its retry meet the provider error.
  */
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -45,9 +47,14 @@ test("a request whose final review is blocked by provider errors settles and the
       autoOnStartup: true,
       models: {},
       dashboard: { autoStart: false, autoSplit: false },
-      escalation: { auto: false },
       harvest: { mode: "off" },
     }),
+  );
+  mkdirSync(join(agent, "skills", "review"), { recursive: true });
+  writeFileSync(
+    join(agent, "skills", "review", "SKILL.md"),
+    "---\nname: review\ndescription: Use to review code before it lands.\nallowed-tools: read, grep, find, ls\n---\n" +
+      "Review the change against the request.\n",
   );
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", ...args], { cwd });
@@ -113,39 +120,24 @@ test("a request whose final review is blocked by provider errors settles and the
     .filter((event) => event.type === "entry_appended")
     .map((event) => event.entry?.customType)
     .filter(Boolean);
-  // The cold review's model call is recorded too (decision 2026-12-01): started, then ended with no usable answer.
-  const metered = events
-    .filter((event) => event.type === "entry_appended" && event.entry?.customType === "pi-daddy:model-usage:v1")
-    .map((event) => [event.entry.data.kind, event.entry.data.purpose, event.entry.data.usageUnavailable]);
-  assert.deepEqual(metered, [
-    ["started", "cold-review", undefined],
-    ["call", "cold-review", "call-failed"],
-  ]);
-  // The cold review that met the provider error says so in the session (decision 2026-12-02), not only in a UI.
+  // pi-daddy made no model call of its own (until 2.0.0 the automatic cold review made one here, and met the error).
   assert.deepEqual(
-    appended.filter((type) => type !== "pi-daddy:model-usage:v1"),
-    [
-      "pi-daddy-cold-review-unavailable",
-      "pi-daddy-final-review",
-      "pi-daddy-final-review-blocked",
-      "pi-daddy-request-health",
-    ],
+    appended,
+    ["pi-daddy-final-review", "pi-daddy-final-review-blocked", "pi-daddy-request-health"],
     stderr,
   );
   // The request's health line comes after the request settled and, since something was off, reaches the chat as a
   // shown message (decision 2026-12-05).
   const health = events.find((event) => event.entry?.customType === "pi-daddy-request-health").entry.data;
   assert.equal(health.outcome, "blocked");
-  assert.equal(health.reviews.unavailable, 1);
-  assert.deepEqual(health.flags, ["1 review could not finish and ran no check", "the delivery settled BLOCKED"]);
+  assert.deepEqual(health.reviews, { signoff: 0, refused: 0 });
+  assert.deepEqual(health.flags, ["the delivery settled BLOCKED"]);
   const flag = events.find(
     (event) => event.type === "message_end" && event.message?.customType === "pi-daddy-request-health-flag",
   );
   assert.equal(flag?.message.content, `Request health: ${health.line}\nCheck: ${health.flags.join("; ")}.`);
   // JSON mode carries it as typed events; only plain print mode, which shows no custom message, repeats it on stderr.
   assert.ok(!stderr.includes("Request health:"), stderr);
-  const unavailable = events.find((event) => event.entry?.customType === "pi-daddy-cold-review-unavailable");
-  assert.equal(unavailable.entry.data.reason, "provider-error");
   assert.equal(
     events.filter((event) => event.type === "message_end" && event.message.stopReason === "error").length,
     2,

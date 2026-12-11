@@ -5,8 +5,8 @@
  * `delegate`, then ends. Child (depth 1): delegates once to a leaf holding `read`, then ends. Leaf (depth 2): ends.
  *
  * `DADDY_TEST_CHILD_USAGE=thrown` at the root (review of 2026-11-17): three delegation calls that throw after their
- * children ran, a vetoed `delegate`, a `delegate_all` with a vetoed child beside one that answers, and a
- * `delegate_chain` whose second step vetoes, then the root ends. Each child's task names its usage (`usage=<tokens>`)
+ * children ran, a vetoed `delegate` and two `delegate_all` calls, each with a vetoed child beside one that answers
+ * (until 2.0.0 the third was a `delegate_chain` whose second step vetoed), then the root ends. Each child's task names its usage (`usage=<tokens>`)
  * and whether it vetoes: a veto answers `BLOCKED_CRITICAL_ASSURANCE` and exits 3, as an upstream controller does.
  *
  * Every scripted model call carries a fixed usage, a distinct power of two in tokens and in cost, so a call counted
@@ -50,14 +50,14 @@ const THROWN_CALLS = [
     "fan-out",
   ),
   toolStep(
-    "delegate_chain",
+    "delegate_all",
     {
-      steps: [
+      children: [
         { task: "ANSWER usage=128", tools: read },
         { task: "VETO usage=256", tools: read },
       ],
     },
-    "chain",
+    "fan-out-again",
   ),
 ];
 

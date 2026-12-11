@@ -1,7 +1,7 @@
 /**
- * Scripted provider for settle-exit.it.ts, loaded by the actual Pi CLI beside pi-daddy. The first call writes two
- * 50-line files, the second answers; every later call (the automatic cold review, then the final sign-off
- * continuation and its retry) fails the way a lost network does.
+ * Scripted provider for settle-exit.it.ts and verify-review-cli.it.ts, loaded by the actual Pi CLI beside pi-daddy.
+ * The first call writes two 50-line files, the second answers; every later call (the continuation of the verify
+ * review's hold, and its retry) fails the way a lost network does.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { providerConfig, PROVIDER, textStep } from "./scripted-provider.ts";

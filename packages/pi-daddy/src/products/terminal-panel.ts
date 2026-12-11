@@ -27,10 +27,6 @@ const TAB_NAMES: Record<PanelTab, string> = {
 const WORK_MODE_CYCLE: Array<{ mode: "standard" | "ambitious"; emphases: string[] }> = [
   { mode: "standard", emphases: [] },
   { mode: "ambitious", emphases: [] },
-  { mode: "ambitious", emphases: ["depth"] },
-  { mode: "ambitious", emphases: ["range"] },
-  { mode: "ambitious", emphases: ["altitude"] },
-  { mode: "ambitious", emphases: ["speed"] },
 ];
 const THINKING_CYCLE = ["off", "low", "medium", "high"] as const;
 
@@ -177,7 +173,7 @@ export function renderTerminalPanel(
   const fit = (value: string) => truncate(clean(value), cols);
   const heading = (name: string) => sectionHeading(name, cols);
   const mode = state.workMode?.selection;
-  const modeName = mode?.mode === "ambitious" ? `Ambitious ${mode.emphases.join(" + ")}`.trim() : "Standard";
+  const modeName = mode?.mode === "ambitious" ? "Ambitious (verify every change)" : "Standard";
   const header = fit(`PI DADDY  ·  ${state.busy ? "Running" : "Idle"}  ·  ${TAB_NAMES[tab]}`);
   const names = cols < 58 ? ["Now", "Tasks", "Mem", "Res", "Set"] : Object.values(TAB_NAMES);
   const nav = fit(names.map((name, i) => (tab === i + 1 ? `[${i + 1} ${name}]` : `${i + 1} ${name}`)).join("  "));
@@ -213,7 +209,7 @@ export function renderTerminalPanel(
     body.push(heading("Recent tasks"));
     for (const t of [...(state.tasks ?? [])].reverse())
       body.push(`${t.at.slice(11, 19)}  ${t.kind} · ${t.status}`, `  ${t.detail}`);
-    if (!state.tasks?.length) body.push("No delegations or escalations yet.");
+    if (!state.tasks?.length) body.push("No delegations yet.");
   } else if (tab === 3 || tab === 4) {
     const rows = tab === 3 ? state.memoryLines : state.researchLines;
     body.push(heading(tab === 3 ? "Bookie project memory" : "Scout research"));
@@ -225,7 +221,7 @@ export function renderTerminalPanel(
   } else {
     body.push(
       heading("Ecosystem settings"),
-      "[p] Scout model & thinking, Bookie memory, dashboard and escalation",
+      "[p] Scout model & thinking, Bookie memory and dashboard",
       "",
       heading("Decision classifier"),
       "[c] Select model, threshold or test",
@@ -318,7 +314,7 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
       "↑/↓  Scroll content",
       "Session actions",
       "[s] Steer    [f] Queue follow-up",
-      "[x] Escalate   [h] Save harvest",
+      "[h] Save harvest",
       "Settings (tab 5)",
       "[p] Scout and ecosystem settings",
       "[c] Decision classifier   [e] Model tiers",
@@ -566,8 +562,6 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
               editingClassifier = false;
               draw();
             });
-        } else if (key === "x") {
-          void post("/api/escalate", { reason: "terminal-panel" });
         } else if (key === "h") {
           void post("/api/harvest", { reason: "terminal-panel" });
         }

@@ -135,7 +135,6 @@ export {
 // gone; the root is the one public surface. Wildcard re-exports of the layers keep every name reachable.
 export * from "./kernel/capabilities.ts";
 export * from "./kernel/catalog.ts";
-export * from "./kernel/chain.ts";
 export * from "./kernel/definitions.ts";
 export * from "./kernel/delegate-types.ts";
 export * from "./kernel/delegate.ts";

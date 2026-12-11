@@ -1,5 +1,5 @@
 /** What will run, decided before anything is started: the options, the matrix, its order and the session cap. */
-import { ARMS, DEFAULT_BASELINE, REVIEW_TIMEOUT_BOUNDS, STRONG_REVIEW_ARMS, reviewTimeoutOption } from "./arms.mjs";
+import { ARMS, DEFAULT_BASELINE, STRONG_REVIEW_ARMS } from "./arms.mjs";
 import { DEFAULT_MODEL, DEFAULT_THINKING, THINKING_LEVELS, splitModel } from "./pi-session.mjs";
 
 /** Two repetitions is the least that shows whether a verdict repeats. */
@@ -17,12 +17,13 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   credential is read. Its numbers are synthetic.
 
   --live                 run real Pi sessions (spends tokens; reads your Pi credentials for the provider of --model,
-                         of --strong-model and of --decision-model when given)
+                         and of --strong-model when given)
   --plan                 print what would run and stop, starting nothing and reading nothing
   --tasks a,b            only these tasks (default: all)
   --tiers a,b            only tasks of these tiers: simple, medium, complex, probe (default: all; combines with --tasks)
   --arms a,b             only these arms (default: all; ${ARMS.map((arm) => arm.id).join(", ")};
-                         with --strong-model also ${STRONG_REVIEW_ARMS.map((arm) => arm.id).join(", ")})
+                         with --strong-model also ${STRONG_REVIEW_ARMS.map((arm) => arm.id).join(", ")};
+                         switch arms such as standard-verify only when named)
   --reps N               repetitions of every task in every arm (default ${DEFAULT_REPS})
   --max-sessions N       refuse to start more than N sessions (live default ${DEFAULT_LIVE_CAP}; dry run: no cap)
   --baseline ARM         the arm the others are compared with (default ${DEFAULT_BASELINE})
@@ -31,15 +32,9 @@ export const USAGE = `Usage: node benchmarks/ambition/run.mjs [options]
   --out DIR              results directory, which must not hold a run already (default: a new temporary folder)
   --model PROVIDER/ID    default $PI_BENCH_MODEL or ${DEFAULT_MODEL}
   --thinking LEVEL       default $PI_BENCH_THINKING or ${DEFAULT_THINKING}
-  --strong-model PROVIDER/ID  the model pi-daddy's reviews run on in the -strong-review arms (the automatic cold
-                         review and the governed review child); the session and everything else stay on --model
-  --decision-model PROVIDER/ID  the decision model pi-daddy's request profile asks in the -profile arm (it reads each
-                         request and each reply; its reading is recorded and steers nothing); the session stays on
-                         --model. openrouter-direct/... reads OPENROUTER_API_KEY from the environment
+  --strong-model PROVIDER/ID  the model pi-daddy's verify review runs on in the -strong-review arm (the governed
+                         review child); the session and everything else stay on --model
   --timeout-sec N        time limit for one session, the same for every arm (default ${DEFAULT_TIMEOUT_SEC})
-  --review-timeout-sec N how long pi-daddy waits for its automatic cold review, in the ecosystem arms
-                         (${REVIEW_TIMEOUT_BOUNDS.min} to ${REVIEW_TIMEOUT_BOUNDS.max}; default: pi-daddy's own, which is what ships). For a model too slow
-                         to answer inside that; the report says the run set it
   --ecosystem KIND       checkout (this repository and its sibling checkouts, default) or released
   --allow-oauth-copy     live: copy an OAuth login into the disposable profiles (see README)
   --link-oauth           live: link each disposable profile's auth.json to your own, so a refresh updates the real file
@@ -77,9 +72,7 @@ export function parseArguments(argv, env = {}) {
     model: env.PI_BENCH_MODEL || DEFAULT_MODEL,
     thinking: env.PI_BENCH_THINKING || DEFAULT_THINKING,
     strongModel: null,
-    decisionModel: null,
     timeoutSec: DEFAULT_TIMEOUT_SEC,
-    reviewTimeoutSec: null,
     ecosystem: "checkout",
     allowOauthCopy: false,
     linkOauth: false,
@@ -111,9 +104,7 @@ export function parseArguments(argv, env = {}) {
     "--model": (v) => (options.model = v),
     "--thinking": (v) => (options.thinking = v),
     "--strong-model": (v) => (options.strongModel = v),
-    "--decision-model": (v) => (options.decisionModel = v),
     "--timeout-sec": (v) => (options.timeoutSec = positive("--timeout-sec", v)),
-    "--review-timeout-sec": (v) => (options.reviewTimeoutSec = reviewTimeoutOption(v)),
     "--models-file": (v) => (options.modelsFile = v),
     "--ecosystem": (v) => (options.ecosystem = v),
     "--seed": (v) => (options.seed = positive("--seed", v)),
@@ -130,11 +121,10 @@ export function parseArguments(argv, env = {}) {
   splitModel(options.model);
   if (options.strongModel !== null) {
     splitModel(options.strongModel, "--strong-model");
-    // The same model twice is the base arm again, and Standard starts no automatic review on its own model.
+    // The same model twice is the base arm again.
     if (options.strongModel === options.model)
       throw new Error("--strong-model must name a different model than --model");
   }
-  if (options.decisionModel !== null) splitModel(options.decisionModel, "--decision-model");
   if (!THINKING_LEVELS.includes(options.thinking))
     throw new Error(`--thinking must be one of ${THINKING_LEVELS.join(", ")}`);
   if (!["checkout", "released"].includes(options.ecosystem))

@@ -8,7 +8,7 @@ import {
 import { digestDefinition, type SkillDefinition } from "../src/kernel/definitions.ts";
 import { executionEvidence } from "./execution-evidence.ts";
 import type { DelegationOutcome } from "./execute-child.ts";
-type Tool = "delegate_describe" | "delegate" | "delegate_all" | "delegate_chain";
+type Tool = "delegate_describe" | "delegate" | "delegate_all";
 interface Result {
   isError?: boolean;
   content: { type: "text"; text: string }[];

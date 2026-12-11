@@ -1,4 +1,8 @@
-/** Real SDK request boundaries with a scripted local provider; no hosted model or JEV calls. */
+/**
+ * Real SDK request boundaries with a scripted local provider; no hosted model or JEV calls. Since 2.0.0 Ambitious
+ * adds nothing to the system prompt (decision 2026-12-11), so which mode a model call ran under is read from the
+ * work-mode snapshot's `active` selection at that call.
+ */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -27,8 +31,7 @@ const sdkVersion = JSON.parse(
     "utf8",
   ),
 ).version;
-const ambitious = { mode: "ambitious" as const, emphases: ["depth" as const] };
-const later = { mode: "ambitious" as const, emphases: ["range" as const] };
+const ambitious = { mode: "ambitious" as const, emphases: [] };
 const standard = { mode: "standard" as const, emphases: [] };
 
 async function boundaryFixture(
@@ -48,11 +51,16 @@ async function boundaryFixture(
   } as unknown as GrantsSession;
   let starts = 0;
   let ends = 0;
+  /** The mode each model call ran under, in order. */
+  const modes: (string | undefined)[] = [];
   const fixture = await createFixture({
     // The same test runs in the repository SDK and the isolated supported-runtime composition.
     sdkVersion: sdkVersion as "1.0.4",
     settings: { retry: { enabled: !!options.retry, maxRetries: 1, baseDelayMs: 1 } },
-    next: (_request, index) => options.next?.(index, owner) ?? textStep(),
+    next: (_request, index) => {
+      modes.push(workModeSnapshot(owner).active?.mode);
+      return options.next?.(index, owner) ?? textStep();
+    },
     extension: () => (pi) => {
       if (options.earlyOverride) pi.on("before_agent_start", () => ({ systemPrompt: options.earlyOverride }));
       registerWorkMode(pi, owner);
@@ -72,6 +80,7 @@ async function boundaryFixture(
   return {
     ...fixture,
     owner,
+    modes,
     get starts() {
       return starts;
     },
@@ -112,7 +121,7 @@ test("a post-hook preparation failure cannot reuse a consumed next-request mode 
   }
 });
 
-test("Ambitious guidance preserves later extension prompt sections and guidelines", async () => {
+test("Ambitious leaves the system prompt as the other extensions built it", async () => {
   const f = await boundaryFixture({
     onStart: (event) => {
       event.systemPromptOptions.sections.fixture = "Current task-specific fixture context";
@@ -127,25 +136,29 @@ test("Ambitious guidance preserves later extension prompt sections and guideline
       const prompt = getCurrentSystemPrompt(request.context.messages);
       assert.match(prompt, /Current task-specific fixture context/);
       assert.match(prompt, /Preserve the fixture read-only constraint/);
+      assert.doesNotMatch(prompt, /<pi-daddy-work-mode>/);
     }
-    assert.match(getCurrentSystemPrompt(f.requests[1].context.messages), /<pi-daddy-work-mode>/);
+    assert.equal(
+      getCurrentSystemPrompt(f.requests[1].context.messages),
+      getCurrentSystemPrompt(f.requests[0].context.messages),
+    );
+    assert.deepEqual(f.modes, ["standard", "ambitious"]);
     assert.equal(f.errors.length, 0);
   } finally {
     await f.close();
   }
 });
 
-test("an earlier explicit full-prompt override is retained and receives guidance only for the chosen request", async () => {
+test("an earlier explicit full-prompt override is retained whole, in Ambitious and in Standard", async () => {
   const override = "Exact earlier extension override. Preserve its read-only role.";
   const f = await boundaryFixture({ earlyOverride: override });
   try {
     setWorkMode(f.owner, ambitious, "next-request");
     await f.session.prompt("ambitious request");
-    const prompt = getCurrentSystemPrompt(f.requests[0].context.messages);
-    assert.ok(prompt.startsWith(`${override}\n\n<pi-daddy-work-mode>`));
-    assert.equal(prompt.match(/<pi-daddy-work-mode>/g)?.length, 1);
+    assert.equal(getCurrentSystemPrompt(f.requests[0].context.messages), override);
     await f.session.prompt("standard request");
     assert.equal(getCurrentSystemPrompt(f.requests[1].context.messages), override);
+    assert.deepEqual(f.modes, ["ambitious", "standard"]);
     assert.equal(f.errors.length, 0);
   } finally {
     await f.close();
@@ -183,13 +196,13 @@ test("native disk session restore retains selection and pending mode but cannot 
     manager.appendMessage({ role: "user", content: "fixture conversation", timestamp: Date.now() });
     const initial = await bind(manager, "new");
     setWorkMode(initial, ambitious, "session");
-    setWorkMode(initial, later, "next-request");
+    setWorkMode(initial, standard, "next-request");
     const file = manager.getSessionFile()!;
     assert.match(readFileSync(file, "utf8"), /pi-daddy:work-mode:v1/);
     const restored = await bind(SessionManager.open(file), "resume");
     assert.deepEqual(workModeSnapshot(restored).selection, ambitious);
-    assert.deepEqual(workModeSnapshot(restored).nextRequest, later);
-    assert.deepEqual(beginWorkModeRequest(restored, true), later);
+    assert.deepEqual(workModeSnapshot(restored).nextRequest, standard);
+    assert.deepEqual(beginWorkModeRequest(restored, true), standard);
     const consumed = await bind(SessionManager.open(file), "resume");
     assert.deepEqual(workModeSnapshot(consumed).selection, ambitious);
     assert.equal(workModeSnapshot(consumed).nextRequest, undefined);
@@ -208,7 +221,7 @@ test("native retry retains its initial mode and leaves a mid-run one-shot select
     retry: true,
     next: (index, owner) => {
       if (index !== 0) return textStep();
-      setWorkMode(owner, later, "next-request");
+      setWorkMode(owner, ambitious, "next-request");
       return { stopReason: "error", errorMessage: "HTTP 503 service unavailable" };
     },
   });
@@ -218,16 +231,18 @@ test("native retry retains its initial mode and leaves a mid-run one-shot select
     assert.equal(f.requests.length, 2);
     assert.equal(f.starts, 1, "native retry does not re-emit before_agent_start");
     assert.equal(f.events.filter((event) => event.type === "auto_retry_start").length, 1);
-    for (const request of f.requests) {
-      assert.match(getCurrentSystemPrompt(request.context.messages), /Deeper proof:/);
-      assert.doesNotMatch(getCurrentSystemPrompt(request.context.messages), /Broader approaches:/);
-    }
-    assert.deepEqual(workModeSnapshot(f.owner).nextRequest, later);
+    assert.deepEqual(f.modes, ["ambitious", "ambitious"], "the retry ran under the request's own mode");
+    assert.deepEqual(
+      workModeSnapshot(f.owner).nextRequest,
+      ambitious,
+      "the mid-run one-shot waits for the next prompt",
+    );
     await f.session.prompt("separate subsequent request");
     assert.equal(f.starts, 2);
-    assert.match(getCurrentSystemPrompt(f.requests[2].context.messages), /Broader approaches:/);
-    assert.doesNotMatch(getCurrentSystemPrompt(f.requests[2].context.messages), /Deeper proof:/);
+    assert.equal(f.modes[2], "ambitious", "the next prompt took the one-shot");
     assert.equal(workModeSnapshot(f.owner).nextRequest, undefined);
+    await f.session.prompt("third request");
+    assert.equal(f.modes[3], "standard", "and only that prompt");
     assert.equal(f.errors.length, 0);
   } finally {
     await f.close();
@@ -250,10 +265,10 @@ test("a queued continuation belongs to the current captured mode, not the later 
     await f.session.prompt("request with a queued continuation");
     assert.equal(f.requests.length, 2);
     assert.equal(f.starts, 1, "native continuation does not re-emit before_agent_start");
-    for (const request of f.requests) assert.match(getCurrentSystemPrompt(request.context.messages), /Deeper proof:/);
+    assert.deepEqual(f.modes, ["ambitious", "ambitious"], "the continuation ran under the captured mode");
     await f.session.prompt("separate next request");
     assert.equal(f.starts, 2);
-    assert.doesNotMatch(getCurrentSystemPrompt(f.requests[2].context.messages), /<pi-daddy-work-mode>/);
+    assert.equal(f.modes[2], "standard");
     assert.equal(f.errors.length, 0);
   } finally {
     await f.close();

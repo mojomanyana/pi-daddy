@@ -431,7 +431,6 @@ const ecoBase = {
   autoOnStartup: true,
   models: {},
   dashboard: { autoStart: false, autoSplit: false },
-  escalation: { auto: false },
   harvest: { mode: "off" },
   scout: { model: "session", thinking: "auto", directUrls: true },
   bookie: { workspaceMemory: false, autoRecall: false, autoDistill: false, autoSyncReviews: false },

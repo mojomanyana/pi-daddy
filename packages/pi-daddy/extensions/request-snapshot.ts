@@ -5,7 +5,17 @@
  * tree, so changes that were already uncommitted when the request began are not presented as the agent's work.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { PROJECT_FILES, projectStateDir } from "../src/kernel/project-paths.ts";
@@ -61,7 +71,15 @@ export function captureWorkingTree(cwd: string): { root: string; tree: string } 
     const index = resolve(root, git(root, ["rev-parse", "--git-path", "index"]).trim());
     scratch = mkdtempSync(join(tmpdir(), "pi-daddy-snapshot-"));
     const temporary = join(scratch, "index");
-    if (existsSync(index)) copyFileSync(index, temporary);
+    if (existsSync(index)) {
+      copyFileSync(index, temporary);
+      // The copy keeps the index's own time. Git trusts a file's cached stat only when it is older than the index
+      // file; a copy dated now made a file rewritten at the same size, in the second of its last `git add`, look
+      // unchanged, and the request then owed no review (CI, 2026-12-11). The Date is whole milliseconds, never later
+      // than the real time, so Git can only re-read more files than it would on the real index, never fewer.
+      const { atime, mtime } = statSync(index);
+      utimesSync(temporary, atime, mtime);
+    }
     const env = { ...process.env, GIT_INDEX_FILE: temporary, GIT_LITERAL_PATHSPECS: "1" };
     const volatile = volatilePaths(root, dir);
     const untracked = git(root, ["ls-files", "-z", "--others", "--exclude-standard"])

@@ -41,23 +41,16 @@ export const ENV_REPLAY_RETRY = "PI_DADDY_REPLAY_RETRY";
 /** Require Principal delegations to have a prior describe or supplied ID. Inherited with the operator environment. */
 export const ENV_REQUIRE_DESCRIBE = "PI_DADDY_REQUIRE_DESCRIBE";
 /**
- * Comma list of the delegation tools the owning parent is offered only when asked for, asked for
- * (`delegate_chain`, `delegate_describe`; extensions/delegation-activation.ts, 2026-12-05).
+ * Comma list of the delegation tools the owning parent is offered only when asked for
+ * (`delegate_describe`, `delegate_tournament`; extensions/delegation-activation.ts, 2026-12-05 and 2026-12-11).
  */
 export const ENV_OFFER_TOOLS = "PI_DADDY_OFFER_TOOLS";
 /**
- * The request contract (extensions/request-contract.ts): `0` turns it off, `ask` also asks an Ambitious worker for a
- * `Done when:` list; unset keeps the user's own list only.
- */
-export const ENV_CONTRACT = "PI_DADDY_CONTRACT";
-/**
- * Comma list of features under measurement (extensions/features.ts, 2026-12-06): `editcheck`, `brief`, `answer`,
- * `ledger`, `oracle`, `acceptance`, `fixfirst`; `all` turns those on; `profile` only by name. Set, even empty, it
- * decides alone; unset, the `features` list saved in ecosystem.json does (the dashboard's Quality features).
+ * Comma list of switchable features (extensions/features.ts, 2026-12-11): `editcheck`, `brief`, `answer`, `verify`,
+ * `tournament`; `all` turns every one on. Set, even empty, it decides alone; unset, the `features` list saved in
+ * ecosystem.json does (the dashboard's Settings).
  */
 export const ENV_FEATURES = "PI_DADDY_FEATURES";
-/** `provider/model` for the planning check and the acceptance tests; unset: the strong tier, then the session's model. */
-export const ENV_PLANNER_MODEL = "PI_DADDY_PLANNER_MODEL";
 /**
  * Seconds a `bash` or `powershell` command may run when it names no timeout of its own (extensions/command-limit.ts,
  * 2026-12-07). Unset: 300. `0` or `off`: no limit.
@@ -68,8 +61,6 @@ export const ENV_COMMAND_TIMEOUT = "PI_DADDY_COMMAND_TIMEOUT";
  * 2026-12-10). Unset: 600. `0` or `off`: no limit.
  */
 export const ENV_MODEL_SILENCE = "PI_DADDY_MODEL_SILENCE";
-/** `provider/model` of the decision model the request profile asks; unset: the classifier chosen in the dashboard. */
-export const ENV_PROFILE_MODEL = "PI_DADDY_PROFILE_MODEL";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";

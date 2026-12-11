@@ -35,7 +35,7 @@ export function finalReviewFiles(cwd: string, base?: string) {
   }
 }
 
-/** How much of the delivery's diff a sign-off review is shown: the cold review's limit (extensions/cold-review.ts). */
+/** How much of the delivery's diff a verify review is shown: the automatic cold review's limit until 2.0.0. */
 export const SIGNOFF_DIFF_CHARS = 24_000;
 /**
  * The unified diff from `base` (a tree: the working copy as the request found it, or as an earlier sign-off review

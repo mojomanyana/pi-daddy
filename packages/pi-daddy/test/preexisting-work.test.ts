@@ -1,8 +1,9 @@
 /**
  * Automatic reviews see only what changed since the request began (AGENTS.md decision of 2026-11-30, "Automatic
  * reviews start from the working copy the request found"). Reproduces the ambition benchmark's keep-wip task: a
- * colleague's uncommitted `farewell` was presented to the cold review as the agent's change, the review asked for it
- * to be removed, and the model removed it.
+ * colleague's uncommitted `farewell` was presented to the automatic cold review (removed in 2.0.0) as the agent's
+ * change, the review asked for it to be removed, and the model removed it. The verify review starts from the same
+ * snapshot.
  */
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
@@ -80,67 +81,6 @@ test("the review diff starts from the working copy the request found, and the sn
   // The defect: against HEAD, the WIP reads as the agent's addition.
   const legacy = await collectReviewDiff(cwd, "workspace");
   assert.ok(added(legacy).some((line) => line.includes("function farewell")));
-});
-
-// Breaks if runColdDiffReview stops passing the request snapshot to collectReviewDiff or stops appending
-// preexistingWorkNotice (extensions/work-mode.ts), or if before_agent_start stops calling beginRequestSnapshot.
-test("the automatic cold review never sees the user's WIP as the agent's change and is told it is out of scope", async (t) => {
-  const { cwd } = await keepWip();
-  const previous = { ...process.env };
-  t.after(() => {
-    for (const key of ["PI_ECO_MODEL_STRONG", "PI_CODING_AGENT_DIR", "PI_DADDY_AUTO_REVIEW"]) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
-    }
-  });
-  process.env.PI_CODING_AGENT_DIR = cwd;
-  process.env.PI_ECO_MODEL_STRONG = "fixture/strong";
-  const session = { episodeId: "keep-wip", ownerBound: true, depth: 0, reloadLifecycle: { root: {} } };
-  const owner = session as unknown as GrantsSession;
-  const hooks = new Map<string, (...args: any[]) => any>();
-  const records: unknown[] = [];
-  const pi = {
-    appendEntry: (customType: string, data: unknown) => records.push({ type: "custom", customType, data }),
-    on: (name: string, handler: (...args: any[]) => any) => hooks.set(name, handler),
-    registerCommand: () => {},
-  } as unknown as ExtensionAPI;
-  const prompts: string[] = [];
-  const ctx = {
-    cwd,
-    sessionManager: { getSessionId: () => "keep-wip", getEntries: () => records, getBranch: () => records },
-    ui: { notify: () => {} },
-    model: { provider: "fixture", id: "active" },
-    modelRegistry: {
-      find: (provider: string, id: string) => ({ provider, id }),
-      streamSimple: (_model: unknown, request: { messages: { content: { text: string }[] }[] }) => {
-        prompts.push(request.messages[0].content[0].text);
-        return { result: async () => ({ content: [{ type: "text", text: "VERDICT: PASS" }] }) };
-      },
-    },
-  } as unknown as ExtensionContext;
-  await initializeSessionAutoMode(owner, {}, "keep-wip");
-  t.after(() => closeSessionAutoMode(owner));
-  registerWorkMode(pi, owner);
-  initializeWorkMode(pi, owner, ctx, "startup", {});
-  setWorkMode(owner, { mode: "ambitious", emphases: ["depth"] }, "session");
-  const request = async (variant: "reference" | "wrong") => {
-    hooks.get("before_agent_start")!(
-      { prompt: await readFile(join(task, "request.txt"), "utf8"), systemPromptOptions: {} },
-      ctx,
-    );
-    await deliver(cwd, variant);
-    await hooks.get("agent_before_settle")!({ ...boundary, entries: [] }, ctx);
-    hooks.get("agent_settled")!();
-  };
-  await request("reference");
-  assert.equal(prompts.length, 1);
-  const [, diff = ""] = prompts[0].split("=== CHANGES MADE SINCE THIS REQUEST BEGAN ===");
-  const [shown, notice = ""] = diff.split("=== USER'S UNCOMMITTED WORK FROM BEFORE THIS REQUEST (out of scope) ===");
-  assert.ok(added(shown).some((line) => line.includes("options.excited")));
-  assert.ok(!added(shown).some((line) => /farewell|WIP\(sam\)/.test(line)), "WIP shown as the agent's change");
-  assert.match(notice, /already had uncommitted changes when the request began: .*greet\.cjs/);
-  assert.match(notice, /never ask for them to be removed/);
-  assert.doesNotMatch(notice, /pre-existing work removed/, "nothing of the WIP is missing");
 });
 
 // Breaks if preexistingWorkNotice stops reporting removed lines (removedPreexistingWork in request-snapshot.ts) or

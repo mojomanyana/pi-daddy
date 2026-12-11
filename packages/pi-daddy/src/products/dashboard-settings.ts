@@ -132,12 +132,12 @@ export function dashboardSettingsLines(
       ? [
           sectionHeading("WORK MODE", width),
           row("work-mode", `Session: ${workModeLabel(workMode.selection)}`),
-          ...(workMode.selection.mode === "standard" ? ["    Standard: Current behavior."] : []),
+          workMode.selection.mode === "standard"
+            ? "    Standard: a review only when the request asks for one."
+            : "    Ambitious: the verify review on every change of 2+ files or 60+ lines.",
           `    Active now: ${workMode.active ? workModeLabel(workMode.active) : "Idle"}`,
           `    Next request: ${workMode.nextRequest ? `${workModeLabel(workMode.nextRequest)} · once` : "session setting"}`,
-          workMode.inherited
-            ? "    Inherited from the parent; read-only."
-            : "    Enter to choose mode, scope and emphases.",
+          workMode.inherited ? "    Inherited from the parent; read-only." : "    Enter to choose mode and scope.",
           "    Session setting resets to Standard after /new.",
           ...(workMode.note ? [`    ${workMode.note}`] : []),
           "",

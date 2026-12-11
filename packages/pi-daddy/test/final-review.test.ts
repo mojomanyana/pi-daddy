@@ -18,7 +18,6 @@ import {
   finalReviewTask,
   forgetReviewedRequest,
   noteReviewRequest,
-  recordColdReviewBlocker,
   releaseSignoffClaim,
   settleReviewedRequest,
   signoffPassed,
@@ -47,7 +46,7 @@ async function checkout() {
   });
   return dir;
 }
-test("only a fully observed dedicated reviewer binds a pass, and later edits or cold blockers revoke it", async () => {
+test("only a fully observed dedicated reviewer binds a pass, and later edits or a sibling's outcome revoke it", async () => {
   const cwd = await checkout(),
     session = owner();
   beginReviewedRequest(session, cwd);
@@ -76,9 +75,10 @@ test("only a fully observed dedicated reviewer binds a pass, and later edits or 
   await writeFile(join(cwd, "test"), "new test");
   inFlight.finish(await nativeOutcome(cwd, ["app", "test"]));
   assert.ok(assignment());
-  const afterCold = start();
-  recordColdReviewBlocker(session);
-  afterCold.finish(await nativeOutcome(cwd, ["app", "test"]));
+  const late = start();
+  // A sibling review dispatched alongside it returns no verdict first, which invalidates the candidate.
+  start().finish(await nativeOutcome(cwd, ["app", "test"], "no verdict"));
+  late.finish(await nativeOutcome(cwd, ["app", "test"]));
   // The superseded verdict issues no receipt. It was this request's second complete sign-off review, so the hold is
   // spent and settles blocked instead of asking for a third.
   assert.equal(finalReviewHold(session, cwd), "spent");
@@ -86,7 +86,7 @@ test("only a fully observed dedicated reviewer binds a pass, and later edits or 
   assert.equal(
     typeOf(settleReviewedRequest(session, boundary)),
     "pi-daddy-final-review-blocked",
-    "a late return cannot clear a blocker recorded since dispatch",
+    "a late return cannot clear what was recorded since dispatch",
   );
   beginReviewedRequest(session, cwd);
   noteReviewRequest(session, "review", cwd);
@@ -442,7 +442,7 @@ const contentOf = (result: ReturnType<typeof settleReviewedRequest>) =>
 async function heldRequest(prompt?: string) {
   const cwd = await checkout(),
     session = owner();
-  beginReviewedRequest(session, cwd, undefined, false, prompt);
+  beginReviewedRequest(session, cwd, undefined, "size", prompt);
   await writeFile(join(cwd, "app"), "delivered");
   await writeFile(join(cwd, "lib"), "library");
   noteReviewRequest(session, "review", cwd);
@@ -554,11 +554,13 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
       "refused, and the sign-off review runs in the current checkout. In the task, give the reviewer the applicable " +
       "original requirements and ask them to inspect the complete delivered implementation and tests, including new " +
       "files. A call refused before a review starts does not use up a sign-off review: correct it and call again. " +
-      "A clean result starts with VERDICT: PASS. At most 2 sign-off reviews run in this request; after the first, " +
-      "each checks only what changed or what is still unconfirmed. Do not start any other review. Report the " +
-      "reviews' notes (at most 5, one line each) and any request conflict in your final reply instead of fixing the " +
-      "notes. Keep changes that were already uncommitted before this request (the user's work in progress) unless " +
-      "the request asks to change them. If review is unavailable, report delivery blocked.",
+      "A clean result starts with VERDICT: PASS. If the review answers VERDICT: FAIL, do not stop there and do not " +
+      "call it again at once: fix each blocker it names, run what shows it fixed, and then reply. At most 2 sign-off " +
+      "reviews run in this request; after the first, each checks only what changed or what is still unconfirmed. Do " +
+      "not start any other review. Blockers are to be fixed; notes are not: report the reviews' notes (at most 5, " +
+      "one line each) and any request conflict in your final reply. Keep changes that were already uncommitted " +
+      "before this request (the user's work in progress) unless the request asks to change them. If review is " +
+      "unavailable, report delivery blocked.",
   );
   await first.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\n- [BLOCKER] app" });
   const fix = contentOf(settleReviewedRequest(first.session, boundary));
@@ -574,7 +576,7 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
   await third.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input" });
   const evidence = contentOf(settleReviewedRequest(third.session, boundary));
   assert.ok(evidence.includes(signoffCallInstruction("evidence")), evidence);
-  assert.match(evidence, /It could not confirm:\n- empty input\nRun what shows these/);
+  assert.match(evidence, /each line is a probe:\n- empty input\nRun each probe's command exactly as written/);
   assert.match(evidence, /At most 3 sign-off reviews run in this request/);
   for (const content of [contentOf(first.hold), fix, change, evidence]) {
     assert.match(content, /delegate with agent "review" and a task, and no other argument\. Do not pass tools,/);
@@ -582,43 +584,32 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
   }
 });
 
-// Breaks if the fix-first wording (feature `fixfirst`, decision 2026-12-06) stops telling the worker to fix a reported
-// blocker before the review is called again, drops the reviewer's own words from the hold, tells it to make the
-// call "now" after a FAIL, keeps "instead of fixing" where a small model read it as "fix nothing", or changes any
-// hold while the feature is not named. In the smoke run of 2026-12-06 all four Standard sessions with a FAIL
-// sign-off changed nothing and settled BLOCKED: "Per your instruction, I did not change the code".
-test("with fixfirst named, a FAIL sign-off is answered by a hold that says to fix the blockers first", async (t) => {
-  const saved = process.env.PI_DADDY_FEATURES;
-  t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
+// Breaks if the fix-first wording (decision 2026-12-06, built in since 2026-12-11) stops telling the worker to fix a
+// reported blocker before the review is called again, drops the reviewer's own words from the hold, tells it to make
+// the call "now" after a FAIL, or brings back "instead of fixing" where a small model read it as "fix nothing". In the
+// smoke run of 2026-12-06 all four Standard sessions with a FAIL sign-off changed nothing and settled BLOCKED: "Per
+// your instruction, I did not change the code".
+test("a FAIL is answered by a hold that says to fix the blockers first", async () => {
   const verdict = "VERDICT: FAIL\n\nBLOCKERS\n- `app:9` accepts a ring that touches itself";
-  const holds = async (features: string | undefined) => {
-    process.env.PI_DADDY_FEATURES = features ?? "";
-    const request = await heldRequest();
-    const first = contentOf(settleReviewedRequest(request.session, boundary));
-    await request.call("c1", { paths: ["app", "lib"], verdict });
-    return { first, fix: contentOf(settleReviewedRequest(request.session, boundary)) };
-  };
-  const off = await holds(undefined);
-  assert.match(off.fix, /blockers\. Make this call now, once: delegate/);
-  assert.match(off.fix, /instead of fixing the notes/);
-  assert.doesNotMatch(off.first + off.fix, /Fix each blocker|do not stop there/);
-
-  const on = await holds("fixfirst");
+  const request = await heldRequest();
+  const first = contentOf(settleReviewedRequest(request.session, boundary));
+  await request.call("c1", { paths: ["app", "lib"], verdict });
+  const fix = contentOf(settleReviewedRequest(request.session, boundary));
   assert.match(
-    on.fix,
+    fix,
     /reported blockers\. The review said:\nVERDICT: FAIL\n\nBLOCKERS\n- `app:9` accepts a ring that touches itself\nFix each blocker in the code now and run the command that shows it fixed; do not call the review again before you have\./,
   );
-  assert.match(on.fix, /contest once instead of fixing it\. Then make this call, once: delegate with agent "review"/);
-  assert.doesNotMatch(on.fix, /Make this call now/);
-  assert.match(on.first, /Make this call now, once: delegate/, "the first review is still called at once");
-  assert.match(on.first, /VERDICT: PASS\. If the review answers VERDICT: FAIL, do not stop there/);
-  for (const content of [on.first, on.fix]) {
+  assert.match(fix, /contest once instead of fixing it\. Then make this call, once: delegate with agent "review"/);
+  assert.doesNotMatch(fix, /Make this call now/);
+  assert.match(first, /Make this call now, once: delegate/, "the first review is still called at once");
+  assert.match(first, /VERDICT: PASS\. If the review answers VERDICT: FAIL, do not stop there/);
+  for (const content of [first, fix]) {
     assert.match(content, /Blockers are to be fixed; notes are not: report the reviews' notes/);
     assert.doesNotMatch(content, /instead of fixing the notes/);
   }
   // A long review is cut, and the budget is unchanged: the hold only words what the worker does before the check.
   assert.ok(signoffFixFirst("x".repeat(5000)).length < SIGNOFF_BLOCKERS_SHOWN + 400);
-  assert.match(on.fix, /At most 2 sign-off reviews run in this request/);
+  assert.match(fix, /At most 2 sign-off reviews run in this request/);
 });
 
 // Breaks if a complete UNVERIFIED goes back to counting as no verdict, if the round it asks for stops adding a sign-off
@@ -629,7 +620,7 @@ test("a complete UNVERIFIED asks for evidence and adds one review; a PASS after 
   await call("c1", { paths: ["app", "lib"], verdict: "VERDICT: UNVERIFIED\nUNCONFIRMED:\n- empty input\nNOTES: none" });
   const hold = settleReviewedRequest(session, boundary);
   assert.equal(typeOf(hold), "pi-daddy-final-review");
-  assert.match(contentOf(hold), /found no blocker but could not confirm[\s\S]*It could not confirm:\n- empty input/);
+  assert.match(contentOf(hold), /found no blocker but could not confirm[\s\S]*each line is a probe:\n- empty input/);
   assert.equal(finalReviewHold(session, cwd), "open");
   const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS\nNOTES:\n- names could be shorter" });
   assert.equal(typeof check === "object" && check.evidenceCheck, "- empty input");
@@ -641,64 +632,40 @@ test("a complete UNVERIFIED asks for evidence and adds one review; a PASS after 
   assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
 });
 
-// Breaks if feature `probes` (decision 2026-12-10) stops changing what the sign-off asks and what the evidence round
-// says, or starts to change either when it is not named: behaviour confirmed only by a run, a probe per behaviour
-// no run shows, run as written in the evidence round, and judged from its run by the review after it.
-test("with probes named, the review writes probes, the worker runs them as written, the next review judges the runs", async (t) => {
-  const saved = process.env.PI_DADDY_FEATURES;
-  t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
+// Breaks if the verify review (decisions 2026-12-10 and 2026-12-11) stops asking for what it asks: behaviour
+// confirmed only by a run, a probe per behaviour no run shows, run as written in the evidence round, and judged from
+// its run by the review after it. Also breaks if the first hold asks for runs before the call again (runs-first, tried
+// in 1.8.8 and removed: about 35 s more per request, and still 77 percent of first reviews answered UNVERIFIED).
+test("the review writes probes, the worker runs them as written, the next review judges the runs", async () => {
   const probe =
     '- "A null in any layer means remove that key" — run: node -e "console.log(JSON.stringify(require(\'./app\')))"' +
     " — expect: {}";
   const unverified = `VERDICT: UNVERIFIED\n\nBLOCKERS\nnone\n\nUNCONFIRMED\n${probe}\n\nNOTES\nnone`;
-  for (const named of ["", "fixfirst,editcheck,brief,answer", "probes", "fixfirst,editcheck,brief,answer,probes"]) {
-    process.env.PI_DADDY_FEATURES = named;
-    const on = named.split(",").includes("probes");
-    const { session, call, hold: firstHold } = await heldRequest();
-    const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
-    const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
-    const hold = contentOf(settleReviewedRequest(session, boundary));
-    const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
-    const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
-    const label = `"${named}"`;
-    // The first hold asks for a run of each behaviour before the call (decision 2026-12-11); later holds do not.
-    assert.equal(
-      contentOf(firstHold).includes("Before the call, run for each behaviour the request states"),
-      on,
-      label,
-    );
-    assert.equal(/Then make this call, once/.test(contentOf(firstHold)), on, label);
-    assert.ok(!hold.includes("Before the call, run for each behaviour"), label);
-    // The complete review: how it answers and what a blocker is.
-    assert.equal(/Under UNCONFIRMED write one probe for each such behaviour/.test(first), on, label);
-    assert.equal(/reading the code confirms what is not behaviour/.test(first), on, label);
-    assert.equal(/an input the request covers: an input its words describe/.test(first), on, label);
-    assert.equal(/even if the request does not list that input/.test(first), !on, label);
-    // The evidence round: the probe comes back whole, to be run exactly as written.
-    assert.ok(hold.includes(probe), `${label}: the probe reaches the worker whole`);
-    assert.equal(
-      /Run each probe's command exactly as written, one at a time, and show its output/.test(hold),
-      on,
-      label,
-    );
-    assert.equal(/Run what shows these \(a test or a short script\) first/.test(hold), !on, label);
-    // The review after it: an output that contradicts an expectation the request supports is a blocker.
-    assert.match(second, /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\]/);
-    assert.equal(
-      /A probe is a blocker only when what its run printed contradicts its expectation/.test(second),
-      on,
-      label,
-    );
-    assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed", label);
-  }
+  const { session, call, hold: firstHold } = await heldRequest();
+  const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
+  const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+  const hold = contentOf(settleReviewedRequest(session, boundary));
+  const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
+  const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+  assert.doesNotMatch(contentOf(firstHold) + hold, /Before the call, run for each behaviour/);
+  assert.match(contentOf(firstHold), /Make this call now, once/);
+  // The complete review: how it answers and what a blocker is.
+  assert.match(first, /Under UNCONFIRMED write one probe for each such behaviour/);
+  assert.match(first, /reading the code confirms what is not behaviour/);
+  assert.match(first, /an input the request covers: an input its words describe/);
+  assert.doesNotMatch(first, /even if the request does not list that input/);
+  // The evidence round: the probe comes back whole, to be run exactly as written.
+  assert.ok(hold.includes(probe), "the probe reaches the worker whole");
+  assert.match(hold, /Run each probe's command exactly as written, one at a time, and show its output/);
+  // The review after it: an output that contradicts an expectation the request supports is a blocker.
+  assert.match(second, /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\]/);
+  assert.match(second, /A probe is a blocker only when what its run printed contradicts its expectation/);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
 });
 
-// Breaks if, with probes named, a sign-off review again judges only the worker's summary of the request, or the
-// review after a probe round cannot see the probes' runs or gets the probe list cut at 2,000 characters (decision
-// 2026-12-10, second). Without the switch none of it may change.
-test("with probes named, every sign-off sees the user's request word for word and the probes' runs in full", async (t) => {
-  const saved = process.env.PI_DADDY_FEATURES;
-  t.after(() => (saved === undefined ? delete process.env.PI_DADDY_FEATURES : (process.env.PI_DADDY_FEATURES = saved)));
+// Breaks if a verify review again judges only the worker's summary of the request, or the review after a probe round
+// cannot see the probes' runs or gets the probe list cut at 2,000 characters (decision 2026-12-10, second).
+test("every verify review sees the user's request word for word and the probes' runs in full", async () => {
   const request = "Write app so that an empty list prints nothing at all.\nShow me what you ran.";
   const command = (n: number) => `node -e "require('./app')([${n}]); ${"/* padding */ ".repeat(30)}"`;
   const probes = [1, 2, 3, 4, 5].map(
@@ -706,37 +673,30 @@ test("with probes named, every sign-off sees the user's request word for word an
   );
   const unverified = `VERDICT: UNVERIFIED\n\nBLOCKERS\nnone\n\nUNCONFIRMED\n${probes.join("\n")}\n\nNOTES\nnone`;
   assert.ok(probes.join("\n").length > 2_000, "the list is longer than the old cut");
-  for (const named of ["fixfirst,editcheck,brief,answer", "fixfirst,editcheck,brief,answer,probes"]) {
-    process.env.PI_DADDY_FEATURES = named;
-    const on = named.endsWith("probes");
-    const { session, call } = await heldRequest(request);
-    beginReviewEvidence(session);
-    const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
-    const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
-    settleReviewedRequest(session, boundary);
-    // The worker runs the first four probes; the fifth never runs.
-    for (const n of [1, 2, 3, 4]) {
-      noteToolStart(session, `p${n}`, "bash", { command: command(n) });
-      noteToolEnd(session, `p${n}`, { content: [{ type: "text", text: String(n) }] }, false);
-    }
-    const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
-    const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
-    const label = `"${named}"`;
-    for (const task of [first, second]) {
-      assert.equal(task.includes("=== ORIGINAL REQUEST (the user's words"), on, label);
-      assert.equal(task.includes(request), on, label);
-    }
-    assert.equal(second.includes(probes[4]), on, `${label}: the fifth probe, past 2,000 characters`);
-    assert.equal(second.includes("=== PROBE RUNS:"), on, label);
-    assert.equal(
-      second.includes(
-        `--- probe 4 · run 4 of 4 · no write or edit tool ran in this request · exit 0 ---\n$ ${command(4)}\n4`,
-      ),
-      on,
-      label,
-    );
-    assert.equal(second.includes("--- probe 5 · no recorded run of its command ---"), on, label);
+  const { session, call } = await heldRequest(request);
+  beginReviewEvidence(session);
+  const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
+  const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+  settleReviewedRequest(session, boundary);
+  // The worker runs the first four probes; the fifth never runs.
+  for (const n of [1, 2, 3, 4]) {
+    noteToolStart(session, `p${n}`, "bash", { command: command(n) });
+    noteToolEnd(session, `p${n}`, { content: [{ type: "text", text: String(n) }] }, false);
   }
+  const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
+  const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
+  for (const task of [first, second]) {
+    assert.ok(task.includes("=== ORIGINAL REQUEST (the user's words"));
+    assert.ok(task.includes(request));
+  }
+  assert.ok(second.includes(probes[4]), "the fifth probe, past 2,000 characters");
+  assert.ok(second.includes("=== PROBE RUNS:"));
+  assert.ok(
+    second.includes(
+      `--- probe 4 · run 4 of 4 · no write or edit tool ran in this request · exit 0 ---\n$ ${command(4)}\n4`,
+    ),
+  );
+  assert.ok(second.includes("--- probe 5 · no recorded run of its command ---"));
 });
 
 // Breaks if a second complete UNVERIFIED ends BLOCKED again, or settles without saying what was not confirmed, or

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 
 const natives = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
-const daddy = ["delegate", "delegate_all", "delegate_chain", "delegate_describe"];
+const daddy = ["delegate", "delegate_all", "delegate_describe", "delegate_tournament"];
 /** Real Pi getAllTools includes public origins, including for inactive native tools. */
 export function toolSources(names = [...natives, ...daddy]) {
   return names.map((name) => ({

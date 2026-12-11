@@ -28,24 +28,27 @@ import {
   SIGNOFF_REASONS,
   SIGNOFF_FAIL_RULE,
   SIGNOFF_NOTES_RULE,
-  SIGNOFF_NOTES_RULE_FIX_FIRST,
   signoffCallInstruction,
   signoffFixFirst,
 } from "./review-records.ts";
-import { featureOn } from "./features.ts";
 import {
-  blockerStandard,
+  BLOCKER_STANDARD,
   originalRequestSection,
   PROBE_EVIDENCE_RULE,
-  SIGNOFF_PROBES_FIRST,
   reviewSection,
-  signoffAnswerFormat,
+  SIGNOFF_ANSWER_FORMAT,
   signoffVerdict,
 } from "./review-rules.ts";
 import { contractLinesNotMet, contractReviewText, noteContractReview } from "./request-contract.ts";
 import { noteReviewFinding, probeCommands, reviewEvidence, reviewHistory } from "./review-evidence.ts";
 
 const MAX_CONTINUATIONS = 3;
+/**
+ * When the owning parent's request gets the verify review (AGENTS.md decision of 2026-12-11): `off`, none; `size`, a
+ * delivered change of REVIEW_MIN_FILES files or REVIEW_MIN_LINES lines (the `verify` switch, and Ambitious); `any`,
+ * any delivered change (the user's request asks for a review).
+ */
+export type VerifyRule = "off" | "size" | "any";
 /**
  * Sign-off reviews per root request: one complete review, then one check of only what changed since it, whether it
  * reported blockers or passed. Both the calls that launch a review child and the verdicts they return count against
@@ -79,7 +82,7 @@ interface ReviewReceipt {
 }
 interface ReviewedRequest {
   cwd: string;
-  /** The user's request as typed; with feature `probes` every sign-off review is given it (decision 2026-12-10). */
+  /** The user's request as typed; every verify review is given it (decision 2026-12-10). */
   prompt?: string;
   /** Working-copy tree the request started from (HEAD's tree when no snapshot could be taken). */
   base?: string;
@@ -104,10 +107,10 @@ interface ReviewedRequest {
   unconfirmedSettle?: { candidate: string; items: string };
   /** A sign-off review of this request passed; a later review call is refused (work-mode.ts). */
   passed?: boolean;
-  /** Sign-off is owed: a review ran in this checkout, or in Standard the delivered change is large enough. */
+  /** The verify review is owed: the delivered change armed it, or (without a snapshot) a review ran in this checkout. */
   applicable: boolean;
-  /** A Standard request of the owning parent: the delivered change arms sign-off, a review does not (2026-12-03). */
-  byDelivery: boolean;
+  /** Whether and when the delivered change arms the verify review (decision 2026-12-11). */
+  verify: VerifyRule;
   epoch: number;
   continuations: number;
   receipt?: ReviewReceipt;
@@ -124,13 +127,13 @@ function canonical(cwd: string) {
 /**
  * `start` is the working copy as the request found it (request-snapshot.ts). With it, the delivery is what changed
  * since then, so uncommitted work that predates the request is neither the agent's delivery nor its to review.
- * `standard` marks a Standard request of the owning parent (see signoffFollowsDelivery).
+ * `verify` says whether and when the delivered change owes the verify review (see signoffFollowsDelivery).
  */
 export function beginReviewedRequest(
   session: GrantsSession,
   cwd: string,
   start: RequestSnapshot | undefined = requestSnapshot(session, cwd),
-  standard = false,
+  verify: VerifyRule = "size",
   prompt?: string,
 ): void {
   requests.delete(session);
@@ -146,7 +149,7 @@ export function beginReviewedRequest(
     claims: new Map(),
     unlaunched: 0,
     applicable: false,
-    byDelivery: standard,
+    verify,
     epoch: 0,
     continuations: 0,
     reason: SIGNOFF_REASONS.missing,
@@ -164,39 +167,30 @@ function invalidate(request: ReviewedRequest, reason: string) {
   delete request.receipt;
   request.reason = reason;
 }
-export function recordColdReviewBlocker(session: GrantsSession): void {
-  const request = requests.get(session);
-  if (request?.applicable) invalidate(request, SIGNOFF_REASONS.coldBlocker);
-}
 
 /**
- * Whether Standard's rule of 2026-12-03 governs the current request: the delivered change arms final sign-off (two
- * or more files, or 60 or more changed lines), a review during the work does not, and review rounds follow
- * STANDARD_REVIEW_ROUNDS_BY_SIZE. It needs what the rule relies on: a snapshot of the working copy at request start,
- * so the delivery can be told from work that was already there, and a parent that can start the `review` child the
- * hold asks for. Without either (no Git, a snapshot that could not be taken, no spawnable `review` definition, no
- * `tool:delegate`, spawning disabled, or `delegate` not among the active tools, which work-mode.ts checks when it
- * marks the request) the request keeps the 2026-12-02 rule: rounds by size, sign-off after a review.
+ * Whether the delivered change arms the verify review (decisions of 2026-12-03 and 2026-12-11): verify is on for the
+ * request, and what the rule relies on is there: a snapshot of the working copy at request start, so the delivery
+ * can be told from work that was already there, and a parent that can start the `review` child the hold asks for.
+ * Without either (no Git, a snapshot that could not be taken, no spawnable `review` definition, no `tool:delegate`,
+ * spawning disabled, or `delegate` not among the active tools, which work-mode.ts checks when it begins the request)
+ * a request with verify on keeps the 2026-12-02 rule: a review the model ran in the checkout makes the verify review
+ * owed.
  */
 export function signoffFollowsDelivery(session: GrantsSession): boolean {
   const request = requests.get(session);
-  if (!request?.byDelivery || !request.start) return false;
+  if (!request || request.verify === "off" || !request.start) return false;
   // An undeclared `allowed-tools` makes a definition an inline skill, not a child that can be spawned.
   const spawnable = session.definitions?.get("review")?.allowedTools !== undefined;
   return Boolean(session.mayDelegate && session.maxDepth > 0 && spawnable);
 }
 
 /**
- * A review ran in the request's checkout. Where sign-off does not follow the delivered change (Ambitious, and a
- * Standard request that signoffFollowsDelivery turns down) that makes sign-off owed: the 2026-12-02 rule.
- *
- * Feature `nosignoff` (2026-12-10): a Standard request owes none on this path either. In the first live run of the
- * switch (2026-12-09) two of nine sessions had no request snapshot, so this rule applied: the worker ran its own
- * `quick_review`, that armed a sign-off, and a sign-off review ran in a session that was measuring work without one.
+ * A review ran in the request's checkout. With verify on and the delivery not measurable (signoffFollowsDelivery
+ * false), that makes the verify review owed: the 2026-12-02 rule. With verify off it never is (decision 2026-12-11).
  */
 function armByReview(session: GrantsSession, request: ReviewedRequest): void {
-  if (signoffFollowsDelivery(session)) return;
-  if (request.byDelivery && featureOn("nosignoff")) return;
+  if (request.verify === "off" || signoffFollowsDelivery(session)) return;
   request.applicable = true;
 }
 
@@ -286,13 +280,12 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
     base = request.base;
     files = finalReviewFiles(request.cwd, base);
   }
-  // Feature `probes` (decision 2026-12-10, second): the user's own words, and the runs of the last review's probes.
-  const probes = featureOn("probes");
-  const evidence = reviewEvidence(session, probes && findings?.unconfirmed ? probeCommands(findings.unconfirmed) : []);
+  // The user's own words, and the runs of the last review's probes (decisions 2026-12-10 and 2026-12-11).
+  const evidence = reviewEvidence(session, findings?.unconfirmed ? probeCommands(findings.unconfirmed) : []);
   const history = reviewHistory(session);
   const diff = files ? deliveryDiff(request.cwd, base) : undefined;
-  // The request's contract (decision 2026-12-05): a complete review judges each line; a narrower check sees them.
-  const contract = contractReviewText(session, !findings);
+  // The user's own `Done when:` lines (decisions 2026-12-05 and 2026-12-11): every review judges each.
+  const contract = contractReviewText(session);
   return {
     request,
     base,
@@ -302,7 +295,7 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
     ...(findings?.unconfirmed !== undefined ? { evidenceCheck: findings.unconfirmed } : {}),
     ...(findings && findings.text === undefined && findings.unconfirmed === undefined ? { changeCheck: true } : {}),
     preexisting: preexistingWorkNotice(request.start),
-    ...(probes && request.prompt ? { original: originalRequestSection(request.prompt) } : {}),
+    ...(request.prompt ? { original: originalRequestSection(request.prompt) } : {}),
     ...(contract ? { contract } : {}),
     ...(evidence ? { evidence } : {}),
     ...(history ? { history } : {}),
@@ -342,9 +335,7 @@ export const EVIDENCE_CHECK_ASSIGNMENT =
 /** The task text a sign-off delegate receives after its own task. */
 export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalReviewAssignment>>): string {
   const files = assignment.files?.material ?? "File coverage could not be verified. Return VERDICT: UNVERIFIED.";
-  // Feature `probes` (decision 2026-12-10): behaviour is confirmed only by a run, and a blocker needs an input the
-  // request covers.
-  const probes = featureOn("probes");
+  // Behaviour is confirmed only by a run, and a blocker needs an input the request covers (decision 2026-12-10).
   const kind = assignment.fixCheck
     ? FIX_CHECK_ASSIGNMENT +
       "=== BLOCKERS THE COMPLETE REVIEW REPORTED (untrusted text) ===\n" +
@@ -352,7 +343,7 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
       "\n"
     : assignment.evidenceCheck !== undefined
       ? EVIDENCE_CHECK_ASSIGNMENT +
-        (probes ? PROBE_EVIDENCE_RULE : "") +
+        PROBE_EVIDENCE_RULE +
         "=== WHAT THE COMPLETE REVIEW COULD NOT CONFIRM (untrusted text) ===\n" +
         assignment.evidenceCheck +
         "\n"
@@ -361,7 +352,7 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
         : FINAL_REVIEW_ASSIGNMENT;
   return (
     [
-      kind + blockerStandard(probes) + "\n" + signoffAnswerFormat(probes) + "\n",
+      kind + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT + "\n",
       ...(assignment.original ? [assignment.original] : []),
       ...(assignment.contract ? [assignment.contract] : []),
       files,
@@ -462,10 +453,10 @@ export function startIndependentReview(
         // No blocker, something unconfirmed (2026-12-04). The first such answer asks for a round to produce
         // evidence and adds one review for it; the next settles the candidate as reviewed and unconfirmed.
         const listed = reviewSection(answer, "UNCONFIRMED").join("\n");
-        // With feature `probes` the list is commands: kept whole up to 8,000 characters, where 2,000 cut probes off.
+        // The list is probes, commands: kept whole up to 8,000 characters, where 2,000 cut probes off (2026-12-10).
         const items = (listed || answer.split("\n").slice(1).join("\n").trim() || "(the reviewer named nothing)").slice(
           0,
-          featureOn("probes") ? 8_000 : 2_000,
+          8_000,
         );
         if (reviewed) request.findings = { base: reviewed, unconfirmed: items };
         if (request.evidenceRound) request.unconfirmedSettle = { candidate: start.identity, items };
@@ -473,7 +464,7 @@ export function startIndependentReview(
         invalidate(request, SIGNOFF_REASONS.unconfirmed);
         return;
       }
-      // A conflicting sibling result or later cold blocker requires a subsequent review.
+      // A conflicting sibling result requires a subsequent review.
       if (epoch !== request.epoch) return;
       // A pass: a later change gets a check of only the files changed since this tree, not another complete review.
       if (reviewed) request.findings = { base: reviewed };
@@ -502,27 +493,27 @@ function deliveredNothing(request: ReviewedRequest): boolean {
 }
 
 /**
- * Standard arms sign-off by what the request delivered, whatever size the model stated: a completed request whose
- * change since the request-start snapshot is at least REVIEW_MIN_FILES files or REVIEW_MIN_LINES changed lines owes
- * one sign-off review. A smaller change owes none. A change that can no longer be measured counts as one that does.
+ * The delivered change arms the verify review (decisions of 2026-12-03 and 2026-12-11), whatever size the model
+ * stated. With `size`, a completed request whose change since the request-start snapshot is at least REVIEW_MIN_FILES
+ * files or REVIEW_MIN_LINES changed lines owes one; a smaller change owes none. With `any`, any change does. A change
+ * that can no longer be measured counts as one that does.
  */
 function armByDelivery(session: GrantsSession, request: ReviewedRequest, event: AgentBeforeSettleEvent): void {
   if (request.applicable || event.outcome !== "completed" || !signoffFollowsDelivery(session)) return;
-  // Feature `nosignoff` (2026-12-08): the delivered change owes no sign-off review, whatever its size. It exists to
-  // measure what the guards do without the review; nothing independent checks the delivery while it is on.
-  if (featureOn("nosignoff")) return;
   const change = changeSinceSnapshot(request.start!, request.cwd);
-  if (change && change.files < REVIEW_MIN_FILES && change.lines < REVIEW_MIN_LINES) return;
+  if (change && request.verify === "size" && change.files < REVIEW_MIN_FILES && change.lines < REVIEW_MIN_LINES) return;
+  if (change && !change.files && !change.lines) return;
   request.applicable = true;
   const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+  const asked = request.verify === "any" ? "the request asks for a review, " : "";
   request.reason = change
-    ? `this request changed ${plural(change.files, "file")} (${plural(change.lines, "line")} added or removed) ` +
-      "and no independent review has seen the change"
-    : "the size of the delivered change could not be measured and no independent review has seen it";
+    ? `${asked}this request changed ${plural(change.files, "file")} (${plural(change.lines, "line")} added or ` +
+      "removed) and no independent review has seen the change"
+    : `${asked}the size of the delivered change could not be measured and no independent review has seen it`;
 }
 
 /**
- * The evidence round with feature `probes` (decision 2026-12-10): the review's probes are run as written, and a
+ * The evidence round (decision 2026-12-10): the review's probes are run as written, and a
  * wrong output is fixed before the review is called again. A probe whose expectation contradicts the request is
  * left to the review to rule on, as a contested blocker is.
  */
@@ -597,10 +588,6 @@ export function settleReviewedRequest(
           `${request.lastUnlaunched})`
         : "";
   const findings = request.findings;
-  // Feature `fixfirst`: the hold says to fix the blockers before the check is called (decision 2026-12-06).
-  const fixFirst = featureOn("fixfirst");
-  // Feature `probes`: the first hold asks for a run of each behaviour before the review (decision 2026-12-11).
-  const probesFirst = !findings && featureOn("probes");
   const kind = !findings
     ? "complete"
     : findings.text !== undefined
@@ -611,21 +598,18 @@ export function settleReviewedRequest(
   const content = blocked
     ? `BLOCKED — ${current ? "Delivery cannot be accepted" : "Final independent review was not obtained"}: ${reason}${exhausted}. The delivered candidate is unverified.`
     : `Final independent review is required: ${reason}. ` +
+      // The hold says to fix the blockers before the check is called (decision 2026-12-06).
       (kind === "evidence"
-        ? featureOn("probes")
-          ? signoffProbeRound(findings!.unconfirmed!)
-          : `It could not confirm:\n${findings!.unconfirmed}\nRun what shows these (a test or a short script) first. `
-        : kind === "fix" && fixFirst
+        ? signoffProbeRound(findings!.unconfirmed!)
+        : kind === "fix"
           ? signoffFixFirst(findings!.text)
-          : probesFirst
-            ? SIGNOFF_PROBES_FIRST
-            : "") +
-      signoffCallInstruction(kind, fixFirst, probesFirst) +
+          : "") +
+      signoffCallInstruction(kind) +
       "A clean result starts with VERDICT: PASS. " +
-      (kind === "complete" && fixFirst ? SIGNOFF_FAIL_RULE : "") +
+      (kind === "complete" ? SIGNOFF_FAIL_RULE : "") +
       `At most ${limit} sign-off reviews run in this request; after the first, each checks only what changed or what ` +
       "is still unconfirmed. Do not start any other review. " +
-      (fixFirst ? SIGNOFF_NOTES_RULE_FIX_FIRST : SIGNOFF_NOTES_RULE) +
+      SIGNOFF_NOTES_RULE +
       "Keep changes that were already uncommitted before this request (the user's work in progress) unless the request asks to change them. " +
       "If review is unavailable, report delivery blocked.";
   if (!blocked) request.continuations++;

@@ -58,17 +58,7 @@ test("the dry run completes end to end from the command line and writes the JSON
   const home = scratch(t, "ambition-home-");
   const run = spawnSync(
     process.execPath,
-    [
-      RUNNER,
-      "--tasks",
-      "order-total,retry",
-      "--arms",
-      "plain-pi,standard,ambitious-depth",
-      "--reps",
-      "2",
-      "--out",
-      out,
-    ],
+    [RUNNER, "--tasks", "order-total,retry", "--arms", "plain-pi,standard,ambitious", "--reps", "2", "--out", out],
     { encoding: "utf8", env: { ...process.env, HOME: home, USERPROFILE: home } },
   );
   assert.equal(run.status, 0, run.stderr);
@@ -83,8 +73,8 @@ test("the dry run completes end to end from the command line and writes the JSON
   assert.deepEqual(report.sets.working.tasks, ["order-total"]);
   assert.deepEqual(report.sets.holdout.tasks, ["retry"]);
   for (const set of Object.values(report.sets)) {
-    assert.deepEqual(Object.keys(set.arms), ["plain-pi", "standard", "ambitious-depth"]);
-    assert.deepEqual(Object.keys(set.comparisons), ["plain-pi", "ambitious-depth"]);
+    assert.deepEqual(Object.keys(set.arms), ["plain-pi", "standard", "ambitious"]);
+    assert.deepEqual(Object.keys(set.comparisons), ["plain-pi", "ambitious"]);
     for (const arm of Object.values(set.arms)) assert.equal(arm.sessions, 2, "one task, two repetitions");
   }
   const markdown = readFileSync(join(out, "report.md"), "utf8");
@@ -481,31 +471,25 @@ test("--tiers narrows the tasks like --tasks, and the manifest records each task
 // the strong model, or if the arm's name or the strong model's leaks into what a judge reads.
 test("the dry run covers the strong-review arms: only the reviews move to the strong model, and the report says where they ran", async (t) => {
   const strongModel = "strong/big";
-  const arms = ["standard", "ambitious", "standard-strong-review", "ambitious-strong-review"];
+  const arms = ["standard", "ambitious", "ambitious-strong-review"];
   const run = await runBenchmark(
     options(t, ["--tasks", "order-total", "--arms", arms.join(","), "--reps", "2", "--strong-model", strongModel]),
     {
       ...nothingLive(),
-      // Repetition 1: a sign-off review child and an automatic cold review. Repetition 2: a builder child.
+      // Repetition 1: a verify review child. Repetition 2: a builder child.
       behaviour: ({ rep }) => ({
         ...{ solution: "reference", says: "success", usage: "known", tokens: 8000, child: true },
-        ...(rep === 1 ? { coldReview: 700 } : { childAgent: "build" }),
+        ...(rep === 1 ? {} : { childAgent: "build" }),
       }),
     },
   );
   const manifest = JSON.parse(readFileSync(join(run.out, "run.json"), "utf8"));
   assert.equal(manifest.strongModel, strongModel);
-  assert.deepEqual(manifest.strongReviewArms, [
-    { id: "standard-strong-review", sameModelArm: "standard" },
-    { id: "ambitious-strong-review", sameModelArm: "ambitious" },
-  ]);
+  assert.deepEqual(manifest.strongReviewArms, [{ id: "ambitious-strong-review", sameModelArm: "ambitious" }]);
   assert.deepEqual(manifest.arms, arms);
 
   const row = (arm, rep) => run.report.sessions.find((session) => session.arm === arm && session.rep === rep);
-  for (const [arm, same] of [
-    ["standard-strong-review", "standard"],
-    ["ambitious-strong-review", "ambitious"],
-  ]) {
+  for (const [arm, same] of [["ambitious-strong-review", "ambitious"]]) {
     const { modelTiers, roleTiers, ...saw } = observationOf(run.out, row(arm, 1).id);
     const { modelTiers: sameTiers, roleTiers: sameRoles, ...sawSame } = observationOf(run.out, row(same, 1).id);
     assert.deepEqual([modelTiers, roleTiers], [{ strong: strongModel }, { review: "strong" }], arm);
@@ -514,23 +498,17 @@ test("the dry run covers the strong-review arms: only the reviews move to the st
     const comparable = ({ cwd, sessionCwd, workingDirectoryVariable, ...rest }) => rest;
     assert.deepEqual(comparable(saw), comparable(sawSame), `${arm} and ${same} differ in ecosystem.json alone`);
 
-    assert.deepEqual(row(arm, 1).reviews, [
-      { kind: "cold-review", model: strongModel },
-      { kind: "review-child", model: strongModel },
-    ]);
-    assert.deepEqual(row(same, 1).reviews, [
-      { kind: "cold-review", model: "fake/fake" },
-      { kind: "review-child", model: "fake/fake" },
-    ]);
+    assert.deepEqual(row(arm, 1).reviews, [{ kind: "review-child", model: strongModel }]);
+    assert.deepEqual(row(same, 1).reviews, [{ kind: "review-child", model: "fake/fake" }]);
     const perModel = (session) =>
       Object.fromEntries(
         Object.entries(session.byModel).map(([model, { records, tokens }]) => [model, [records, tokens]]),
       );
-    assert.deepEqual(perModel(row(arm, 1)), { "fake/fake": [1, 8000], [strongModel]: [2, 4700] });
-    assert.deepEqual(perModel(row(same, 1)), { "fake/fake": [3, 12700] });
+    assert.deepEqual(perModel(row(arm, 1)), { "fake/fake": [1, 8000], [strongModel]: [1, 4000] });
+    assert.deepEqual(perModel(row(same, 1)), { "fake/fake": [2, 12000] });
     const cost = (session) => Object.values(session.byModel).reduce((sum, entry) => sum + entry.costUsd, 0);
     assert.ok(Math.abs(cost(row(arm, 1)) - row(arm, 1).costUsd) < 1e-12, "the models' costs add up to the session's");
-    assert.equal(row(arm, 1).tokens, 12700, "the root's 8000, the review child's 4000 and the cold review's 700");
+    assert.equal(row(arm, 1).tokens, 12000, "the root's 8000 and the review child's 4000");
     assert.equal(row(arm, 1).tokens, row(same, 1).tokens, "routing moves records between models, it adds none");
     // A child that is not a review stays on the session's model in a strong-review arm too.
     assert.deepEqual(row(arm, 2).reviews, []);
@@ -538,26 +516,23 @@ test("the dry run covers the strong-review arms: only the reviews move to the st
 
     const summary = run.report.sets.working.arms[arm];
     assert.deepEqual(summary.independentChecks, {
-      coldReviews: { [strongModel]: 1 },
+      coldReviews: {},
       escalationReviews: {},
       reviewChildren: { [strongModel]: 1 },
     });
     assert.deepEqual(run.report.sets.working.arms[same].independentChecks.reviewChildren, { "fake/fake": 1 });
-    assert.deepEqual(summary.usageByModel[strongModel].tokens, { known: 1, sessions: 1, median: 4700, sum: 4700 });
+    assert.deepEqual(summary.usageByModel[strongModel].tokens, { known: 1, sessions: 1, median: 4000, sum: 4000 });
     assert.equal(summary.usageByModel["fake/fake"].sessions, 2);
     const versus = run.report.sets.working.strongReviewComparisons[arm];
     assert.deepEqual([versus.against, versus.pairs, versus.unchanged], [same, 2, 2]);
   }
   assert.equal(run.report.run.strongModel, strongModel);
-  assert.match(
-    run.markdown,
-    /^Strong model: `strong\/big`\. In `standard-strong-review` and `ambitious-strong-review` pi-daddy's reviews/m,
-  );
-  assert.match(run.markdown, /\| `standard-strong-review` \(reviews on `strong\/big`\) \| 2 \/ 2 \|/);
-  assert.match(run.markdown, /\| `standard-strong-review` \| `strong\/big` x1 \| `strong\/big` x1 \|/);
-  assert.match(run.markdown, /\| `standard` \| `fake\/fake` x1 \| `fake\/fake` x1 \|/);
+  assert.match(run.markdown, /^Strong model: `strong\/big`\. In `ambitious-strong-review` pi-daddy's verify review/m);
+  assert.match(run.markdown, /\| `ambitious-strong-review` \(reviews on `strong\/big`\) \| 2 \/ 2 \|/);
+  assert.match(run.markdown, /\| `ambitious-strong-review` \| none \| `strong\/big` x1 \|/);
+  assert.match(run.markdown, /\| `ambitious` \| none \| `fake\/fake` x1 \|/);
   assert.match(run.markdown, /\| `ambitious-strong-review` \| `ambitious` \| 0 \| 0 \| 2 \| 2 \|/);
-  assert.match(run.markdown, /also has a review that `standard` does not have at all/);
+  assert.match(run.markdown, /That moves the verify review/);
 
   const blinded = join(run.out, "blinded");
   for (const path of tree(blinded)) {
@@ -571,19 +546,19 @@ test("the dry run covers the strong-review arms: only the reviews move to the st
 test("a strong-review arm without a strong model, or a strong model without such an arm, starts nothing", async (t) => {
   const started = { ...nothingLive(), launch: () => assert.fail("a session was started") };
   await assert.rejects(
-    runBenchmark(options(t, ["--tasks", "order-total", "--arms", "standard,standard-strong-review"]), started),
-    /standard-strong-review runs pi-daddy's reviews on a second model: name it with --strong-model provider\/id/,
+    runBenchmark(options(t, ["--tasks", "order-total", "--arms", "ambitious,ambitious-strong-review"]), started),
+    /ambitious-strong-review runs pi-daddy's reviews on a second model: name it with --strong-model provider\/id/,
   );
   await assert.rejects(
     runBenchmark(options(t, ["--tasks", "order-total", "--arms", "standard", "--strong-model", "strong/big"]), started),
     /--strong-model is given but none of the selected arms uses it/,
   );
-  // Without --arms a strong model adds the two arms to every arm a run has.
+  // Without --arms a strong model adds its arms to every arm a run has.
   const planned = await runBenchmark(
     options(t, ["--tasks", "order-total", "--reps", "1", "--strong-model", "strong/big", "--plan"]),
     started,
   );
-  assert.equal(planned.plan.sessions, ALL_ARMS.length - 1, "the profile arm needs a decision model too");
+  assert.equal(planned.plan.sessions, ALL_ARMS.length);
   assert.equal(
     (await runBenchmark(options(t, ["--tasks", "order-total", "--reps", "1", "--plan"]), started)).plan.sessions,
     ARMS.length,
@@ -612,7 +587,8 @@ test("a live strong-review profile holds both providers' credentials, every othe
   const seen = {};
   const run = await runBenchmark(
     options(t, [
-      ...["--live", "--tasks", "order-total", "--arms", "standard,standard-strong-review", "--reps", "1"],
+      ...["--live", "--tasks", "order-total", "--arms", "ambitious,ambitious-strong-review", "--reps", "1"],
+      ...["--baseline", "ambitious"],
       ...["--model", "cheap/small", "--strong-model", "strong/big"],
     ]),
     {
@@ -646,13 +622,13 @@ test("a live strong-review profile holds both providers' credentials, every othe
     log[0],
     /^LIVE RUN: about to start 2 Pi sessions .* on cheap\/small, thinking low, reviews of the -strong-review arms on strong\/big, /,
   );
-  assert.deepEqual(seen.standard.auth, { cheap: stored.cheap });
-  assert.deepEqual(seen["standard-strong-review"].auth, { strong: stored.strong, cheap: stored.cheap });
-  assert.deepEqual([seen.standard.keyVariable, seen["standard-strong-review"].keyVariable], [undefined, "k"]);
-  assert.deepEqual([seen.standard.otherKey, seen["standard-strong-review"].otherKey], [undefined, undefined]);
-  assert.deepEqual([seen.standard.model, seen["standard-strong-review"].model], ["cheap/small", "cheap/small"]);
-  assert.deepEqual(seen.standard.ecosystem.models, {});
-  assert.deepEqual(seen["standard-strong-review"].ecosystem.models, { strong: "strong/big" });
+  assert.deepEqual(seen.ambitious.auth, { cheap: stored.cheap });
+  assert.deepEqual(seen["ambitious-strong-review"].auth, { strong: stored.strong, cheap: stored.cheap });
+  assert.deepEqual([seen.ambitious.keyVariable, seen["ambitious-strong-review"].keyVariable], [undefined, "k"]);
+  assert.deepEqual([seen.ambitious.otherKey, seen["ambitious-strong-review"].otherKey], [undefined, undefined]);
+  assert.deepEqual([seen.ambitious.model, seen["ambitious-strong-review"].model], ["cheap/small", "cheap/small"]);
+  assert.deepEqual(seen.ambitious.ecosystem.models, {});
+  assert.deepEqual(seen["ambitious-strong-review"].ecosystem.models, { strong: "strong/big" });
   assert.equal(run.report.status, "partial", "two sessions without an answer: the stand-in launcher played no model");
   // A provider the operator has not configured is refused before any session, as for the session's own model.
   await assert.rejects(
@@ -662,7 +638,7 @@ test("a live strong-review profile holds both providers' credentials, every othe
         "--tasks",
         "order-total",
         "--arms",
-        "standard-strong-review",
+        "ambitious-strong-review",
         "--model",
         "cheap/small",
         "--strong-model",
@@ -711,205 +687,6 @@ test("the request's contract and health line reach the report", async (t) => {
     failed: 1,
     skipped: 0,
   });
-});
-
-// Breaks if the profile arm's decision model stops reaching its session's environment as PI_DADDY_PROFILE_MODEL, if
-// another arm gets it, if the manifest stops recording the model, or if the profile record pi-daddy writes stops
-// reaching the report row. A profile arm without a decision model must start nothing.
-test("the profile arm's session names the decision model, no other arm's does, and its record reaches the report", async (t) => {
-  const decisionModel = "openrouter-direct/typesafe/jev-1.14";
-  const profile = {
-    v: 1,
-    model: decisionModel,
-    threshold: 0.5,
-    kind: "change",
-    size: "small",
-    clauses: [0.9],
-    boundaries: [{ reply: "finished", review: 0.2, harness: "settled" }],
-    facts: { edits: 1, runs: 1, statedSize: "small", clauseCount: 1 },
-    unavailable: [],
-    ms: { opening: 100, clauses: 50, boundary: 60 },
-  };
-  const seen = {};
-  const run = await runBenchmark(
-    options(t, [
-      ...["--tasks", "order-total", "--arms", "standard,standard-profile", "--reps", "1"],
-      ...["--decision-model", decisionModel],
-    ]),
-    {
-      ...nothingLive(),
-      behaviour: ({ arm }) => ({
-        solution: "reference",
-        says: "success",
-        usage: "known",
-        ...(arm.id === "standard-profile" ? { profile } : {}),
-      }),
-      onPlan(plan, cell) {
-        seen[cell.arm.id] = {
-          model: plan.env.PI_DADDY_PROFILE_MODEL,
-          features: plan.env.PI_DADDY_FEATURES,
-          auth: plan.env.OPENROUTER_API_KEY,
-        };
-      },
-    },
-  );
-  assert.deepEqual(seen.standard, { model: undefined, features: "", auth: undefined });
-  assert.deepEqual(seen["standard-profile"], { model: decisionModel, features: "profile", auth: undefined });
-  const manifest = JSON.parse(readFileSync(join(run.out, "run.json"), "utf8"));
-  assert.equal(manifest.decisionModel, decisionModel);
-  assert.deepEqual(manifest.switchArms, [
-    { id: "standard-profile", against: "standard", env: { PI_DADDY_FEATURES: "profile" } },
-  ]);
-  const row = (arm) => run.report.sessions.find((session) => session.arm === arm);
-  assert.deepEqual(row("standard-profile").profile, profile);
-  assert.equal(row("standard").profile, null);
-  assert.equal(run.report.run.decisionModel, decisionModel);
-  assert.equal(run.report.sets.working.arms["standard-profile"].profile.sessions, 1);
-  assert.match(run.markdown, /recorded in shadow: it steered nothing/);
-  await assert.rejects(
-    runBenchmark(options(t, ["--tasks", "order-total", "--arms", "standard-profile"]), {
-      ...nothingLive(),
-      launch: () => assert.fail("a session was started"),
-    }),
-    /name the model with --decision-model provider\/id/,
-  );
-  assert.equal(
-    JSON.parse(
-      readFileSync(
-        join(
-          (
-            await runBenchmark(
-              options(t, ["--tasks", "order-total", "--arms", "standard", "--reps", "1"]),
-              nothingLive(),
-            )
-          ).out,
-          "run.json",
-        ),
-        "utf8",
-      ),
-    ).decisionModel,
-    null,
-  );
-});
-
-// Breaks if the decision model's credential follows the strong model's safety rules less strictly: an OAuth login
-// copied without --link-oauth or --allow-oauth-copy, an openrouter-direct model started without the key it reads, a
-// provider other than openrouter-direct given a key from the environment, or the key (or the decision provider's
-// own) reaching any arm but the profile arm.
-test("the decision model's credential follows the OAuth rules, and openrouter-direct reads its key from the environment", async (t) => {
-  const repos = scratch(t, "ambition-repos-");
-  for (const sibling of [
-    "principal-pi-skills",
-    "pi-scout-research",
-    "bookie-pi-skills/packages/pi-extension",
-    "skill-harness/packages/skill-harness",
-  ])
-    mkdirSync(join(repos, sibling), { recursive: true });
-  const stored = {
-    cheap: { type: "api_key", key: "not-a-real-key" },
-    decide: { type: "api_key", key: "DECIDE_API_KEY" },
-    login: { type: "oauth", access: "a", refresh: "r", expires: 1 },
-  };
-  const live = (decisionModel, extraFlags, env, seen = {}) =>
-    runBenchmark(
-      options(t, [
-        ...["--live", "--tasks", "order-total", "--arms", "standard,standard-profile", "--reps", "1"],
-        ...["--model", "cheap/small", "--decision-model", decisionModel, ...extraFlags],
-      ]),
-      {
-        ...nothingLive(),
-        env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos, ...env },
-        readOperatorAuth: () => stored,
-        resolvePi: () => ({ cmd: process.execPath, prefix: ["-e", "0"] }),
-        onPlan(plan, cell) {
-          const authPath = join(plan.env.PI_CODING_AGENT_DIR, "auth.json");
-          seen[cell.arm.id] = {
-            auth: JSON.parse(readFileSync(authPath, "utf8")),
-            decideKey: plan.env.DECIDE_API_KEY,
-            routerKey: plan.env.OPENROUTER_API_KEY,
-            otherKey: plan.env.OTHER_API_KEY,
-            model: plan.env.PI_DADDY_PROFILE_MODEL,
-          };
-        },
-        launch: async () => ({
-          exitCode: 0,
-          signal: null,
-          spawnError: null,
-          timedOut: false,
-          wallMs: 1,
-          stderrTail: "",
-          eventsTruncated: false,
-        }),
-      },
-    );
-  // Another provider: its auth.json entry and its key variable reach the profile arm alone.
-  const seen = {};
-  await live("decide/jev", [], { DECIDE_API_KEY: "k", OTHER_API_KEY: "k", OPENROUTER_API_KEY: "k" }, seen);
-  assert.deepEqual(seen.standard.auth, { cheap: stored.cheap });
-  assert.deepEqual(seen["standard-profile"].auth, { decide: stored.decide, cheap: stored.cheap });
-  assert.deepEqual(
-    [seen.standard.decideKey, seen["standard-profile"].decideKey, seen["standard-profile"].otherKey],
-    [undefined, "k", undefined],
-  );
-  assert.deepEqual([seen.standard.routerKey, seen["standard-profile"].routerKey], [undefined, undefined]);
-  assert.deepEqual([seen.standard.model, seen["standard-profile"].model], [undefined, "decide/jev"]);
-  // An OAuth login is refused unless one of the two flags allows it, as for the session's own model.
-  await assert.rejects(live("login/jev", [], {}), /The stored credential for "login" is an OAuth login/);
-  const allowed = {};
-  await live("login/jev", ["--allow-oauth-copy"], {}, allowed);
-  assert.deepEqual(allowed.standard.auth, { cheap: stored.cheap });
-  assert.deepEqual(allowed["standard-profile"].auth, { login: stored.login, cheap: stored.cheap });
-  await assert.rejects(live("absent/jev", [], {}), /Provider "absent" not configured in auth\.json/);
-  // openrouter-direct has no auth.json entry and needs the key in the environment.
-  await assert.rejects(
-    live("openrouter-direct/typesafe/jev-1.14", [], {}),
-    /--decision-model openrouter-direct\/typesafe\/jev-1\.14 needs OPENROUTER_API_KEY in the environment/,
-  );
-  await assert.rejects(
-    live("openrouter-direct/typesafe/jev-1.14", [], { OPENROUTER_API_KEY: "" }),
-    /needs OPENROUTER_API_KEY/,
-  );
-  const router = {};
-  await live("openrouter-direct/typesafe/jev-1.14", [], { OPENROUTER_API_KEY: "k", OTHER_API_KEY: "k" }, router);
-  assert.deepEqual(router.standard.auth, { cheap: stored.cheap });
-  assert.deepEqual(router["standard-profile"].auth, { cheap: stored.cheap }, "no auth.json entry for it");
-  assert.deepEqual([router.standard.routerKey, router["standard-profile"].routerKey], [undefined, "k"]);
-  assert.deepEqual([router.standard.otherKey, router["standard-profile"].otherKey], [undefined, undefined]);
-  assert.equal(router["standard-profile"].model, "openrouter-direct/typesafe/jev-1.14");
-  // Naming no arm that uses it asks nothing of the environment.
-  const unused = {};
-  await runBenchmark(
-    options(t, [
-      "--live",
-      "--tasks",
-      "order-total",
-      "--arms",
-      "standard",
-      "--reps",
-      "1",
-      "--model",
-      "cheap/small",
-      "--decision-model",
-      "openrouter-direct/x/y",
-    ]),
-    {
-      ...nothingLive(),
-      env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: repos },
-      readOperatorAuth: () => stored,
-      resolvePi: () => ({ cmd: process.execPath, prefix: ["-e", "0"] }),
-      onPlan: (plan) => (unused.key = plan.env.OPENROUTER_API_KEY),
-      launch: async () => ({
-        exitCode: 0,
-        signal: null,
-        spawnError: null,
-        timedOut: false,
-        wallMs: 1,
-        stderrTail: "",
-        eventsTruncated: false,
-      }),
-    },
-  );
-  assert.equal(unused.key, undefined);
 });
 
 // Breaks if a run on a local model cannot start: its provider is refused for having no auth.json entry, the run
@@ -1003,9 +780,9 @@ test("a local model added in models.json runs with --link-models and no auth.jso
 });
 
 // Breaks if: a run stops recording which packages its ecosystem arms ran (the first run on a local model did not,
-// and its pi-daddy version had to be inferred from the date), the three-arm guards run needs the whole chain of
-// base arms again, or the guards arm's switches stop reaching its session.
-test("a live run records the packages under test, and the guards arm runs without its chain of base arms", async (t) => {
+// and its pi-daddy version had to be inferred from the date), a switch arm can no longer run without its base arm
+// when told so, or the verify arm's switch stops reaching its session.
+test("a live run records the packages under test, and the verify arm runs without its base arm", async (t) => {
   const repos = scratch(t, "ambition-repos-");
   for (const sibling of [
     "principal-pi-skills",
@@ -1042,26 +819,16 @@ test("a live run records the packages under test, and the guards arm runs withou
         }),
       },
     );
-  await assert.rejects(
-    run("plain-pi,standard-guards"),
-    /standard-guards is measured against standard-checks.*--without-base/,
-  );
+  await assert.rejects(run("plain-pi,standard-verify"), /standard-verify is measured against standard.*--without-base/);
   assert.equal(seen.length, 0, "nothing started");
   // Two sessions a run: the stand-in for Pi answers nothing, and a live run stops after two such sessions in a row.
-  const result = await run("plain-pi,standard-guards", ["--without-base"]);
-  await run("plain-pi,standard-checks", ["--without-base"]);
-  assert.deepEqual(seen.map((session) => session.arm).sort(), [
-    "plain-pi",
-    "plain-pi",
-    "standard-checks",
-    "standard-guards",
-  ]);
-  const guards = seen.find((session) => session.arm === "standard-guards").env;
-  assert.equal(guards.PI_DADDY_FEATURES, "editcheck,brief,answer,nosignoff");
-  assert.equal(guards.PI_DADDY_AUTO_REVIEW, "0");
-  const shipped = seen.find((session) => session.arm === "standard-checks").env;
-  assert.equal(shipped.PI_DADDY_FEATURES, "fixfirst,editcheck,brief,answer");
-  assert.equal(shipped.PI_DADDY_AUTO_REVIEW, undefined);
+  const result = await run("plain-pi,standard-verify", ["--without-base"]);
+  await run("plain-pi,standard");
+  assert.deepEqual(seen.map((session) => session.arm).sort(), ["plain-pi", "plain-pi", "standard", "standard-verify"]);
+  const verify = seen.find((session) => session.arm === "standard-verify").env;
+  assert.equal(verify.PI_DADDY_FEATURES, "editcheck,brief,answer,verify");
+  const shipped = seen.find((session) => session.arm === "standard").env;
+  assert.equal(shipped.PI_DADDY_FEATURES, "editcheck,brief,answer");
   const own = JSON.parse(readFileSync(join(REPOSITORY_ROOT, "packages", "pi-daddy", "package.json"), "utf8"));
   const manifest = JSON.parse(readFileSync(join(result.out, "run.json"), "utf8"));
   assert.deepEqual(manifest.underTest.slice(0, 3), [
@@ -1080,7 +847,10 @@ test("a live run records the packages under test, and the guards arm runs withou
   assert.equal(manifest.harness.git, gitVersion());
   assert.match(manifest.harness.git, /^\d+\.\d+/);
   assert.match(report, new RegExp(`Machine: Node ${process.version.replaceAll(".", "\\.")}, Git \\d+\\.\\d+`));
-  assert.equal(gitVersion(() => "git version 2.52.0.windows.1\n"), "2.52.0.windows.1");
+  assert.equal(
+    gitVersion(() => "git version 2.52.0.windows.1\n"),
+    "2.52.0.windows.1",
+  );
   assert.equal(
     gitVersion(() => {
       throw new Error("no git");

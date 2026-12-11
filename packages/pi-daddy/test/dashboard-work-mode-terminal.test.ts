@@ -7,7 +7,7 @@ import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
 
-test("terminal operator cancels a draft, then applies a one-request mode with combined emphases once", async () => {
+test("terminal operator cancels a draft, then applies a one-request mode once", async () => {
   const cwd = await tempDir("dashboard-work-mode-terminal-");
   const ledgerPath = join(cwd, "ledger.jsonl");
   await writeFile(ledgerPath, "");
@@ -76,19 +76,13 @@ test("terminal operator cancels a draft, then applies a one-request mode with co
       await draw(()=>key("down"));
       await draw(()=>key("return"),/Next request only/);
       await draw(()=>key("down"));
-      await draw(()=>key("return"),/\\[x\\] Faster delivery/);
-      await draw(()=>key("down"));
-      await draw(()=>key("down"));
-      await draw(()=>key("return"),/\\[x\\] Deeper proof/);
-      await draw(()=>key("down"));
-      await draw(()=>key("down"));
       const applied=await draw(()=>key("return"),/Next request: Ambitious/);
       assert.match(applied,/Active now: Standard/);
       assert.match(applied,/Session: Standard/);
       assert.match(applied,/Permission Auto: OFF/);
       assert.equal(edits.length,1);
       assert.equal(edits[0].scope,"next-request");
-      assert.deepEqual(edits[0].selection,{mode:"ambitious",emphases:["speed","depth"]});
+      assert.deepEqual(edits[0].selection,{mode:"ambitious",emphases:[]});
     }finally{
       process.emit("SIGTERM");await done;await new Promise(resolve=>server.close(resolve));
     }

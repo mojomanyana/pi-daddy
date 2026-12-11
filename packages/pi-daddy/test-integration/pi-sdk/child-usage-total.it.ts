@@ -179,7 +179,7 @@ test("a three-level governed tree reaches the root Pi session's statistics once 
 });
 
 test("delegation calls that throw after their children ran still reach the root Pi session's statistics once", async () => {
-  const run = await runTree("read,delegate,delegate_all,delegate_chain", "thrown");
+  const run = await runTree("read,delegate,delegate_all", "thrown");
   try {
     assert.equal(run.stats.success, true, run.stderr);
     const children = (...tokens: number[]) => sum(tokens.map((n) => THROWN.children[n]));
@@ -190,12 +190,12 @@ test("delegation calls that throw after their children ran still reach the root 
       "511 tokens, $1.99609375",
     );
     const expected = [
-      ["delegate", children(16), 1],
-      ["delegate_all", children(32, 64), 2],
-      ["delegate_chain", children(128, 256), 2],
+      ["delegate", children(16), 1, 0],
+      ["delegate_all", children(32, 64), 2, 0],
+      ["delegate_all", children(128, 256), 2, 1],
     ] as const;
-    for (const [tool, below, measured] of expected) {
-      const ended = run.events.find((event) => event.type === "tool_execution_end" && event.toolName === tool);
+    for (const [tool, below, measured, nth] of expected) {
+      const ended = run.events.filter((event) => event.type === "tool_execution_end" && event.toolName === tool)[nth];
       assert.equal(ended.isError, true, tool);
       // Pi's own error result for the thrown veto: its text, and nothing in details but the record.
       assert.match(ended.result.content[0].text, /^BLOCKED_CRITICAL_ASSURANCE\nfixture veto/, tool);
@@ -204,10 +204,10 @@ test("delegation calls that throw after their children ran still reach the root 
         childUsage: { reported: true, cost: below.cost, measured, unmeasured: 0, coverage: "complete" },
       });
       assert.deepEqual({ input: ended.result.usage.input, cost: ended.result.usage.cost.total }, below, tool);
-      const persisted = run.events.find(
+      const persisted = run.events.filter(
         (event) =>
           event.type === "message_end" && event.message.role === "toolResult" && event.message.toolName === tool,
-      );
+      )[nth];
       assert.equal(persisted.message.usage.input, below.input, tool);
     }
     // The ledger holds each child's own calls once: five children, one call each.

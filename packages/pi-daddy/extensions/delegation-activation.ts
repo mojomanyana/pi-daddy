@@ -1,25 +1,26 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
 import { ENV_OFFER_TOOLS, ENV_REQUIRE_DESCRIBE } from "../src/kernel/env-names.ts";
+import { featureOn } from "./features.ts";
 
 const ALL_DELEGATION_TOOL_NAMES = [
   "delegate",
   "delegate_all",
-  "delegate_chain",
   "delegate_describe",
   "delegate_tournament",
   "quick_review",
 ];
 
 /**
- * Delegation tools the owning parent is offered only when asked for (decision 2026-12-05). In 282 benchmark sessions
- * `delegate_chain` was called 0 times and `delegate_describe` 82 times, every one an extra model call before a
- * `delegate` that binds the definition it selects anyway (bindDescribedDefinitions). Asked for means named in
- * PI_DADDY_OFFER_TOOLS or in Pi's own `--tools` list, or switched on in the dashboard; `delegate_describe` is also
+ * Delegation tools the owning parent is offered only when asked for (decisions 2026-12-05 and 2026-12-11). In 282
+ * benchmark sessions `delegate_describe` was called 82 times, every one an extra model call before a `delegate` that
+ * binds the definition it selects anyway (bindDescribedDefinitions). `delegate_tournament` runs several builds of
+ * one task; no benchmark measured it, so it is offered when the `tournament` feature is on in the dashboard's
+ * settings. Asked for means named in PI_DADDY_OFFER_TOOLS or in Pi's own `--tools` list; `delegate_describe` is also
  * offered when PI_DADDY_REQUIRE_DESCRIBE=1 makes a describe a precondition. Child sessions keep whatever their grant
- * activates.
+ * activates. (`delegate_chain` was removed in 2.0.0.)
  */
-const ON_REQUEST = new Set(["delegate_chain", "delegate_describe"]);
+const ON_REQUEST = new Set(["delegate_describe", "delegate_tournament"]);
 
 /** Whether the operator named the tool: in PI_DADDY_OFFER_TOOLS, or in the `--tools`/`-t` list Pi was started with. */
 export function askedForTool(name: string, env = process.env, argv = process.argv): boolean {
@@ -31,6 +32,7 @@ export function askedForTool(name: string, env = process.env, argv = process.arg
 function offeredOnRequest(name: string, root: boolean): boolean {
   if (!root || !ON_REQUEST.has(name)) return false;
   if (name === "delegate_describe" && process.env[ENV_REQUIRE_DESCRIBE] === "1") return false;
+  if (name === "delegate_tournament" && featureOn("tournament")) return false;
   return !askedForTool(name);
 }
 

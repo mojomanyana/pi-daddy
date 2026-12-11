@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { createCapacityAllocator } from "../src/kernel/capacity.ts";
-import { AMBITIOUS_FANOUT_BUDGET, MAX_CHILDREN_PER_CALL, STANDARD_FANOUT_BUDGET } from "../src/kernel/fanout.ts";
+import { MAX_CHILDREN_PER_CALL, STANDARD_FANOUT_BUDGET } from "../src/kernel/fanout.ts";
 import { DEFAULT_MAX_DEPTH, MAX_SELECTABLE_DEPTH } from "../src/kernel/propagation.ts";
 import { planDelegation } from "../src/kernel/delegate.ts";
 import { parentProxiedTools } from "../src/kernel/parent-tools.ts";
@@ -19,9 +19,10 @@ import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
 
-test("mode fanout switches dynamically between Standard 8 and Ambitious 24 while depth defaults to 4 (selectable up to 8)", () => {
+// Breaks if Ambitious gets a larger delegation budget again (decision 2026-12-11: it is Standard with the verify
+// review, nothing more), or a mode switch drops live reservations or the selected depth.
+test("both modes share the fanout of 8 while depth defaults to 4 (selectable up to 8)", () => {
   assert.equal(STANDARD_FANOUT_BUDGET, 8);
-  assert.equal(AMBITIOUS_FANOUT_BUDGET, 24);
   assert.equal(MAX_CHILDREN_PER_CALL, 8);
   assert.equal(DEFAULT_MAX_DEPTH, 4);
   assert.equal(MAX_SELECTABLE_DEPTH, 8);
@@ -33,21 +34,14 @@ test("mode fanout switches dynamically between Standard 8 and Ambitious 24 while
   assert.equal(capacity.available, 7);
 
   syncModeFanout(fakeSession, { mode: "ambitious", emphases: [] });
-  assert.equal(capacity.total, 24);
-  assert.equal(capacity.available, 23);
+  assert.equal(capacity.total, 8, "Ambitious keeps Standard's budget");
+  assert.equal(capacity.available, 7, "and the live reservation");
   assert.equal((fakeSession as { maxDepth: number }).maxDepth, 6, "depth survives mode switch");
-
-  // Reserve 10 more active slots under Ambitious (11 total active)
-  for (let i = 2; i <= 11; i++) {
-    assert.equal(capacity.reserve(`exec-${i}`, 0).ok, true);
-  }
-  assert.equal(capacity.peakActive, 11);
-
-  // Switch back to Standard (8): restores ceiling to 8 without dropping live reservations
+  for (let i = 2; i <= 8; i++) assert.equal(capacity.reserve(`exec-${i}`, 0).ok, true);
+  assert.equal(capacity.reserve("exec-over", 0).ok, false);
   syncModeFanout(fakeSession, { mode: "standard", emphases: [] });
   assert.equal(capacity.total, 8);
   assert.equal(capacity.available, 0);
-  assert.equal(capacity.reserve("exec-over", 0).ok, false);
   assert.equal((fakeSession as { maxDepth: number }).maxDepth, 6, "depth survives switching back to Standard");
 });
 

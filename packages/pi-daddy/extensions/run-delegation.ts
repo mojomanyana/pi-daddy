@@ -134,9 +134,9 @@ export async function planWithApprovals(
   /**
    * Approvals a caller has ALREADY obtained, so this plan does not ask again — ADR-0033's upfront gate.
    *
-   * `delegate_chain` collects the union of its steps' gated capabilities and asks once, then hands the answer to
-   * every step. Without this each step would re-open the dialog *after* the operator had already answered for the
-   * whole chain, which is R-25's fatigue shape with nothing bought.
+   * `delegate_chain` collected the union of its steps' gated capabilities and asked once, then handed the answer to
+   * every step (R-25's fatigue shape otherwise). It was removed in 2.0.0 (decision 2026-12-11); no caller in this
+   * package passes approvals now, and the parameter stays for a caller that gates upfront.
    *
    * It cannot widen anything: `planDelegation` intersects `approved` with the grant on every path, so a
    * pre-approval for something the session does not hold is still refused. What it changes is who is asked.
@@ -321,7 +321,7 @@ async function runOneDelegationImplementation(
       agentName?: string;
       state?: "starting" | "running" | "completed" | "failed";
     }) => void;
-    /** Approvals already obtained by the caller — see `planWithApprovals`. `delegate_chain` uses it. */
+    /** Approvals already obtained by the caller — see `planWithApprovals`. */
     preApproved?: InheritableApproval[];
     /**
      * The definitionId `spec` carries and where it came from (2026-11-17). Trusted: bound by the calling tool from
@@ -744,7 +744,7 @@ export function signoffSpec(
   assignment: NonNullable<ReturnType<typeof finalReviewAssignment>>,
   env: NodeJS.ProcessEnv = process.env,
 ): { spec: ChildSpec; defaultThinking?: string } {
-  const thinking = reviewThinking("signoff", env);
+  const thinking = reviewThinking(env);
   return {
     spec: {
       ...spec,

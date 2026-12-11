@@ -1,16 +1,15 @@
 /**
- * Standard gives a delivered change one independent check, through Pi's real request path: the `input` and
- * `before_agent_start` hooks, the `tool_call` hook, and the settle continuation (agent_before_settle → continue).
- * Scripted local provider and stub delegation tools; no hosted model, no child process. AGENTS.md decision of
- * 2026-12-03.
+ * The verify review through Pi's real request path: the `input` and `before_agent_start` hooks, the `tool_call` hook,
+ * and the settle continuation (agent_before_settle → continue). Scripted local provider and stub delegation tools;
+ * no hosted model, no child process. AGENTS.md decision of 2026-12-11 (2.0.0).
  *
- * Production changes that break it: applying Ambitious's round table to Standard again (extensions/review-budget.ts:
- * a model-initiated review at medium would run); no longer arming final sign-off by the delivered change
- * (armByDelivery in extensions/final-review.ts: a two-file change would settle with no independent check at all);
- * arming below two files and 60 changed lines, or by a review that ran during the work; reading Pi's expanded
- * skill or template text, instead of what the user typed, as the user asking for a review (extensions/work-mode.ts).
- * Forced by the 2026-12 benchmark runs: Standard's build, review, fix, sign-off review, fix, fix check took 17 to 18
- * model calls where plain Pi took about 7, and the two reviews contradicted each other.
+ * Production changes that break it: Standard as it ships holding a delivered change again; the feature `verify` no
+ * longer reaching armByDelivery (extensions/final-review.ts), so a two-file change with it on settles with no review;
+ * arming below two files and 60 changed lines with the switch, or ignoring a request that asks for a review; the
+ * verify review losing the user's request word for word; a review the model starts itself running below large work;
+ * reading Pi's expanded skill or template text, instead of what the user typed, as the user asking for a review
+ * (extensions/work-mode.ts). Forced by the 2026-12 benchmark runs: Standard's sign-off by default cost about three
+ * times plain Pi and fixed none of the wrong deliveries it reviewed on gpt-6-luna.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -47,8 +46,19 @@ const SKILL =
   "---\nname: floor\ndescription: Floor-area workflow.\n---\n" +
   "Build it, then get an independent review of the change and fix what the reviewer finds.\n";
 
-/** A Standard session of the owning parent in a Git checkout, able to be asked for a sign-off review. */
-async function standard(script: (index: number, write: (file: string, body: string) => void) => Step) {
+const SHIPPED = "editcheck,brief,answer";
+const VERIFY = `${SHIPPED},verify`;
+
+/**
+ * A Standard session of the owning parent in a Git checkout, able to be asked for a verify review, with `features`
+ * as PI_DADDY_FEATURES (Standard as it ships when not given).
+ */
+async function standard(
+  script: (index: number, write: (file: string, body: string) => void) => Step,
+  features = SHIPPED,
+) {
+  const before = process.env.PI_DADDY_FEATURES;
+  process.env.PI_DADDY_FEATURES = features;
   const owner = {
     episodeId: "standard-signoff",
     ownerBound: true,
@@ -135,15 +145,39 @@ async function standard(script: (index: number, write: (file: string, body: stri
     async close() {
       await closeSessionAutoMode(owner);
       await f.close();
+      if (before === undefined) delete process.env.PI_DADDY_FEATURES;
+      else process.env.PI_DADDY_FEATURES = before;
     },
   };
 }
 const AREA = "export const area = (w: number, d: number) => Math.max(0, w) * Math.max(0, d);\n";
 const ROOMS = 'export const rooms: string[] = ["hall"];\n';
 
-// Breaks if settleReviewedRequest stops calling armByDelivery (extensions/final-review.ts): with Standard's review
-// rounds gone, this two-file change would settle with no independent check at all.
-test("Standard, medium, two files, no model-initiated review: one hold, one sign-off review, PASS, settled", async () => {
+const PROMPT = "Build floor area for rooms with negative widths clamped to zero";
+const NO_REVIEW_ENTRIES = ["pi-daddy-final-review", "pi-daddy-final-review-passed", "pi-daddy-final-review-blocked"];
+
+// Breaks if Standard as it ships holds a delivered change again (decision 2026-12-11).
+test("Standard as it ships, medium, two files: settles with no hold and no review", async () => {
+  const s = await standard((index, write) => {
+    write("area.ts", AREA);
+    write("rooms.ts", ROOMS);
+    return textStep("Size: medium\nBuilt floor area across two files; tests pass.");
+  });
+  try {
+    await s.f.session.prompt(PROMPT);
+    assert.equal(s.f.requests.length, 1, "one model call: nothing continued the request");
+    assert.deepEqual(s.ran, []);
+    for (const type of NO_REVIEW_ENTRIES) assert.equal(s.count(type), 0, type);
+    assert.equal(s.f.errors.length, 0, text(s.f.errors));
+  } finally {
+    await s.close();
+  }
+});
+
+// Breaks if settleReviewedRequest stops calling armByDelivery with the feature `verify` on (extensions/final-review.ts),
+// or if the verify review stops being given the user's request word for word (work-mode.ts passes the typed prompt to
+// beginReviewedRequest; final-review.ts gives it to the review as ORIGINAL REQUEST).
+test("Standard with verify on, medium, two files: one hold, one verify review given the request, PASS, settled", async () => {
   const s = await standard((index, write) => {
     if (index === 0) {
       write("area.ts", AREA);
@@ -151,32 +185,34 @@ test("Standard, medium, two files, no model-initiated review: one hold, one sign
       return textStep("Size: medium\nBuilt floor area across two files; tests pass.");
     }
     if (index === 1) return toolStep("delegate", review, "signoff-1");
-    return textStep("The sign-off review passed. Done.");
-  });
+    return textStep("The verify review passed. Done.");
+  }, VERIFY);
   try {
-    await s.f.session.prompt("Build floor area for rooms with negative widths clamped to zero");
+    await s.f.session.prompt(PROMPT);
     assert.equal(s.starts(), 1, "one request: the hold continues it");
     assert.equal(s.count("pi-daddy-final-review"), 1, "exactly one hold");
     assert.match(
       s.hold(),
       /this request changed 2 files \(4 lines added or removed\) and no independent review has seen the change/,
     );
-    assert.deepEqual(s.ran, ["signoff-1"], "exactly one review, the sign-off");
+    assert.deepEqual(s.ran, ["signoff-1"], "exactly one review, the verify review");
     assert.equal(s.assigned.length, 1);
     assert.match(s.assigned[0], /DADDY FINAL SIGN-OFF ASSIGNMENT[\s\S]*"readInFull":\["area\.ts","rooms\.ts"\]/);
+    assert.ok(s.assigned[0].includes("=== ORIGINAL REQUEST (the user's words"), "the request is given");
+    assert.ok(s.assigned[0].includes(PROMPT), "word for word");
     assert.equal(s.count("pi-daddy-final-review-passed"), 1);
     assert.equal(s.last(), "pi-daddy-final-review-passed", "the request settles accepted");
     assert.equal(s.count("pi-daddy-final-review-blocked"), 0);
-    assert.equal(s.f.requests.length, 3, "three model calls: build, sign-off delegate, final reply");
+    assert.equal(s.f.requests.length, 3, "three model calls: build, review delegate, final reply");
     assert.equal(s.f.errors.length, 0, text(s.f.errors));
   } finally {
     await s.close();
   }
 });
 
-// Breaks if the tool_call hook applies Ambitious's round table to Standard again (extensions/review-budget.ts), or
-// if standardReviewRoundRefusal (src/kernel/work-mode.ts) stops saying that Daddy asks for the sign-off review.
-test("Standard, medium: a review the model starts itself is refused and told what happens instead", async () => {
+// Breaks if a review the model starts itself runs below large work again (the round table in src/kernel/work-mode.ts),
+// or if reviewRoundRefusal stops saying that Daddy asks for the verify review when it will.
+test("Standard with verify on, medium: a review the model starts itself is refused and told what happens instead", async () => {
   const s = await standard((index, write) => {
     if (index === 0) {
       write("area.ts", AREA);
@@ -186,14 +222,14 @@ test("Standard, medium: a review the model starts itself is refused and told wha
     if (index === 1) return toolStep("quick_review", { role: "review", question: "Is the clamp right?" }, "own-quick");
     if (index === 2) return textStep("Built; tests pass.");
     if (index === 3) return toolStep("delegate", review, "signoff-1");
-    return textStep("The sign-off review passed. Done.");
-  });
+    return textStep("The verify review passed. Done.");
+  }, VERIFY);
   try {
-    await s.f.session.prompt("Build floor area for rooms with negative widths clamped to zero");
-    assert.deepEqual(s.ran, ["signoff-1"], "neither of the model's own reviews ran; the sign-off did");
+    await s.f.session.prompt(PROMPT);
+    assert.deepEqual(s.ran, ["signoff-1"], "neither of the model's own reviews ran; the verify review did");
     for (const id of ["own-review", "own-quick"]) {
-      assert.match(s.refusal(id), /did not run: in Standard a delivered change gets one independent check/, id);
-      assert.match(s.refusal(id), /Daddy asks for one final sign-off review when the change is large enough/, id);
+      assert.match(s.refusal(id), /did not run: a review during the work is for large work/, id);
+      assert.match(s.refusal(id), /Daddy asks for one final verify review of the delivered change/, id);
       assert.match(s.refusal(id), /do not start your own/, id);
     }
     assert.equal(s.count("pi-daddy-final-review"), 1, "one hold");
@@ -204,16 +240,9 @@ test("Standard, medium: a review the model starts itself is refused and told wha
   }
 });
 
-// Breaks if feature `nosignoff` (extensions/features.ts) stops reaching armByDelivery through Pi's real settle path,
-// or if the refusal of a review the model starts itself still promises a sign-off. It is the switch the benchmark's
-// `standard-guards` arm sets, to measure what pi-daddy does without a reviewer (2026-12-08).
-test("Standard with nosignoff named: a two-file change settles with no hold, and the model's own review is refused truthfully", async (t) => {
-  const before = process.env.PI_DADDY_FEATURES;
-  process.env.PI_DADDY_FEATURES = "editcheck,brief,answer,nosignoff";
-  t.after(() => {
-    if (before === undefined) delete process.env.PI_DADDY_FEATURES;
-    else process.env.PI_DADDY_FEATURES = before;
-  });
+// Breaks if, in Standard as it ships, the refusal of a review the model starts itself promises a verify review that
+// will not come, or if the change is held after it.
+test("Standard as it ships, medium: the model's own review is refused truthfully, and nothing is held", async () => {
   const s = await standard((index, write) => {
     if (index === 0) {
       write("area.ts", AREA);
@@ -223,12 +252,11 @@ test("Standard with nosignoff named: a two-file change settles with no hold, and
     return textStep("Built floor area across two files; tests pass.");
   });
   try {
-    await s.f.session.prompt("Build floor area for rooms with negative widths clamped to zero");
-    assert.deepEqual(s.ran, [], "no review ran: neither the model's own nor a sign-off");
-    assert.match(s.refusal("own-review"), /did not run: the sign-off review is switched off in this session/);
-    assert.doesNotMatch(s.refusal("own-review"), /Daddy asks for one final sign-off review/);
-    for (const type of ["pi-daddy-final-review", "pi-daddy-final-review-passed", "pi-daddy-final-review-blocked"])
-      assert.equal(s.count(type), 0, type);
+    await s.f.session.prompt(PROMPT);
+    assert.deepEqual(s.ran, [], "no review ran: neither the model's own nor a verify review");
+    assert.match(s.refusal("own-review"), /did not run: a review during the work is for large work/);
+    assert.doesNotMatch(s.refusal("own-review"), /Daddy asks for one final verify review/);
+    for (const type of NO_REVIEW_ENTRIES) assert.equal(s.count(type), 0, type);
     assert.equal(s.f.requests.length, 2, "two model calls: the refused review, then the final reply");
     assert.equal(s.f.errors.length, 0, text(s.f.errors));
   } finally {
@@ -236,63 +264,27 @@ test("Standard with nosignoff named: a two-file change settles with no hold, and
   }
 });
 
-// Breaks if, with feature `probes` named, the user's request stops reaching the sign-off review through Pi's real
-// request path (work-mode.ts passes the typed prompt to beginReviewedRequest; final-review.ts gives it to the review
-// as ORIGINAL REQUEST), or if it reaches the review without the switch. Decision 2026-12-10, second.
-test("Standard with probes named: the sign-off review is given the user's request word for word", async (t) => {
-  const before = process.env.PI_DADDY_FEATURES;
-  t.after(() => {
-    if (before === undefined) delete process.env.PI_DADDY_FEATURES;
-    else process.env.PI_DADDY_FEATURES = before;
-  });
-  const prompt = "Build floor area for rooms with negative widths clamped to zero";
-  for (const features of ["fixfirst,editcheck,brief,answer", "fixfirst,editcheck,brief,answer,probes"]) {
-    process.env.PI_DADDY_FEATURES = features;
-    const s = await standard((index, write) => {
-      if (index === 0) {
-        write("area.ts", AREA);
-        write("rooms.ts", ROOMS);
-        return textStep("Size: medium\nBuilt floor area across two files; tests pass.");
-      }
-      if (index === 1) return toolStep("delegate", review, "signoff-1");
-      return textStep("The sign-off review passed. Done.");
-    });
-    try {
-      await s.f.session.prompt(prompt);
-      assert.deepEqual(s.ran, ["signoff-1"], features);
-      const on = features.endsWith("probes");
-      assert.equal(s.assigned[0].includes(`=== ORIGINAL REQUEST (the user's words`), on, features);
-      assert.equal(s.assigned[0].includes(prompt), on, features);
-      assert.equal(s.last(), "pi-daddy-final-review-passed", features);
-      assert.equal(s.f.errors.length, 0, text(s.f.errors));
-    } finally {
-      await s.close();
-    }
-  }
-});
-
-// Breaks if the arming threshold drops below two files and 60 changed lines (the two constants in
+// Breaks if the arming threshold with the switch drops below two files and 60 changed lines (the two constants in
 // src/kernel/work-mode.ts that armByDelivery compares with).
-test("Standard: a one-file small change settles with no hold and no review", async () => {
+test("Standard with verify on: a one-file small change settles with no hold and no review", async () => {
   const s = await standard((_index, write) => {
     write("area.ts", AREA);
     return textStep("Size: small\nClamped negative sizes; the covering test passes.");
-  });
+  }, VERIFY);
   try {
     await s.f.session.prompt("Clamp negative widths in area()");
     assert.equal(s.f.requests.length, 1, "one model call: nothing continued the request");
     assert.deepEqual(s.ran, []);
-    for (const type of ["pi-daddy-final-review", "pi-daddy-final-review-passed", "pi-daddy-final-review-blocked"])
-      assert.equal(s.count(type), 0, type);
+    for (const type of NO_REVIEW_ENTRIES) assert.equal(s.count(type), 0, type);
     assert.equal(s.f.errors.length, 0, text(s.f.errors));
   } finally {
     await s.close();
   }
 });
 
-// Breaks if standardReviewRoundLimit stops allowing one round when asksForReview matches the user's request, allows
-// a second, or if noteReviewRequest or startIndependentReview arms sign-off in Standard again.
-test("Standard: a prompt that asks for a review gets one round, which does not arm sign-off for a small change", async () => {
+// Breaks if reviewRoundLimit stops allowing one round when asksForReview matches the user's request or allows a
+// second, or if a request that asks for a review stops getting the verify review of its change, however small.
+test("Standard as it ships: a prompt that asks for a review gets one round and the verify review of its change", async () => {
   const s = await standard((index, write) => {
     if (index === 0) {
       write("area.ts", AREA);
@@ -300,14 +292,17 @@ test("Standard: a prompt that asks for a review gets one round, which does not a
     }
     if (index === 1)
       return toolStep("delegate_all", { children: [{ agent: "review-security", task: "audit" }] }, "second-review");
-    return textStep("Reviewed as asked. Done.");
+    if (index === 2) return textStep("Reviewed as asked. Done.");
+    if (index === 3) return toolStep("delegate", review, "signoff-1");
+    return textStep("The verify review passed. Done.");
   });
   try {
     await s.f.session.prompt("Clamp negative widths in area() and have the change reviewed");
-    assert.deepEqual(s.ran, ["asked-review"], "the round the user asked for ran; a second did not");
-    assert.match(s.refusal("second-review"), /already had 1 review round, all Standard allows/);
-    assert.equal(s.count("pi-daddy-final-review"), 0, "one file, two changed lines: no sign-off hold after the review");
-    assert.equal(s.f.requests.length, 3);
+    assert.match(s.refusal("second-review"), /already had 1 review round, all it allows/);
+    assert.equal(s.count("pi-daddy-final-review"), 1, "one file, two changed lines, and the request asked: held");
+    assert.match(s.hold(), /the request asks for a review, this request changed 1 file/);
+    assert.deepEqual(s.ran, ["asked-review", "signoff-1"], "the round the user asked for, then the verify review");
+    assert.equal(s.last(), "pi-daddy-final-review-passed");
     assert.equal(s.f.errors.length, 0, text(s.f.errors));
   } finally {
     await s.close();
@@ -333,7 +328,8 @@ test("Standard: the words of an expanded skill are not the user asking for a rev
       "Pi expanded the skill into the request",
     );
     assert.deepEqual(s.ran, [], "the review was not run");
-    assert.match(s.refusal("own-review"), /Daddy asks for one final sign-off review when the change is large enough/);
+    assert.match(s.refusal("own-review"), /did not run: a review during the work is for large work/);
+    for (const type of NO_REVIEW_ENTRIES) assert.equal(s.count(type), 0, type);
     assert.equal(s.f.errors.length, 0, text(s.f.errors));
   } finally {
     await s.close();
@@ -341,8 +337,8 @@ test("Standard: the words of an expanded skill are not the user asking for a rev
 });
 
 // Breaks if arming starts to depend on the stated size, or if a delivery-armed hold stops using the existing fix
-// check (finalReviewAssignment) after a complete sign-off review reported blockers.
-test("Standard: a stated small size does not skip sign-off, and a FAIL then fix gets a fix check of the changed file", async () => {
+// check (finalReviewAssignment) after a complete verify review reported blockers.
+test("Standard with verify on: a stated small size does not skip the review, and a FAIL then fix gets a fix check", async () => {
   const s = await standard((index, write) => {
     if (index === 0) {
       write("area.ts", AREA);
@@ -356,10 +352,10 @@ test("Standard: a stated small size does not skip sign-off, and a FAIL then fix 
     }
     if (index === 3) return toolStep("delegate", review, "signoff-2");
     return textStep("The fix check passed. Done.");
-  });
+  }, VERIFY);
   s.verdicts.push("VERDICT: FAIL\n- [BLOCKER] area.ts: no export for the empty room", "VERDICT: PASS");
   try {
-    await s.f.session.prompt("Build floor area for rooms with negative widths clamped to zero");
+    await s.f.session.prompt(PROMPT);
     assert.equal(s.starts(), 1);
     assert.equal(s.count("pi-daddy-final-review"), 2, "the hold, and one more after the fix");
     assert.deepEqual(s.ran, ["signoff-1", "signoff-2"]);

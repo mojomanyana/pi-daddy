@@ -40,7 +40,6 @@ import {
   throttle,
   type ChildProgress,
 } from "../src/kernel/progress.ts";
-import { registerChainTool } from "./delegate-chain.ts";
 import { GovernanceRefusal, refusal } from "../src/kernel/refusals.ts";
 import { createFanoutWriterQueue } from "./task-worktree-writer.ts";
 import { runOneDelegation } from "./run-delegation.ts";
@@ -603,7 +602,6 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
   // lives in its own file: `delegate` and `delegate_all` differ only in cardinality, while a chain differs in
   // composition, and this file is near the 400-line ceiling.
   registerDefinitionDescribe(pi, session);
-  registerChainTool(pi, session);
 
   return {
     // Written through the CONSTRUCTED schema (`properties.agent`) rather than the object handed to

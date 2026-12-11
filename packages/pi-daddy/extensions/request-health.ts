@@ -3,9 +3,10 @@
  * and Pi already write (AGENTS.md decision of 2026-12-05). It is recorded for every request, shown on the dashboard,
  * and put in the chat only when something is off.
  *
- * What forced it: the failures this project found in December were all silent. The cold review timed out in five of
- * five sessions with nothing said; a sign-off attempt was spent on a refused call; a request ended after its first
- * reply. Each was found by reading session files after a benchmark. The records were there; nobody looked at them.
+ * What forced it: the failures this project found in December were all silent. The automatic cold review (removed in
+ * 2.0.0) timed out in five of five sessions with nothing said; a sign-off attempt was spent on a refused call; a
+ * request ended after its first reply. Each was found by reading session files after a benchmark. The records were
+ * there; nobody looked at them.
  *
  * Nothing here decides anything. The line is computed when the request has settled (`agent_settled`), after every
  * extension's settle hook, so a hook that continued the request is counted in it; a flag only adds a shown message.
@@ -18,15 +19,11 @@ import type { ContractSummary } from "./request-contract.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
 import { MODEL_SILENCE_ENTRY } from "./model-silence.ts";
 import {
-  COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_PASSED_ENTRY,
   FINAL_REVIEW_UNCONFIRMED_MESSAGE,
-  REVIEW_UNAVAILABLE_ENTRY,
 } from "./review-records.ts";
 
-/** Custom entry: the acceptance tests' recorded result for the request (written by extensions/quality.ts). */
-export const ACCEPTANCE_ENTRY = "pi-daddy-acceptance";
 /** Custom entry, every request of the owning parent: the health record. Not sent to the model. */
 export const REQUEST_HEALTH_ENTRY = "pi-daddy-request-health";
 /** Custom message, shown when the request settles with something off. */
@@ -47,7 +44,7 @@ export interface RequestHealth {
   wallMs: number;
   /** The user stopped the request: recorded, never flagged. */
   aborted?: true;
-  /** Model calls of the session itself, and those pi-daddy made outside any tool (the cold review). */
+  /** Model calls of the session itself, and those pi-daddy made outside any tool. */
   modelCalls: number;
   daddyCalls: number;
   /** Delegation calls that started children. */
@@ -56,15 +53,14 @@ export interface RequestHealth {
   costUsd: number;
   /** Some cost was not recorded, so `costUsd` is a lower bound. */
   costIncomplete: boolean;
-  reviews: { cold: number; signoff: number; refused: number; unavailable: number; coldBlockers: number };
+  /** Verify reviews the gate counted (final-review.ts), and calls Daddy's limits refused. */
+  reviews: { signoff: number; refused: number };
   outcome: "passed" | "blocked" | "unconfirmed" | "none";
   sentOn: number;
   verifyNudges: number;
   toolErrors: number;
-  /** The request's `Done when:` lines and the sign-off's judgement of them (request-contract.ts, 2026-12-05). */
+  /** The user's own `Done when:` lines and the verify review's judgement of them (request-contract.ts). */
   contract?: ContractSummary;
-  /** The acceptance tests' last recorded run (extensions/quality.ts, 2026-12-06). */
-  tests?: { ran: boolean; passed: number; failed: number; skipped: number };
   /** Model calls Daddy stopped because they sent nothing for the limit (model-silence.ts, 2026-12-10). */
   silenceStops?: number;
   flags: string[];
@@ -96,7 +92,7 @@ const text = (content: unknown): string =>
     .map((part: { text?: unknown }) => (typeof part?.text === "string" ? part.text : ""))
     .join(" ");
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-const DELEGATION_TOOLS = new Set(["delegate", "delegate_all", "delegate_chain", "delegate_tournament"]);
+const DELEGATION_TOOLS = new Set(["delegate", "delegate_all", "delegate_tournament"]);
 
 /**
  * The request began in a Git working copy that could not be snapshotted (request-snapshot.ts). Said because nothing
@@ -105,7 +101,7 @@ const DELEGATION_TOOLS = new Set(["delegate", "delegate_all", "delegate_chain", 
  */
 export const SNAPSHOT_FAILED_FLAG =
   "the working copy could not be snapshotted when the request began: reviews compared with the last commit, and " +
-  "a Standard sign-off did not follow the delivered change";
+  "the verify review did not follow the delivered change";
 
 /**
  * The health of one request from its session entries (those after the request began, then the ones its settle is
@@ -129,7 +125,7 @@ export function requestHealth(
     delegations: 0,
     costUsd: 0,
     costIncomplete: false,
-    reviews: { cold: 0, signoff: signoffs, refused: 0, unavailable: 0, coldBlockers: 0 },
+    reviews: { signoff: signoffs, refused: 0 },
     outcome: "none",
     sentOn: 0,
     verifyNudges: 0,
@@ -163,47 +159,29 @@ export function requestHealth(
       // Calls inside a tool are in that tool's result usage; only those outside any tool are added here.
       if (data.kind === "call" && data.toolCallId === undefined) {
         health.daddyCalls++;
-        if (data.purpose === "cold-review") health.reviews.cold++;
         add(data.usageUnavailable ? undefined : cost(data.usage));
       }
     } else if (entry?.type === "custom" && entry.customType === MODEL_SILENCE_ENTRY) {
       health.silenceStops = (health.silenceStops ?? 0) + 1;
-    } else if (entry?.type === "custom" && entry.customType === REVIEW_UNAVAILABLE_ENTRY) {
-      health.reviews.unavailable++;
-    } else if (entry?.type === "custom" && entry.customType === ACCEPTANCE_ENTRY) {
-      const data = entry.data ?? {};
-      const number = (value: unknown) => (typeof value === "number" && value >= 0 ? value : 0);
-      health.tests = {
-        ran: data.ran === true,
-        passed: number(data.passed),
-        failed: number(data.failed),
-        skipped: number(data.skipped),
-      };
     } else if (entry?.type === "custom" && entry.customType === FINAL_REVIEW_PASSED_ENTRY) {
       health.outcome = "passed";
     } else if (entry?.type === "custom_message") {
       if (entry.customType === FINAL_REVIEW_BLOCKED_MESSAGE) health.outcome = "blocked";
       else if (entry.customType === FINAL_REVIEW_UNCONFIRMED_MESSAGE) health.outcome = "unconfirmed";
-      else if (entry.customType === COLD_REVIEW_BLOCKERS_MESSAGE) health.reviews.coldBlockers++;
       else if (entry.customType === PLAN_NOT_STARTED) health.sentOn++;
       else if (entry.customType === VERIFY_NUDGE) health.verifyNudges++;
     }
   }
   if (!costKnown) health.costIncomplete = true;
   const flags = health.flags;
-  if (health.reviews.unavailable)
-    flags.push(`${plural(health.reviews.unavailable, "review")} could not finish and ran no check`);
   if (health.outcome === "blocked") flags.push("the delivery settled BLOCKED");
-  if (health.outcome === "unconfirmed") flags.push("the sign-off review could not confirm everything");
+  if (health.outcome === "unconfirmed") flags.push("the verify review could not confirm everything");
   if (health.reviews.refused >= REFUSALS_FLAGGED)
     flags.push(`${plural(health.reviews.refused, "call")} refused by Daddy's limits`);
   if (health.sentOn) flags.push("the request was sent on after only announcing a plan");
   if (health.verifyNudges >= VERIFY_NUDGES_FLAGGED) flags.push(`${health.verifyNudges} reminders to verify the work`);
   if (health.toolErrors >= TOOL_ERRORS_FLAGGED) flags.push(`${health.toolErrors} tool calls failed`);
-  if (health.tests && !health.tests.ran) flags.push("the acceptance tests were not run");
-  if (health.tests?.failed) flags.push(`${plural(health.tests.failed, "acceptance test")} failing`);
-  if (contract && "notMet" in contract && contract.notMet)
-    flags.push(`${plural(contract.notMet, "contract line")} not met`);
+  if (contract?.notMet) flags.push(`${plural(contract.notMet, "contract line")} not met`);
   if (snapshotFailed) flags.push(SNAPSHOT_FAILED_FLAG);
   if (health.silenceStops)
     flags.push(`Daddy stopped ${plural(health.silenceStops, "model call")} that sent nothing for the limit`);
@@ -220,10 +198,8 @@ export function healthLine(health: RequestHealth): string {
   const calls =
     plural(health.modelCalls, "model call") + (health.daddyCalls ? ` (+${health.daddyCalls} by Daddy)` : "");
   const reviews = [
-    health.reviews.signoff ? plural(health.reviews.signoff, "sign-off") : "",
-    health.reviews.cold ? plural(health.reviews.cold, "automatic review") : "",
+    health.reviews.signoff ? plural(health.reviews.signoff, "verify review") : "",
     health.reviews.refused ? `${health.reviews.refused} refused` : "",
-    health.reviews.unavailable ? `${health.reviews.unavailable} unavailable` : "",
   ].filter(Boolean);
   const outcome =
     health.outcome === "passed"
@@ -237,11 +213,9 @@ export function healthLine(health: RequestHealth): string {
   const contract = health.contract;
   const terms = !contract
     ? []
-    : !("met" in contract)
-      ? ["contract: none"]
-      : contract.judged
-        ? [`contract ${contract.met}/${contract.lines} met`]
-        : [`contract: ${plural(contract.lines, "line")}, not judged`];
+    : contract.judged
+      ? [`contract ${contract.met}/${contract.lines} met`]
+      : [`contract: ${plural(contract.lines, "line")}, not judged`];
   return [
     calls,
     `${seconds} s`,
@@ -249,13 +223,6 @@ export function healthLine(health: RequestHealth): string {
     ...(health.delegations ? [plural(health.delegations, "delegation")] : []),
     `reviews: ${reviews.length ? reviews.join(", ") : "none"}`,
     ...terms,
-    ...(health.tests
-      ? [
-          health.tests.ran
-            ? `tests ${health.tests.passed}/${health.tests.passed + health.tests.failed} passed`
-            : "tests: not run",
-        ]
-      : []),
     ...end,
   ].join(" · ");
 }

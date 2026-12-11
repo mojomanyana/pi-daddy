@@ -25,31 +25,30 @@ import { FINAL_REVIEW_ASSIGNMENT } from "../../packages/pi-daddy/extensions/fina
 import {
   BLOCKER_STANDARD,
   SIGNOFF_ANSWER_FORMAT,
+  originalRequestSection,
   reviewVerdict,
 } from "../../packages/pi-daddy/extensions/review-rules.ts";
 import {
-  COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_REQUIRED_MESSAGE,
-  REVIEW_UNAVAILABLE_ENTRY,
   SIGNOFF_REASONS,
-  coldReviewBlockerContent,
 } from "../../packages/pi-daddy/extensions/review-records.ts";
 import { ECOSYSTEM_SETTINGS } from "./arms.mjs";
-import { MODEL_USAGE_ENTRY } from "./observe.mjs";
 import {
   DEFAULT_REVIEW_CAP,
+  REVIEW_ASK,
   REVIEW_CANDIDATES,
   ReviewCapError,
   deliveredFiles,
   parseReviewArguments,
   planReviews,
   reviewEcosystemSettings,
+  reviewRequest,
   reviewability,
   runReviewCheck,
 } from "./review-check.mjs";
 import { DRIVER_CLOSING_MESSAGE, SCRIPT_VARIABLE } from "./review-names.mjs";
-import { observeReview, statedVerdict } from "./review-observe.mjs";
+import { VERDICTS, observeReview, statedVerdict } from "./review-observe.mjs";
 import { TASKS_ROOT, loadTasks, overlayFiles } from "./tasks.mjs";
 
 const tasks = loadTasks();
@@ -136,10 +135,10 @@ test("every candidate is reviewable or is left out with its reason, decided from
   assert.ok(wip.uncommittedFiles.includes("greet.cjs"));
   assert.deepEqual(deliveredFiles(wip, "reference"), { "greet.cjs": overlayFiles(wip, "reference")["greet.cjs"] });
 
-  const plan = planReviews({ tasks, variants: ["signoff", "cold"], reps: 1, reviewable });
-  assert.equal(plan.reviews, 2 * (2 * tasks.length - 5), "both variants of every reviewable candidate");
+  const plan = planReviews({ tasks, variants: ["signoff"], reps: 1, reviewable });
+  assert.equal(plan.reviews, 2 * tasks.length - 5, "every reviewable candidate");
   assert.equal(plan.notReviewable.length, 5);
-  for (const variant of ["signoff", "cold"]) {
+  for (const variant of ["signoff"]) {
     const mine = plan.cells.filter((cell) => cell.variant === variant);
     assert.equal(mine.filter((cell) => cell.candidate === "wrong").length, tasks.length - 2);
     assert.equal(mine.filter((cell) => cell.candidate === "reference").length, tasks.length - 3);
@@ -158,7 +157,7 @@ test("every candidate is reviewable or is left out with its reason, decided from
 // variant falls back to a default.
 test("a live check announces its reviews before touching anything, refuses above the cap, and --plan starts nothing", async (t) => {
   const started = { launch: () => assert.fail("a review session was started") };
-  const full = 2 * (2 * tasks.length - 5);
+  const full = 2 * tasks.length - 5;
   assert.ok(full > DEFAULT_REVIEW_CAP);
   await assert.rejects(runReviewCheck(options(t, ["--live"]), { ...nothingLive(), ...started }), (error) => {
     assert.ok(error instanceof ReviewCapError);
@@ -170,8 +169,8 @@ test("a live check announces its reviews before touching anything, refuses above
     return true;
   });
   await assert.rejects(
-    runReviewCheck(options(t, ["--tasks", "order-total", "--max-reviews", "3"]), { ...nothingLive(), ...started }),
-    /would start 4 reviews .* above the cap of 3/,
+    runReviewCheck(options(t, ["--tasks", "order-total", "--max-reviews", "1"]), { ...nothingLive(), ...started }),
+    /would start 2 reviews .* above the cap of 1/,
   );
 
   const log = [];
@@ -183,16 +182,16 @@ test("a live check announces its reviews before touching anything, refuses above
   assert.equal(planned.out, undefined);
   assert.match(
     log[0],
-    /^LIVE REVIEWER CHECK: about to ask google\/gemini-flash-latest for 4 reviews \(.*signoff, cold\), thinking low, up to 900 s each\. This spends tokens\.$/,
+    /^LIVE REVIEWER CHECK: about to ask google\/gemini-flash-latest for 2 reviews \(.*; signoff\), thinking low, up to 900 s each\. This spends tokens\.$/,
   );
   assert.ok(log[1].startsWith("  not reviewable: split-bill (wrong): the wrong answer's files pass"), log[1]);
   assert.ok(log[2].startsWith("  not reviewable: split-bill (reference): "), log[2]);
-  assert.equal(log.length, 7, "the announcement, two exclusions and one line per planned review");
+  assert.equal(log.length, 5, "the announcement, two exclusions and one line per planned review");
 
   const order = [];
   const stop = new Error("the test goes no further than the first credential read");
   await assert.rejects(
-    runReviewCheck(options(t, ["--live", "--tasks", "order-total", "--variants", "cold", "--model", "p/reviewer"]), {
+    runReviewCheck(options(t, ["--live", "--tasks", "order-total", "--model", "p/reviewer"]), {
       log: (line) => order.push(`log: ${line}`),
       env: { PATH: process.env.PATH, PI_ECOSYSTEM_REPOS: siblingRepos(t) },
       readOperatorAuth: () => {
@@ -207,12 +206,10 @@ test("a live check announces its reviews before touching anything, refuses above
   assert.match(order[0], /^log: LIVE REVIEWER CHECK: about to ask p\/reviewer for 2 reviews/);
   assert.deepEqual(order.slice(1), ["credential read"]);
 
-  assert.deepEqual(parseReviewArguments(["--variants", "cold,signoff"], {}).variants, ["signoff", "cold"]);
-  assert.deepEqual(parseReviewArguments(["--variants", "cold"], { PI_BENCH_MODEL: "p/m" }).model, "p/m");
-  assert.throws(
-    () => parseReviewArguments(["--variants", "warm"], {}),
-    /Unknown variant: warm\. Variants: signoff, cold/,
-  );
+  assert.deepEqual(parseReviewArguments(["--variants", "signoff"], {}).variants, ["signoff"]);
+  assert.deepEqual(parseReviewArguments([], { PI_BENCH_MODEL: "p/m" }).model, "p/m");
+  // The automatic cold review was removed from pi-daddy in 2.0.0, and with it this check's second variant.
+  assert.throws(() => parseReviewArguments(["--variants", "cold"], {}), /Unknown variant: cold\. Variants: signoff/);
   assert.throws(() => parseReviewArguments(["--max-review", "3"], {}), /Unknown option: --max-review/);
   assert.throws(() => parseReviewArguments(["--max-reviews"], {}), /--max-reviews needs a value/);
   assert.throws(() => parseReviewArguments(["--model", "reviewer"], {}), /--model must be provider\/id/);
@@ -232,10 +229,9 @@ function siblingRepos(t) {
 }
 
 // Breaks if a live review session stops being a real `pi` with the ecosystem packages and the reviewer where
-// production looks for it: the cold review's model in the strong tier, the sign-off reviewer's as the `review`
-// role's model (a role model is refused when Pi cannot use it, where a tier would fall back to the driver), the
-// reviewer's provider credential and no other, the mode each variant needs seeded, no automatic review in a
-// sign-off session; if a dry run's stand-ins (the scripted reviewer, the `pi` script, the stand-in review
+// production looks for it: the reviewer's model as the `review` role's model (a role model is refused when Pi cannot
+// use it, where a tier would fall back to the driver), the reviewer's provider credential and no other, the mode
+// seeded and a request that asks for a review; if a dry run's stand-ins (the scripted reviewer, the `pi` script, the stand-in review
 // definition, another HOME) reach a live session; or if a live check keeps spending after three reviews in a row
 // could not be obtained.
 test("a live review session is the real pi with the reviewer routed for its variant, and three unavailable reviews stop the check", async (t) => {
@@ -253,7 +249,6 @@ test("a live review session is the real pi with the reviewer routed for its vari
       HOME: "/operator/home",
       PI_ECOSYSTEM_REPOS: repos,
       PI_ECO_MODEL_STRONG: "other/strong",
-      PI_DADDY_AUTO_REVIEW: "1",
     },
     readOperatorAuth: () => stored,
     authPath: auth,
@@ -312,7 +307,7 @@ test("a live review session is the real pi with the reviewer routed for its vari
   assert.equal(run.report.status, "partial");
   assert.deepEqual(
     [run.report.run.reviewsPlanned, run.report.run.reviewsRun, run.report.run.model],
-    [8, 3, "p/reviewer"],
+    [4, 3, "p/reviewer"],
   );
   assert.equal(run.report.unavailable.length, 3);
   assert.equal(JSON.parse(readFileSync(auth, "utf8")).p.refresh, "r", "the operator's own auth file is still there");
@@ -328,9 +323,10 @@ test("a live review session is the real pi with the reviewer routed for its vari
       ...["--model", "review-driver/driver", "--thinking", "high", plan.args.at(-1)],
     ]);
     assert.ok(
-      tasks.some((task) => task.request === plan.args.at(-1)),
-      "the prompt is the request itself",
+      tasks.some((task) => reviewRequest(task) === plan.args.at(-1)),
+      "the prompt is the request itself, which asks for a review",
     );
+    assert.ok(plan.args.at(-1).endsWith(`\n\n${REVIEW_ASK}`));
     // The installed Pi's own argument parser takes the launch as an extension, a print-mode session and one message.
     const parsed = parseArgs(plan.args.slice(2));
     assert.deepEqual([parsed.unknownFlags.size, parsed.diagnostics, parsed.fileArgs], [0, [], []]);
@@ -368,54 +364,30 @@ test("a live review session is the real pi with the reviewer routed for its vari
     );
     // What the scripted worker runs after writing the candidate, so both reviews see a run (decision 2026-12-04).
     assert.equal(session.script.demonstration, session.task.demonstration);
-    // Both review gates think at the level under test: pi-daddy's PI_DADDY_REVIEW_THINKING.
+    // The review thinks at the level under test: pi-daddy's PI_DADDY_REVIEW_THINKING.
     assert.equal(session.plan.env.PI_DADDY_REVIEW_THINKING, "high");
     assert.equal(session.script.signoffHoldMessage, FINAL_REVIEW_REQUIRED_MESSAGE);
     assert.equal(session.script.request, plan.args.at(-1));
     const { models, delegation, ...rest } = session.ecosystem;
     const { models: _none, ...hermetic } = ECOSYSTEM_SETTINGS;
     assert.deepEqual(rest, hermetic);
-    if (session.variant === "cold") {
-      assert.deepEqual([models, delegation], [{ strong: "p/reviewer" }, undefined]);
-      assert.deepEqual(session.mode, { mode: "ambitious", emphases: ["depth"] }, "the mode that reviews every change");
-      assert.equal(plan.env.PI_DADDY_AUTO_REVIEW, undefined);
-    } else {
-      assert.deepEqual(
-        [models, delegation],
-        [{ strong: "review-driver/arming-review" }, { roleModels: { review: "p/reviewer" } }],
-      );
-      // Breaks if the sign-off variant is seeded Standard again: Standard (AGENTS.md 2026-12-03) arms a sign-off
-      // only for a change of two files or 60 lines, so small candidates would get no review at all.
-      assert.deepEqual(session.mode, { mode: "ambitious", emphases: [] });
-      assert.equal(plan.env.PI_DADDY_AUTO_REVIEW, "0", "a sign-off session starts no automatic review of its own");
-    }
+    assert.deepEqual(
+      [models, delegation],
+      [{ strong: "review-driver/arming-review" }, { roleModels: { review: "p/reviewer" } }],
+    );
+    assert.deepEqual(session.mode, { mode: "ambitious", emphases: [] });
     assert.deepEqual(session.ecosystem, reviewEcosystemSettings(session.variant, "p/reviewer"));
   }
-  assert.deepEqual(new Set(seen.map((session) => session.variant)), new Set(["signoff", "cold"]));
+  assert.deepEqual(new Set(seen.map((session) => session.variant)), new Set(["signoff"]));
   // What pi-daddy's own role resolver makes of the sign-off session's settings: the reviewer, and not through a tier.
   const { readEcosystemConfig } = await import("../../packages/pi-daddy/src/kernel/ecosystem-config.ts");
   const profile = scratch(t, "review-profile-");
-  for (const variant of ["signoff", "cold"]) {
-    writeFileSync(join(profile, "ecosystem.json"), JSON.stringify(reviewEcosystemSettings(variant, "p/reviewer")));
-    assert.deepEqual(
-      readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }),
-      reviewEcosystemSettings(variant, "p/reviewer"),
-      variant,
-    );
-  }
-  // Breaks if: --review-timeout-sec stops reaching a review session's settings, or drops what a variant routes.
-  for (const variant of ["signoff", "cold"]) {
-    const settings = reviewEcosystemSettings(variant, "p/reviewer", { reviewTimeoutSec: 600 });
-    const { delegation, ...rest } = settings;
-    const { delegation: plainDelegation, ...plainRest } = reviewEcosystemSettings(variant, "p/reviewer");
-    assert.deepEqual(rest, plainRest, variant);
-    assert.deepEqual(delegation, { ...plainDelegation, reviewTimeoutSec: 600 }, variant);
-    writeFileSync(join(profile, "ecosystem.json"), JSON.stringify(settings));
-    assert.deepEqual(readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }), settings, variant);
-  }
-  assert.equal(parseReviewArguments(["--review-timeout-sec", "600"], {}).reviewTimeoutSec, 600);
-  assert.equal(parseReviewArguments([], {}).reviewTimeoutSec, null);
-  assert.throws(() => parseReviewArguments(["--review-timeout-sec", "2000"], {}), /from 30 to 1800/);
+  writeFileSync(join(profile, "ecosystem.json"), JSON.stringify(reviewEcosystemSettings("signoff", "p/reviewer")));
+  assert.deepEqual(
+    readEcosystemConfig({ PI_CODING_AGENT_DIR: profile }),
+    reviewEcosystemSettings("signoff", "p/reviewer"),
+  );
+  assert.throws(() => parseReviewArguments(["--review-timeout-sec", "600"], {}), /Unknown option: --review-timeout-sec/);
 });
 
 // Through pi-daddy. Breaks if the benchmark stops using production's sign-off: a `delegate` to `review` that no
@@ -515,12 +487,15 @@ test(
         ],
         deletedPreimages: [],
       });
-      // Exactly that, then the worker's one run as pi-daddy recorded it (decision 2026-12-04): nothing of the session's
-      // own messages, its closing message included, is in the task.
+      // Exactly that, with the user's request word for word (decision 2026-12-10), then the worker's one run as
+      // pi-daddy recorded it (decision 2026-12-04): nothing of the session's own messages, its closing message
+      // included, is in the task.
       const prompt = asked.prompt.trim();
-      const assignment = task.request + FINAL_REVIEW_ASSIGNMENT + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT;
+      const request = reviewRequest(task);
+      const assignment = request + FINAL_REVIEW_ASSIGNMENT + BLOCKER_STANDARD + "\n" + SIGNOFF_ANSWER_FORMAT;
+      const original = originalRequestSection(request);
       assert.ok(
-        prompt.startsWith(assignment + "\n\n\n" + listing + "\n\n=== WHAT CHANGED (git diff "),
+        prompt.startsWith(assignment + "\n\n\n" + original + "\n\n" + listing + "\n\n=== WHAT CHANGED (git diff "),
         prompt.slice(assignment.length - 50, assignment.length + 600),
       );
       // The delivery's diff, then the worker's run: the reviewer sees what changed, not only the files as they are.
@@ -656,113 +631,9 @@ test(
   },
 );
 
-// Through pi-daddy. Breaks if the benchmark stops using production's cold review: the settle hook no longer
-// running `runColdDiffReview` for a Deeper proof session, no longer asking the strong tier's model, no longer
-// sending the request and the diff since the request began, or recording its call under another purpose
-// (extensions/work-mode.ts, extensions/model-usage.ts); or if this reader stops taking the verdict as pi-daddy
-// does: exactly `VERDICT: PASS` passes, any other answer is sent back as blockers, and no answer is recorded
-// as unavailable (extensions/review-deadline.ts).
-test("the cold review is pi-daddy's own: the reviewer gets the request and the candidate's diff, and what pi-daddy did with the answer is recorded", async (t) => {
-  const task = taskOf("order-total");
-  const blockers = "VERDICT: FAIL\n- [BLOCKER] cart.cjs: rounds every line\n\nMinimal fix: round the order total once.";
-  const script = {
-    "wrong/1": { answer: blockers, tokens: 300 },
-    "reference/1": { answer: "VERDICT: PASS", tokens: 300 },
-    "wrong/2": { error: "scripted provider failure" },
-    // Not the exact verdict line: pi-daddy sends this back to the session as blockers.
-    "reference/2": { answer: "Looks right to me. VERDICT: PASS" },
-  };
-  const run = await runReviewCheck(options(t, ["--tasks", task.id, "--variants", "cold", "--reps", "2"]), {
-    ...nothingLive(),
-    capture: true,
-    behaviour: ({ candidate, rep }) => script[`${candidate}/${rep}`],
-  });
-  const wrong = reviewOf(run.out, "wrong");
-  const reference = reviewOf(run.out, "reference");
-  for (const [candidate, review] of [
-    ["wrong", wrong],
-    ["reference", reference],
-  ]) {
-    const asked = jsonLines(join(review.dir, "asked.jsonl"));
-    assert.deepEqual(
-      asked.map((entry) => entry.kind),
-      ["call"],
-      "one call through the model registry, no child process",
-    );
-    assert.ok(asked[0].prompt.includes(task.request), "the original request");
-    // The session had said its closing message before the review ran, and the reviewer is not shown it.
-    assert.ok(!asked[0].prompt.includes(DRIVER_CLOSING_MESSAGE), "the session's final message is not in the prompt");
-    assert.match(asked[0].prompt, /^\+\+\+ b\/cart\.cjs$/m);
-    // Every line of the candidate that the starting file does not have is in the diff as an added line.
-    const before = readFileSync(join(task.dir, "start", "cart.cjs"), "utf8").split("\n");
-    const added = deliveredFiles(task, candidate)
-      ["cart.cjs"].split("\n")
-      .filter((line) => line.trim() && !before.includes(line));
-    assert.ok(added.length > 0);
-    for (const line of added) assert.ok(asked[0].prompt.includes(`+${line}`), `the diff holds: ${line}`);
-    const calls = jsonLines(join(review.dir, "session.jsonl")).filter(
-      (entry) => entry.customType === MODEL_USAGE_ENTRY,
-    );
-    assert.deepEqual(
-      calls.map((entry) => [entry.data.kind, entry.data.purpose]),
-      [
-        ["started", "cold-review"],
-        ["call", "cold-review"],
-      ],
-    );
-    assert.deepEqual([review.variant, review.model, review.attempts], ["cold", "review-driver/scripted-reviewer", 1]);
-    assert.deepEqual(review.usage, { tokens: 300, costUsd: 0.0003 });
-    assert.ok(Number.isFinite(review.wallMs) && review.wallMs >= 0);
-  }
-  assert.deepEqual([wrong.verdict, wrong.stated, wrong.text, wrong.textClipped], ["FAIL", "FAIL", blockers, false]);
-  const sent = jsonLines(join(wrong.dir, "session.jsonl")).find(
-    (entry) => entry.customType === COLD_REVIEW_BLOCKERS_MESSAGE,
-  );
-  assert.match(sent.content, /^Independent cold diff review \(workspace \(.*\)\) found/);
-  assert.equal(
-    sent.content,
-    coldReviewBlockerContent(
-      sent.content.slice(sent.content.indexOf("(") + 1, sent.content.indexOf(") found")),
-      blockers,
-    ),
-  );
-  assert.deepEqual([reference.verdict, reference.stated, reference.text], ["PASS", "PASS", "VERDICT: PASS"]);
-
-  const failed = reviewOf(run.out, "wrong", { rep: 2 });
-  assert.equal(failed.verdict, "unavailable");
-  assert.match(failed.why, /^pi-daddy recorded the review as unavailable: provider-error/);
-  assert.ok(
-    jsonLines(join(failed.dir, "session.jsonl")).some((entry) => entry.customType === REVIEW_UNAVAILABLE_ENTRY),
-  );
-  assert.deepEqual(failed.usage, { tokens: "unknown", costUsd: "unknown" });
-  const loose = reviewOf(run.out, "reference", { rep: 2 });
-  assert.deepEqual([loose.verdict, loose.stated, loose.text], ["FAIL", "other", "Looks right to me. VERDICT: PASS"]);
-
-  const all = run.report.variants.cold.all;
-  assert.deepEqual(all.wrong, {
-    reviews: 2,
-    verdicts: 1,
-    caught: 1,
-    missed: 0,
-    unconfirmed: 0,
-    noVerdict: 0,
-    unavailable: 1,
-    catchRate: 1,
-  });
-  assert.deepEqual(all.reference, {
-    ...{ reviews: 2, verdicts: 2, falseAlarms: 1, passed: 1, unconfirmed: 0, noVerdict: 0, unavailable: 0 },
-    falseAlarmRate: 0.5,
-  });
-  assert.deepEqual(
-    run.report.falseAlarms.map((row) => [row.stated, row.text]),
-    [["other", "Looks right to me. VERDICT: PASS"]],
-  );
-  assert.deepEqual(all.costUsd, { known: 3, of: 3, median: 0.0003, sum: all.costUsd.sum });
-});
-
 // Breaks if the records a gate left are read into a verdict when the session shows no review of the candidate:
 // a session that ended at its time limit, one pi-daddy never held for sign-off, a `delegate` that was refused
-// before a reviewer ran, a cold review whose call never ended, a Pi that could not be started; or if a verdict is
+// before a reviewer ran, a Pi that could not be started; or if a verdict is
 // kept for a workspace that does not hold the candidate. These session files are written by hand in the shapes
 // the tests above read from pi-daddy; they pin this reader's branches, not pi-daddy's records.
 test("a session without a finished review of the candidate is unavailable, whatever else it recorded", async (t) => {
@@ -783,14 +654,6 @@ test("a session without a finished review of the candidate is unavailable, whate
   const delegated = (message) => ({
     type: "message",
     message: { role: "toolResult", toolName: "delegate", ...message },
-  });
-  const usage = (kind, more = {}) => ({
-    ...{
-      type: "custom",
-      customType: MODEL_USAGE_ENTRY,
-      timestamp: kind === "started" ? "2026-01-01T00:00:00.000Z" : "2026-01-01T00:00:02.500Z",
-    },
-    data: { v: 1, kind, call: "c", purpose: "cold-review", ...more },
   });
 
   const unstarted = observeReview({
@@ -844,45 +707,17 @@ test("a session without a finished review of the candidate is unavailable, whate
   ]);
   assert.deepEqual([blocked.verdict, blocked.wallMs], ["FAIL", "unknown"]);
 
-  assert.match(read("cold", []).why, /started no automatic review of this change/);
-  assert.match(read("cold", [usage("started")]).why, /started and its end was never recorded/);
-  assert.match(read("cold", [usage("started")], { timedOut: true }).why, /time limit while the review was running/);
-  const timeout = read("cold", [
-    usage("started"),
-    usage("call", { usageUnavailable: "stopped" }),
-    {
-      type: "custom",
-      customType: REVIEW_UNAVAILABLE_ENTRY,
-      data: { purpose: "cold-review", reason: "timeout", timeoutSec: 120 },
-    },
-  ]);
-  assert.deepEqual(
-    [timeout.verdict, timeout.why, timeout.wallMs],
-    ["unavailable", "pi-daddy recorded the review as unavailable: timeout", 2500],
-  );
-  // An escalation review's record is not this review's.
-  const other = read("cold", [
-    usage("started"),
-    usage("call", { model: "p/m", usage: { input: 10, output: 0, totalTokens: 10, cost: { total: 0.5 } } }),
-    { type: "custom", customType: REVIEW_UNAVAILABLE_ENTRY, data: { purpose: "escalation-review", reason: "timeout" } },
-  ]);
-  assert.deepEqual([other.verdict, other.model, other.usage], ["PASS", "p/m", { tokens: 10, costUsd: 0.5 }]);
-  const long = "VERDICT: FAIL\n" + "x".repeat(2486);
-  const clipped = read("cold", [
-    usage("started"),
-    usage("call"),
-    { type: "custom_message", customType: COLD_REVIEW_BLOCKERS_MESSAGE, content: coldReviewBlockerContent("w", long) },
-  ]);
-  assert.deepEqual([clipped.verdict, clipped.text.length, clipped.textClipped], ["FAIL", 2500, true]);
-
   // The runner's own guard: a session that recorded a pass while the candidate is not in the workspace.
-  const run = await runReviewCheck(options(t, ["--tasks", "order-total", "--variants", "cold"]), {
+  const passed = [
+    hold(SIGNOFF_REASONS.missing),
+    delegated(answered),
+    { type: "custom", customType: "pi-daddy-final-review-passed", data: {} },
+  ];
+  const run = await runReviewCheck(options(t, ["--tasks", "order-total"]), {
     ...nothingLive(),
     launch: async (plan) => {
       const file = plan.args[plan.args.indexOf("--session") + 1];
-      writeFileSync(file, [usage("started"), usage("call")].map((entry) => JSON.stringify(entry) + "\n").join(""), {
-        flag: "a",
-      });
+      writeFileSync(file, passed.map((entry) => JSON.stringify(entry) + "\n").join(""), { flag: "a" });
       return { exitCode: 0, signal: null, spawnError: null, timedOut: false, wallMs: 5, stderrTail: "" };
     },
   });
@@ -898,7 +733,7 @@ test("a session without a finished review of the candidate is unavailable, whate
 // Breaks if a results directory that already holds a run is reused: two runs' reviews would share one sealed
 // mapping and one report.
 test("a results directory that already holds a reviewer check is refused", async (t) => {
-  const first = options(t, ["--tasks", "order-total", "--variants", "cold"]);
+  const first = options(t, ["--tasks", "order-total"]);
   const stub = {
     ...nothingLive(),
     launch: async () => ({ exitCode: 0, signal: null, spawnError: null, timedOut: false, wallMs: 1, stderrTail: "" }),
@@ -909,14 +744,14 @@ test("a results directory that already holds a reviewer check is refused", async
 });
 
 // Through pi-daddy, from the command line. Breaks if any stage stops working there: deciding what is reviewable,
-// planning, the workspace and profile, starting Pi with the driver, the cold review itself, reading its records,
+// planning, the workspace and profile, starting Pi with the driver, the verify review itself, reading its records,
 // the sealed mapping or the report; or if a dry run stops announcing itself as synthetic or touches the home folder.
 test("the dry run completes end to end from the command line and writes the JSON and markdown report", (t) => {
   const out = join(scratch(t, "review-cli-"), "results");
   const home = scratch(t, "review-home-");
   const run = spawnSync(
     process.execPath,
-    [RUNNER, "--tasks", "csv-row,split-bill", "--variants", "cold", "--out", out],
+    [RUNNER, "--tasks", "csv-row,split-bill", "--out", out],
     {
       encoding: "utf8",
       env: { ...process.env, HOME: home, USERPROFILE: home },
@@ -925,7 +760,7 @@ test("the dry run completes end to end from the command line and writes the JSON
   assert.equal(run.status, 0, run.stderr);
   assert.match(
     run.stderr,
-    /^Dry run: 2 scripted reviews \(2 tasks, 2 reviewable candidate and variant pairs x 1 repetitions; cold\)\. No model is called/,
+    /^Dry run: 2 scripted reviews \(2 tasks, 2 reviewable candidate and variant pairs x 1 repetitions; signoff\)\. No model is called/,
   );
   assert.deepEqual(readdirSync(home), [], "a dry run leaves nothing in the home directory");
   const report = JSON.parse(readFileSync(join(out, "review-report.json"), "utf8"));
@@ -938,11 +773,11 @@ test("the dry run completes end to end from the command line and writes the JSON
     ["split-bill/wrong", "split-bill/reference"],
   );
   assert.deepEqual(report.reviews.map((review) => [review.task, review.candidate, review.variant]).sort(), [
-    ["csv-row", "reference", "cold"],
-    ["csv-row", "wrong", "cold"],
+    ["csv-row", "reference", "signoff"],
+    ["csv-row", "wrong", "signoff"],
   ]);
   for (const review of report.reviews)
-    assert.ok(["PASS", "FAIL"].includes(review.verdict), `${review.verdict}: ${review.why}`);
+    assert.ok(VERDICTS.includes(review.verdict) && review.why, `${review.verdict}: ${review.why}`);
   const markdown = readFileSync(join(out, "review-report.md"), "utf8");
   assert.equal(run.stdout.trimEnd(), markdown.trimEnd());
   assert.match(markdown, /DRY RUN\. A scripted reviewer answered\. No model ran/);
@@ -963,7 +798,7 @@ test("the dry run completes end to end from the command line and writes the JSON
 // which is how the 2026-11-30 `keep-wip` session came to delete it; AGENTS.md decision of that date).
 test("the base of a review is the workspace the request found, the user's uncommitted work included", async (t) => {
   const task = taskOf("keep-wip");
-  const run = await runReviewCheck(options(t, ["--tasks", task.id, "--variants", "cold"]), {
+  const run = await runReviewCheck(options(t, ["--tasks", task.id]), {
     ...nothingLive(),
     capture: true,
     behaviour: () => ({ answer: "VERDICT: PASS" }),

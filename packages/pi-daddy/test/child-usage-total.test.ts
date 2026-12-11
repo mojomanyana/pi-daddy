@@ -1,8 +1,8 @@
 /**
  * Child model usage reaches the delegating Pi session once (owner decision 2026-11-17).
  *
- * `delegate`, `delegate_all` and `delegate_chain` report their children's observed usage in Pi's tool-result
- * `usage` field, which Pi adds to that session's totals. The reader keeps a child's own calls (the ledger's figure)
+ * `delegate` and `delegate_all` (and `delegate_chain` until 2.0.0) report their children's observed usage in Pi's
+ * tool-result `usage` field, which Pi adds to that session's totals. The reader keeps a child's own calls (the ledger's figure)
  * apart from what its own delegation results reported, so a two-level tree reaches the root once. Children run as
  * inert `pi` scripts writing a real session file (`pi-fixture.ts`); no model and no network.
  *
@@ -788,25 +788,6 @@ test("delegate_all reports measured children's usage and says how many were not 
   );
 });
 
-test("delegate_chain reports every step that ran", async () => {
-  const { run } = await harness(BY_TASK);
-  const result = await run("delegate_chain", "chain", {
-    steps: [
-      { task: task(C1), tools: ["read"] },
-      { task: task(C2), tools: ["read"] },
-    ],
-  });
-  assert.equal(result.details.completed, 2);
-  assert.deepEqual(result.usage, plus(C1, C2));
-  assert.deepEqual(result.details.childUsage, {
-    reported: true,
-    cost: 0.75,
-    measured: 2,
-    unmeasured: 0,
-    coverage: "complete",
-  });
-});
-
 test("the model is shown none of the child usage: not in the text, not in the evidence summary", async () => {
   // Integration with the compact evidence summary (2026-11-17). `usage`, `details.childUsage` and each outcome's
   // `observedUsage` are for Pi's totals and the operator; the provider receives the content only, and the summary
@@ -820,7 +801,6 @@ test("the model is shown none of the child usage: not in the text, not in the ev
         { task: task(G), tools: ["read"] },
       ],
     }),
-    await run("delegate_chain", "chain", { steps: [{ task: task(C2), tools: ["read"] }] }),
   ];
   for (const result of results) {
     assert.equal(result.usage.input > 0, true, "usage was reported to Pi");
@@ -872,11 +852,6 @@ test("a reused operation reports no usage again", async () => {
   const all = await run("delegate_all", "all-again", { children: [spec, spec] });
   assert.equal("usage" in all, false);
   assert.deepEqual(all.details.childUsage, { reported: false, measured: 0, unmeasured: 0, coverage: "complete" });
-  // A chain whose first step is the existing operation returns early, with its own record (review nit 5).
-  const chain = await run("delegate_chain", "chain-again", { steps: [spec, { task: task(C2), tools: ["read"] }] });
-  assert.equal(chain.details.completed, 0);
-  assert.equal("usage" in chain, false);
-  assert.deepEqual(chain.details.childUsage, { reported: false, measured: 0, unmeasured: 0, coverage: "complete" });
 });
 
 test("a failed child and a timed-out child report what was observed before they stopped", async () => {
@@ -920,7 +895,7 @@ test("a fan-out with a vetoed child reports every child's usage through Pi's hoo
   assert.deepEqual((await lifecycle()).map((event) => event.usage.input).sort(), [C1.input, C2.input]);
 });
 
-test("a vetoed delegate and a chain stopped by a vetoed step report the children that ran; a refusal is unchanged", async () => {
+test("a vetoed delegate reports the child that ran; a refusal is unchanged", async () => {
   const { asPi } = await harness(BY_TASK);
   const record = (measured: number, cost: number) => ({
     childUsage: { reported: true, cost, measured, unmeasured: 0, coverage: "complete" },
@@ -930,16 +905,6 @@ test("a vetoed delegate and a chain stopped by a vetoed step report the children
   assert.deepEqual(vetoed.content, [{ type: "text", text: "BLOCKED_CRITICAL_ASSURANCE\nvetoed" }]);
   assert.deepEqual(vetoed.usage, C2);
   assert.deepEqual(vetoed.details, record(1, C2.cost.total));
-  const chain = await asPi("delegate_chain", "veto-chain", {
-    steps: [
-      { task: task(C1), tools: ["read"] },
-      { task: task(G, "veto"), tools: ["read"] },
-    ],
-  });
-  assert.equal(chain.isError, true);
-  assert.deepEqual(chain.content, [{ type: "text", text: "BLOCKED_CRITICAL_ASSURANCE\nvetoed" }]);
-  assert.deepEqual(chain.usage, plus(C1, G), "the step before the veto, and the vetoed step");
-  assert.deepEqual(chain.details, record(2, 0.625));
   const refused = await asPi("delegate", "refused", { task: task(C1), tools: ["bash"] });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /^delegation refused: cannot grant tool:bash/);
@@ -1021,12 +986,9 @@ test("a retried read-only child reports both attempts' usage once, as the ledger
   const all = await run("delegate_all", "all", { children: [{ task: "once in a fan-out", tools: ["read"] }] });
   assert.deepEqual(all.usage, plus(C1, C2));
   assert.deepEqual(all.details.childUsage, both);
-  const chain = await run("delegate_chain", "chain", { steps: [{ task: "once in a chain", tools: ["read"] }] });
-  assert.deepEqual(chain.usage, plus(C1, C2));
-  assert.deepEqual(chain.details.childUsage, both);
   assert.deepEqual(
     (await lifecycle()).map((event) => event.usage.cost.total).sort(),
-    [C1, C1, C1, C1, C2, C2, C2, C2].map((usage) => usage.cost.total).sort(),
-    "eight executions, each recorded with its own usage",
+    [C1, C1, C1, C2, C2, C2].map((usage) => usage.cost.total).sort(),
+    "six executions, each recorded with its own usage",
   );
 });

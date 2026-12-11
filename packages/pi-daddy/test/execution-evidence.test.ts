@@ -713,14 +713,14 @@ test("failed, missing and unknown dimensions never become success in model-visib
   assert.doesNotMatch(providerToolOutput(result), /PRIVATE_PARTIAL_FINAL/);
 });
 
-test("a stopped chain reports only actual outcomes and keeps not-started cleanup explicit", () => {
+test("a stopped parallel call reports only actual outcomes and keeps not-started cleanup explicit", () => {
   const stopped = {
     ...outcome(),
     ok: false,
     cleanup: { state: "not-started" as const, reason: "worker not launched" },
   };
   const evidence = evidenceFromProvider({
-    content: [executionEvidenceContent("delegate_chain", [stopped], 3)],
+    content: [executionEvidenceContent("delegate_all", [stopped], 3)],
   });
   assert.equal(evidence.requested, 3);
   assert.equal(evidence.outcomes.length, 1);

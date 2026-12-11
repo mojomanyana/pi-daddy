@@ -61,6 +61,7 @@ is imported by nothing.
 ### 2026-11-28 — Final sign-off binds one independently reviewed checkout
 Use the root user's request as the lifecycle boundary, including Pi's automatic continuations. An ordinary named or advisory review activates the gate. Only the native final of a fresh, runtime-designated read-only reviewer can pass. Require the same candidate at dispatch, return and settlement, verify current-branch native file-read coverage, and surface a bounded blocked result when proof is unavailable. Preserve the operator's grants. A child receives the assigned requirements or file references through its normal governed task.
 2026-12-03: in Standard a review no longer activates the gate; a delivered change of at least two files or 60 changed lines does. Ambitious is unchanged. See "Decisions still in force".
+2026-12-11 (2.0.0): the gate is the verify review, on only when the request asks for a review, in Ambitious or with the `verify` feature; Standard otherwise has none. See "Decisions still in force".
 
 ### 2026-11-28 — Cold-start role listings use the current parent’s callable tools
 
@@ -219,7 +220,65 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-11 — 2.0.0: Standard is the guards; one review, the verify review, only when asked; the rest removed
+
+The owner went through every feature built since 2026-11-29 one by one, with what the runs measured
+(`claude/decisions-2026-12-11.md` in the project). What the runs showed: Standard as it shipped against plain Pi on
+gpt-6-luna, 261 against 257 of 296 sessions at about three times the cost; on the local Qwen model the whole gain
+came from the command limit. Standard's sign-off review fixed none of the 11 wrong deliveries it reviewed on luna and
+signed off 10, and on Qwen saved 1 session in 54. The automatic cold review failed 27 to 77 percent of correct work
+in the reviewer checks and has no save on record. The probe review is the first that fixed wrong work (5 of 12) but
+costs 1.3 to 1.8 times the wall time of a reviewed session and left 15 percent of correct work unconfirmed or
+BLOCKED. What measurably helps is small and deterministic: the command limit, the answer shape, fix-first wording.
+
+What 2.0.0 is:
+
+- **Standard** (the default): the guards (command limit, model-call silence limit, `editcheck`, `brief`, `answer`,
+  the health line, sending on an announced plan) and no review unless the user's request asks for one.
+- **The verify review**: the probe review of 1.8.7 with 1.8.8's two output rules (a probe prints everything its
+  expectation names; a probe blocks only on what it printed against the request), and fix-first wording after a
+  FAIL, built in. Runs-first was dropped: about 35 seconds more before the first review and no fewer rounds. It runs
+  for any delivered change when the user's request asks for a review (`asksForReview`), and for a change of two or
+  more files or 60 or more lines with the `verify` feature on or in Ambitious (`VerifyRule` in
+  `extensions/final-review.ts`). It judges the user's own `Done when:` lines when the request has them.
+- **The contract** (from the decision of 2026-12-05, now superseded): a `Done when:` list in the user's request is
+  recorded (`pi-daddy-contract`) and given to the verify review with one rule: an unmet line is a blocker when the
+  reviewer names the line and what shows it unmet, a requirement the lines left out still counts, and the lines
+  never make something a blocker that the definition does not. A complete review answers a `CONTRACT:` section, one
+  `N. MET|NOT MET|UNCONFIRMED` line each, and a NOT MET line is a blocker even under a PASS. The health line says
+  `contract 4/5 met`, or `contract: N lines, not judged` when no verify review ran. The worker is not asked for a list.
+- **Tools offered on request** (from the decision of 2026-12-05, now superseded): the owning parent is offered
+  `delegate_describe` and `delegate_tournament` only when asked for: named in `--tools` or `PI_DADDY_OFFER_TOOLS`,
+  the tournament also by its feature, `delegate_describe` also by `PI_DADDY_REQUIRE_DESCRIBE=1`
+  (`extensions/delegation-activation.ts`). Child sessions keep whatever their grant activates.
+- **Ambitious**: Standard with the verify review on. Its emphases, guidance, review-round tables and larger
+  delegation budget were removed; a stored selection that names emphases still reads, without them.
+- **Review rounds the model starts itself**: one at `Size: large`, none below, one at any size when the request
+  asks for a review, in both modes (the round table in `src/kernel/work-mode.ts`).
+- **Off by default, switchable**: `tournament` offers `delegate_tournament` (a dashboard setting, applied at once;
+  `PI_DADDY_OFFER_TOOLS` still offers it).
+
+Removed, with the reason: Standard's sign-off by default (above); the automatic cold review (the file
+`extensions/cold-review.ts` was removed); the features `nosignoff` (now the default), `fixfirst` (built into the
+verify review), `probes` (now `verify`), `ledger` (missed its mark; its one signal, 0 of 5 failures signed off
+against 18 of 23, is the first experiment if the verify review keeps signing off wrong work), `oracle` and
+`acceptance` (dropped 2026-12-06), `profile` (never run); the worker-written contract and its switch; the planner and
+profile model variables; `delegate_chain` (0 calls in 282 sessions where it was offered; an orchestrator definition
+that still names it has it dropped from its ceiling, `src/kernel/child-tools.ts`); the strong-model rescue escalation
+(never fired in about 1,600 sessions), its dashboard button, `escalation.auto` and its thrash trigger. A removed
+feature name in a saved list or in `PI_DADDY_FEATURES` is ignored, and the `escalation` and
+`delegation.reviewTimeoutSec` keys of `ecosystem.json` still load and are not used. The decisions these removals
+superseded are kept, unchanged, under "Superseded by 2.0.0" at the end of this file.
+
+What this does not show: whether the slim Standard keeps plain Pi's pass rate with the guards' gains, or whether
+the verify review pays for its time on wider work. The next measurement, with how many sessions its marks need
+stated before it starts: the local Qwen model, 3 repetitions, plain Pi against Standard against Standard with
+`verify` on the held-out set, and a short gpt-6-luna check; mechanism counts are read from session replays, not from
+pass counts alone.
+
 ### 2026-12-11 — The second probes run, what two weeks of runs show, and marks that measure the review itself
+
+**2026-12-11 (2.0.0):** the probe review ships as the verify review without the first hold's run-first sentence (decision at the top of this section); the marks below were not run.
 
 The gpt-6-luna run of pi-daddy 1.8.7 (72 sessions, held-out set) met one mark of three again: passed 31 against
 35, missed; 1 of 5 failed deliveries signed off against 1 of 1, met; reviewed sessions 156 s against 109 s, 1.43
@@ -229,7 +288,7 @@ were the user's words (0 of 60 before), and the next review saw the run of 39 of
 Mark 1 was decided where the switch does nothing: 3 of the probes arm's 5 failures had no review at all (small
 deliveries, the same setup in both arms), where checks passed 22 of 22 and probes 17 of 20. That is the general
 lesson of the runs since 2026-12-03. On gpt-6-luna, every run that had both, Standard as it shipped at the time
-against plain Pi: 259 against 257 of 296 sessions (87.5% and 86.8%), at about three times the cost and twice the
+against plain Pi: 261 against 257 of 296 sessions (88.2% and 86.8%), at about three times the cost and twice the
 wall time. The same `standard-checks` arm on the same held-out set passed 33, 33, 30, 31 and 35 of 36 in five runs.
 With 36 sessions an arm the 95% interval of a difference in pass rate is about ±15 points; showing a 5-point gain
 at this pass rate takes about 500 sessions an arm. Marks on pass counts of one run cannot see what the features do
@@ -306,10 +365,14 @@ Two faults of the setup, not of the model, explain most of the UNVERIFIED rounds
   one case confirms that case only.
 
 The same marks apply to the next run of `standard-probes` on this model class; the first run's result stands.
-Pinned by `test/review-probes.test.ts`, `test/final-review.test.ts` and `test-integration/pi-sdk/standard-signoff.it.ts`
-(the request reaches the review through Pi's real request path only with the switch).
+Pinned by `test/review-probes.test.ts`, `test/final-review.test.ts` and
+`test-integration/pi-sdk/standard-signoff.it.ts` (no longer under that name: `test-integration/pi-sdk/verify-review.it.ts`
+since 2.0.0, where every verify review is given the request; here the request reached the review through Pi's real
+request path only with the switch).
 
 ### 2026-12-10 — Reviews that have behaviour run before they pass it: feature `probes`, under measurement
+
+**2026-12-11 (2.0.0):** this review is now the verify review, on request; the `probes` switch was removed (decision at the top of this section).
 
 The gpt-6-luna guards run on pi-daddy 1.8.5 (36 valid pairs; see the entry of 2026-12-10 on the three faults) kept
 the review as Standard's default by the marks of 2026-12-09, and showed what it does. Every reviewed session's
@@ -415,6 +478,8 @@ Pi's footer and session cost, which today count only the session's own messages.
 
 ### 2026-12-10 — Three faults the first guards runs showed: a lost snapshot, a bypassed limit, a gap in the switch
 
+**2026-12-11 (2.0.0):** the `nosignoff` switch was removed; with verify off, no review arms anything on either path.
+
 Two runs of the held-out set on pi-daddy 1.8.4 (2026-12-09, same machine, same hours): gpt-6-luna at thinking
 medium, four repetitions, 108 sessions; the owner's local Qwen3.8 Flash at thinking high, one repetition, 27
 sessions. Arms: plain Pi, `standard-checks`, `standard-guards`.
@@ -470,52 +535,10 @@ applied, because of the lost snapshot above, and a sign-off review ran. A Standa
 now owes no sign-off on that path either (`armByReview`, `extensions/final-review.ts`). Ambitious is not touched.
 
 Pinned by `test/request-snapshot-untracked.test.ts`, `test/request-health.test.ts`,
-`test/command-limit.test.ts`, `test/standard-signoff.test.ts`,
-`test-integration/pi-sdk/standard-signoff-cli.it.ts`, `test-integration/pi-sdk/command-limit.it.ts` and the
+`test/command-limit.test.ts`, `test/standard-signoff.test.ts` (no longer under that name: `test/verify-review.test.ts` since 2.0.0),
+`test-integration/pi-sdk/standard-signoff-cli.it.ts` (no longer under that name:
+`test-integration/pi-sdk/verify-review-cli.it.ts` since 2.0.0), `test-integration/pi-sdk/command-limit.it.ts` and the
 benchmark's `run.test.mjs` and `report.test.mjs`.
-
-### 2026-12-08 — A switch to measure Standard without its sign-off, and a corpus of real review answers
-
-Two things from the same run on the owner's local model (Qwen3.8 Flash, held-out set, 36 sessions, pi-daddy 1.8.2).
-
-**The switch.** Standard passed all 27 of its sessions and plain Pi 6 of 9, yet no complete review asked for a
-change. Two of the three tasks plain Pi lost, it lost to a shell command that never returned; pi-daddy stopped
-seven such commands at its 300 second default. Over two gpt-6-luna runs the Standard arms had approved 18 of their
-23 failed deliveries. So the question is what the sign-off review adds to the features around it, and nothing could
-ask it: the review could not be switched off.
-
-Feature `nosignoff` (`extensions/features.ts`): while it is named, a delivered change in Standard owes no sign-off
-review, whatever its size (`armByDelivery`, `extensions/final-review.ts`). Nothing else changes: the command limit,
-the edit check, the brief and the answer shape stay; a review the user's own request asks for still has its round;
-Ambitious is not touched. A worker that starts its own review is refused as before, in words that do not promise a
-sign-off (`standardReviewRoundRefusal`). It is the one feature that takes a check away, so it is on only when named
-itself: `all` does not name it, in the environment or in the settings, as with `profile`. It is not a default and
-not a recommendation; it is in the dashboard's list with a note that says nothing independent checks the work.
-
-The benchmark's `standard-guards` arm sets it, switches the automatic review off as well, and is read against
-`standard-checks`. `--without-base` lets a run name an arm without its chain of base arms, which on a slow model
-was 18 of 45 sessions.
-
-Marks proposed for the owner to fix before the first run that is read for a decision (none is fixed yet): the
-sign-off stays Standard's default on a model class unless, over at least 27 paired sessions on the held-out set,
-the guards arm passes no fewer sessions than the shipped arm less one, and its median wall time is at most 0.8
-times the shipped arm's. One repetition of nine tasks decides nothing.
-
-**The corpus.** `test/review-answers.corpus.json` holds 53 real sign-off answers with how each is to be read: the
-seventeen of that run and one for each of the 36 most common shapes among 322 answers of four gpt-6-luna runs.
-`test/review-corpus.test.ts` replays them through `signoffVerdict` and `reviewSection`. Releases 1.8.1 to 1.8.3
-each changed the reader from a handful of hand-written cases, and 1.8.2 dropped two real passes; put back to the
-1.8.2 rule, 30 of the 53 entries read differently. All 322 hosted answers come to the same verdict under the
-readers of 1.8.1, 1.8.2 and 1.8.3 (202 PASS, 109 FAIL, 11 UNVERIFIED). An expectation in the corpus changes only
-with a reason written into its entry. This does not make a verdict parsed from prose sound; a structured verdict
-is the open design question.
-
-Not established: any live session with the switch on (unit and real-Pi integration tests only); what the guards
-arm scores on any model.
-
-Pinned by `test/standard-signoff.test.ts`, `test/feature-settings.test.ts`,
-`test-integration/pi-sdk/standard-signoff.it.ts`, `test/review-corpus.test.ts` and the benchmark's
-`pi-session.test.mjs`.
 
 ### 2026-12-08 — A review section that opens by saying it is empty is empty, and ends there
 
@@ -688,6 +711,8 @@ Pinned by `test/command-limit.test.ts` and, with Pi's own `bash` tool in a real 
 
 ### 2026-12-07 — The holdout run: four features become defaults, the ledger stays off
 
+**2026-12-11 (2.0.0):** `fixfirst` is no longer a switch (it is part of the verify review); the defaults are `editcheck`, `brief` and `answer`.
+
 The holdout run of 2026-12-06 (Luna at medium, 180 sessions: the holdout set's 7 complex tasks and 2 probes, 5
 arms, 4 repetitions), read against the marks fixed before it (the entry below).
 
@@ -808,6 +833,8 @@ arm with `fixfirst` passed fewer sessions than `standard`).
 
 ### 2026-12-06 — The features are settings too: the dashboard switches them, the environment still decides alone
 
+**2026-12-11 (2.0.0):** the features are `editcheck`, `brief`, `answer`, `verify` and `tournament`; `all` names all five.
+
 Asked for by the owner the day the features were built: switch them in the dashboard, and try them on by default.
 
 `extensions/features.ts` now reads a feature from three places, in this order. `PI_DADDY_FEATURES`, when the
@@ -838,6 +865,8 @@ reads it; checked in Chromium.
 Pinned by `test/feature-settings.test.ts`.
 
 ### 2026-12-06 — After a FAIL sign-off the hold says to fix the blockers first (feature `fixfirst`, off until measured)
+
+**2026-12-11 (2.0.0):** this wording is built into the verify review and the switch was removed.
 
 The quality smoke run of 2026-12-06 (Luna at medium, floor-area and order-total, five Standard arms) had four
 sessions whose sign-off review answered FAIL, each naming a concrete defect. In all four the worker changed no file
@@ -875,125 +904,6 @@ most 2 sessions that pass in `standard` and fail here; median cost at most 1.5 t
 Pinned by `test/final-review.test.ts` ("with fixfirst named, a FAIL sign-off is answered by a hold that says to
 fix the blockers first").
 
-### 2026-12-06 — A decision model reads each request and reply in shadow; nothing acts on it yet
-
-Feature `profile` in `PI_DADDY_FEATURES`, off by default and not part of `all`: it sends the request, its numbered
-sentences and each reply the worker stops on to the decision model's provider (secrets redacted as for the harvest
-classifier), so it is on only when named itself. The model is `PI_DADDY_PROFILE_MODEL`, else the classifier chosen in
-the dashboard (`harvest.classifier`); with neither, the record says `no-model` and nothing is sent.
-
-`extensions/request-profile.ts` asks, for the owning parent's requests only (questions in
-`src/products/request-profile.ts`, several per call through `askDecisions` in `src/products/decision-classifier.ts`):
-
-- as the request begins, without delaying it: what it asks for (`change`, `answer`, `review`, `plan`), its size by
-  the definitions the worker is given (`small`, `medium`, `large`), and for each numbered sentence
-  (`requirementClauses`) the probability that it is a requirement and not background;
-- at each stop (`agent_before_settle`, the first 6 of a request): what the reply is (`finished`, `partial`,
-  `question`, `announcement`) and the probability that the delivery needs an independent review.
-
-One `pi-daddy-request-profile` entry is written when the request has settled, before the health line so that line
-counts the calls (metered as `request-profile`). It sets each answer beside what the harness did at the same point:
-the worker's own `Size:` line, the edits and runs so far, and after each reply whether the harness sent it on as an
-unstarted plan (`pi-daddy-plan-not-started`), continued the request for another reason, or settled. A call that
-gave no answer is named in `unavailable`; an answer outside what was offered is recorded as none. The settle waits
-at most 8 seconds for answers still on their way; a call is given 12.
-
-Nothing reads the entry back. No rule, review, tool list or prompt changes because of it, and no hook of this
-module returns anything to Pi.
-
-What forces it: the harness makes these decisions with fixed rules over the model's own words. Whether a reply
-announced a plan is a list of patterns, added on 2026-12-04 and widened the next day;
-the size is whatever the worker states, and Luna sized split-bill small every time; which sentences of a request
-are requirements is left to whoever reads the list. A decision model may judge these better. Replacing a rule with
-a model that is wrong more often would be worse than the rule, so the model is measured against the rules first.
-
-Decided against, for now: a decision model choosing between variants of each tool, and a plan inside a plan. Both
-change what the worker sees on every call, and neither has a measurement that says where the current tools fail.
-
-Not established: everything. No decision model has been asked these questions on a live run; the question wording
-is a first draft; and agreement with the harness is not correctness, since the harness's rule may be the one that
-is wrong. The benchmark's `standard-profile` arm records it, and the report sets the answers against the task tier
-(size), the harness's action (reply), the verifier (review needed) and the worker's stated size. What would let an
-answer steer, to be fixed as pass marks once the first run shows the base rates: the reply question must agree with
-the verifier-checked outcome more often than `announcedPlanOnly` does, and "review needed" must be higher on
-deliveries the verifier failed than on ones it passed.
-
-Pinned by `test/request-profile.test.ts` and, against real Pi, `test-integration/pi-sdk/work-mode.it.ts`.
-
-### 2026-12-06 — Six quality features, each off until a live run shows its pass marks hold
-
-`PI_DADDY_FEATURES` is a comma list (`all` for these six) read by `extensions/features.ts`; nothing is on without it.
-`extensions/quality.ts` wires all six into Pi's events for the owning parent's requests, in either work mode; a child
-session that inherits the variable gets the edit check and nothing else:
-
-- `editcheck`: after a successful `edit` or `write`, the file is parsed (`extensions/edit-check.ts`: `.js`, `.cjs`,
-  `.mjs` with `node --check`, `.json` with `JSON.parse`, TypeScript by stripping types in a child process, `.py` with
-  `ast.parse`), and a syntax error is appended to that tool result. A check that cannot run says nothing.
-- `brief`: the workspace's top-level files, package scripts and git state (at most 2,000 characters), as a hidden
-  message when a session's first request begins (`extensions/workspace-brief.ts`).
-- `answer`: a system prompt section asking for one final answer shape: what changed, the command that shows each
-  thing asked and what it printed, conflicts and the choice made, what is not done.
-- `ledger`: the request cut into its own sentences, list items and semicolon parts, numbered, at most 16
-  (`requirementClauses` in `src/kernel/requirements.ts`). Nothing is interpreted and no word is dropped; a request
-  with fewer than two clauses, more than 30 sentences or more than 6,000 characters gets none. The lines are the
-  request's contract with source `request` when the user wrote no `Done when:` list, so both reviews judge them line
-  by line, with one added rule: a line that only gives background is MET. A request that changed a file is held once
-  before the reviews (`pi-daddy-requirements-check`): the worker gets the numbered lines and must name the run that
-  exercises each one, with a separate run for each condition a line joins.
-- `oracle`: one model call as the request begins (`extensions/planning-oracle.ts`), which names requirements that
-  conflict and what to watch in each line; its answer reaches the worker as a hidden message marked as advice.
-- `acceptance`: one model call as the request begins writes a test per numbered line, from the request and the
-  files it names, before any implementation exists (`extensions/acceptance-tests.ts`, text in
-  `src/kernel/acceptance.ts`). The file is frozen read-only in a private temp directory outside the workspace. At
-  the requirements check the worker is told to run it (`node "<path>"`); Daddy reads that `bash` call's result,
-  trusts it only when the file's SHA-256 is unchanged, asks at most twice more while checks fail, and records a
-  `pi-daddy-acceptance` entry. The health line reports `tests 5/6 passed` or `tests: not run` and flags both.
-
-`oracle` and `acceptance` work from the numbered lines, so naming either turns `ledger` on. Both calls use
-`PI_DADDY_PLANNER_MODEL` when set, else the strong tier, else the session's model, at high thinking, and are metered
-as `planning-oracle` and `acceptance-tests`.
-
-Rule adopted with it: Daddy executes no model-written code on its own authority. It parses the test file and
-refuses one that does not parse; the worker's own governed `bash` runs it, under the session's usual approvals.
-
-What forces it: of the 53 failed sessions in the full Luna runs of 2026-12-04 and 2026-12-05, 45 had run a command
-after their last edit and still missed a requirement the request states in words ("touches itself anywhere", "keeps
-its place", "must not be modified"); reviewers signed off 8 wrong deliveries; and the list a worker wrote for itself
-left such a clause out (decision 2026-12-05). The harness survey of 2026-12-06 (Claude Code, Codex CLI, Gemini CLI,
-SWE-agent, Aider, opencode, Amp) pointed the same way: executable checks beat a second reader, requirements must
-come from the request's own words, and feedback right after an edit is cheap.
-
-Left out on purpose: skipping a review where the acceptance tests cover every line. Whether passing tests can
-stand in for a review is exactly what the first run measures (the report sets each test run against the verifier),
-so that rule waits for it.
-
-Not established: any of it. No live session has run with these features. Sentence splitting has only been checked
-against the benchmark's own request texts. A test written blind can be wrong about an interface the request did not
-name; the worker is told to say so instead of bending the code, and whether small models do that is unmeasured.
-The requirements check adds one model turn to every request that changes a file.
-
-Pass marks, fixed before the first run (Luna at medium; the working set's 7 complex tasks and 5 probes, 3
-repetitions, so 21 complex and 15 probe sessions an arm). Changed on 2026-12-06 after the smoke run and before any
-measured run: every quality arm now includes `fixfirst` (the entry above) and is read against `standard-fix`, not
-`standard`; the numbers are as first written. `standard-checks` has at most 1 pass fewer over its 36 sessions and a
-median cost at most 15 percent higher; `standard-ledger` has at least 3 more complex passes and at most 1 fewer
-probe pass; `standard-tests` or `standard-tests-strong` passes at least 19 of the 21 complex sessions, at most 1 in
-10 of its failing acceptance checks is a wrong test when read by hand, and its median cost is at most 3 times plain
-Pi's. A feature that misses its mark stays off. One that holds is run on the holdout set at 4 repetitions before it
-becomes a default.
-
-What the smoke run already says about them (2 tasks, 1 repetition, so nothing about pass rates): every feature
-fired. Luna's own acceptance tests passed 12 of 12 on a floor-area delivery the verifier failed, so tests written
-by the session's model can be too weak to catch what it misses. Sol's tests were the only arm to pass floor-area,
-at a median of 0.149 dollars a session against 0.005 for `standard`: with Sol at high thinking the strong planner
-cannot meet the cost mark, and the run can only show what it buys.
-
-Pinned by `test/quality.test.ts`, `test/edit-check.test.ts`, `test/workspace-brief.test.ts`,
-`test/planning-oracle.test.ts`, `test/acceptance-tests.test.ts` and, against real Pi,
-`test-integration/pi-sdk/work-mode.it.ts`. The benchmark's quality arms are in `benchmarks/ambition/arms.mjs`; its
-report has a table of what each feature did per arm, and `benchmarks/ambition/failures.mjs` sorts a run's failed
-sessions by how they ended. The same day the benchmark gained ten tasks (34 in all, 14 of them complex): the
-earlier tasks are unchanged, but a tier's total from before is not comparable with one from after.
 ### 2026-12-06 — Windows Terminal is split even when the shell does not carry WT_SESSION
 
 `/dashboard split` and the automatic split at start found Windows Terminal only through `WT_SESSION`. A shell that
@@ -1037,49 +947,6 @@ The slugify reference now reads its request literally (every combining mark stri
 digits of any script kept, a cap of 50 characters) after reviewers flagged the ASCII-only reference and then a
 version that kept marks. Pinned by `tasks.test.mjs` and `judge.test.mjs`.
 
-### 2026-12-05 — A request's "done when" lines are its contract, recorded and judged line by line
-
-**Amended the same day, after measuring it: only the user's own list is a contract by default.** The worker's list
-is asked for and read only with `PI_DADDY_CONTRACT=ask` (the benchmark's `ambitious-contract` arm); `0` or `off` turns
-the user's list off too. The contract run of 2026-12-05 (Luna at medium, 96 sessions) missed two of the four pass
-marks fixed beforehand: passes 16 of 24 with the worker's list against 18 without (with split-bill rescored for the
-quote bug below: 18 against 20), and split-bill could not be tested, because Luna sized it small every time and was
-never asked for a list. A list was present in 18 of the 18 sessions that owed one (median 4 lines) and cost stayed
-within 10 percent. The losses point at anchoring: in both critical-path failures the worker's lines covered long
-chains but not long loops, the sign-off judged all lines met and signed off, and the verifier failed the long-loop
-checks; without the list the same task passed 4 of 4. A user's list is kept on because it is the user's own statement
-of done, costs nothing when absent, and was not what failed; it has not been measured.
-
-The rule as first built: a `Done when:` list in the user's request is the request's contract in either work mode. In
-Ambitious, the parent guidance (`CONTRACT_GUIDANCE` in `src/kernel/contract.ts`) asks the worker for one under its
-`Size:` line at medium or large size when the request has none: 3 to 6 checkable lines, a conflict in the request as one line with the
-choice made, then start at once, with no approval stop; the final reply marks each line met or not met. Standard gets
-no guidance. `extensions/request-contract.ts` keeps the owning parent's record: `contractLines` reads the last list in
-a reply (Markdown, bullets, numbers and checkboxes; at most 8 lines of 300 characters; a sentence starting "Done when"
-is not a heading), each version is a `pi-daddy-contract` entry, an identical restatement adds none, and the worker's
-list never replaces the user's. Both reviews get the lines with one rule (`contractForReview`): an unmet line is a
-blocker of kind 1 when the reviewer names the line and what shows it unmet, a requirement the lines left out still
-counts, and the lines never make something a blocker that the five kinds do not; a line the request does not support
-is a request conflict. A complete sign-off also answers a `CONTRACT:` section, one `N. MET|NOT MET|UNCONFIRMED` line
-each; `extensions/final-review.ts` reads a NOT MET line as a blocker, so a PASS with one is no verdict and an
-UNVERIFIED with one is a FAIL. Narrower checks (fix, evidence, change) see the lines without being asked to judge
-them, and a later PASS marks the lines an earlier review left open as met. The health line carries the contract
-(`contract 4/5 met`, `contract: N lines, not judged`, or `contract: none` when an Ambitious request at medium or large
-size gave no list) and flags lines not met. Child sessions keep no contract. `PI_DADDY_CONTRACT=0` turns the ask, the
-record and the review rule off; the benchmark's `ambitious-no-contract` arm sets it.
-What forces it: the 2026-12-04 full Luna run. split-bill passed 0 of 8 times in the reviewed arms because no session
-named the request's conflict, and wrong floor-area deliveries were signed off twice (and again in the 2026-12-05
-smoke run): the reviewer had no written statement of done to check against. Item 2 of the 2026-12-03 build order;
-the Bookie half (save, recover after compaction or in a new session, close each line) is item 3.
-Pass marks fixed before measuring (Ambitious with the contract against `ambitious-no-contract`, Luna at medium,
-complex tier plus split-bill, 4 repetitions): split-bill at least 2 of 4; no drop in passes; a contract present in at
-least 80 percent of the sessions that owe one; cost up at most 10 percent. The contract stays on by default only if
-they hold. Pinned by `test/request-contract.test.ts` (reading lists and statuses, the user's list winning, versions,
-the switch, children, the per-line record, the health line, the sign-off reading NOT MET as a blocker) and
-`test/review-calibration.test.ts` (the cold review gets the lines and is not asked to judge them).
-Not established: whether a cheap model writes useful lines, whether reviewers judge lines more reliably than the
-request, and whether naming a conflict up front makes the delivery handle it; none of it has run live yet.
-
 ### 2026-12-05 — Every request of the owning parent ends with a health line; the chat sees it only when something is off
 
 The rule: when a request of the owning parent has settled (`agent_settled`), `extensions/request-health.ts` computes
@@ -1109,25 +976,9 @@ BLOCKED verdict, and the shown message carries the line and the flags). Not esta
 (chosen from the December sessions, not measured), or that the chat message is useful rather than noise; the
 dashboard card and the entry are the main record.
 
-### 2026-12-05 — The owning parent is offered `delegate_chain` and `delegate_describe` only when asked for
-
-The rule: `extensions/delegation-activation.ts` leaves `delegate_chain` and `delegate_describe` out of the owning
-parent's active tools unless the operator asks for them: names them in Pi's `--tools` (`-t`) list or in
-`PI_DADDY_OFFER_TOOLS` (a comma list), or, for the chain, switches it on in the dashboard. `PI_DADDY_REQUIRE_DESCRIBE=1`,
-which makes a describe a precondition of `delegate`, also brings `delegate_describe` back. A tool named in `--tools`
-counts because the operator chose it; a pattern does not.
-Child sessions keep whatever their grant activates. `delegate` binds the definition it selects
-(`bindDescribedDefinitions`), so nothing a describe did is lost. What forced it: in 282 benchmark sessions
-`delegate_chain` was called 0 times and `delegate_describe` 82 times, each an extra model call before a `delegate`
-that bound the same definition; every offered tool's schema is also in every request's context. Pinned by
-`test/delegate-chain-wiring.test.ts` (including `askedForTool`), `test/definition-input-recovery.test.ts` and the
-integration runs that name the tools in `--tools` (`parent-run-tools`, `child-tool-delivery`, `child-usage-total`). Not established: that no workflow
-needs the chain unprompted; the switch is one variable away.
-
-The temp folders child runs leave behind were looked at in the same batch and left alone: they hold the receipts the
-cleanup and retention checks read, so removing them needs a retention design first, not a sweep.
-
 ### 2026-12-04 — Both reviews share one definition of a blocker and see the worker's runs; UNVERIFIED is its own outcome
+
+**2026-12-11 (2.0.0):** the automatic cold review was removed; the verify review uses the probe review's definition and answer form.
 
 The rule, in five parts the operator approved one by one.
 1. Evidence. Daddy records the owning parent's `bash` runs in the current request from Pi's tool events
@@ -1209,58 +1060,6 @@ not after a tool ran) and `test-integration/pi-sdk/work-mode.it.ts` (a real Pi t
 Not established: that the sent-on session then succeeds (no live run since); that the phrase list covers other
 models' wording. A plan written without a size line, or a reply that ran one tool and then stopped, is not caught.
 
-### 2026-12-03 — Standard gives a delivered change one independent check: the sign-off, armed by the change
-
-The rule: in a Standard request of the owning parent, review rounds are none at small, at medium and when no size is
-stated, and one at large (the Standard size table in `src/kernel/work-mode.ts`, applied by
-`extensions/review-budget.ts`). The automatic cold review is a round, so in Standard it runs only at large. Final
-sign-off is armed by the delivery, not by a review (`armByDelivery` in `extensions/final-review.ts`): when a completed
-request settles having changed at least two files or 60 lines since the request-start snapshot, Daddy holds once and
-asks for the sign-off review, whatever size the model stated. Lines are added plus removed, from `git diff --numstat`
-between the snapshot tree and a tree of the working copy (`changeSinceSnapshot` in `extensions/request-snapshot.ts`),
-so staged, unstaged, untracked and committed changes count and the user's earlier uncommitted work does not. A smaller
-change gets no hold and no review, and in such a request `noteReviewRequest` and `startIndependentReview` no longer arm
-sign-off. After arming, the rules of 2026-11-30 and 2026-12-02 apply unchanged: two sign-off calls per request, a fix
-check of the changed files after a FAIL, a change check after a PASS, BLOCKED after two failures, the pending sign-off
-call exempt from rounds and counted against its cap. A request that itself asks for a review gets one round at any
-size: `asksForReview` looks for the whole word review, reviews, reviewed, reviewer, reviewers or reviewing in the text
-the user typed, taken from Pi's `input` event before a `/skill:name` command or a prompt template is expanded (the
-prompt itself when no such event was seen). The cold review never uses that allowance. A refused round is told that
-Daddy asks for one final sign-off review when the change is large enough and not to start its own; unlike the
-2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
-are unchanged.
-
-What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
-with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition
-that declares `allowed-tools`. Where either is missing, Standard keeps the 2026-12-02 rule entire, rounds by size and
-sign-off after a review. Why: with no Git nothing can be measured; without a snapshot the delivery cannot be told from
-work that was already there, so a dirty checkout would be held on a question (the 2026-11-30 demo); without a reviewer
-the hold asks for a call that cannot run and every two-file change would settle BLOCKED. Arming waits for a completed
-outcome, so an interrupted or failed run settles as it did. A change that cannot be measured at settlement, although
-the request had a snapshot, counts as large enough.
-
-What forces it: live benchmark runs of 2026-12 (pi-daddy 1.4.0 to 1.5.0 and the unreleased review budget, gpt-5.6-sol).
-Complex tasks took plain Pi about 7 model calls, $0.14 and 2 minutes and passed. Standard took 17 to 18 calls, $0.60 to
-$0.85 and 6 to 7 minutes and also passed, in the sequence build, model-initiated review (with findings about three
-times in four), fix, sign-off review, fix, fix check. In both repetitions of one task the two same-model reviews
-contradicted each other: the first demanded stricter behaviour than the request, the sign-off demanded its removal.
-The operator decided that Standard is one independent check of a delivered change and Ambitious keeps the depth, and
-that the check is the governed sign-off review, a `review` child that reads the delivered files, not the automatic
-cold review of a diff. The threshold is the one Standard's cold review already used, now two named constants in
-`src/kernel/work-mode.ts`; the cold review still counts lines of diff text, sign-off counts changed lines.
-
-Pinned by `test/standard-signoff.test.ts`, `test-integration/pi-sdk/standard-signoff.it.ts` (a real Pi through settle
-and continue), `test-integration/pi-sdk/standard-signoff-cli.it.ts` (the real CLI and the session pi-daddy builds)
-and `test-integration/pi-sdk/review-budget.it.ts` (Ambitious, and Standard without a reviewer, keep the older budget).
-
-Not established: that live Standard sessions now cost less or keep their quality (no live run); that a model finishes
-after the refusal instead of stating a large size to get its round; that one sign-off review finds what the earlier
-round found. The word match is not intent: "add a reviews table" allows a round, and a review asked for in a message
-steered into a running request is not seen. A change under the threshold gets no independent check at all unless the
-user asks for one. A sign-off the conditions cannot foresee as unobtainable (a `review` grant refused in print mode, a
-spawn failure, more changed paths than the 32,000-byte list holds) now ends BLOCKED for every change over the
-threshold, where before it did so only after a model-initiated review. No operator setting turns the hold off.
-
 ### 2026-12-03 — The review gates' records are named in one module; the benchmark reads verdicts from them
 
 The rule: the names of the session records the final sign-off and the automatic cold review leave, and the reasons a
@@ -1312,30 +1111,6 @@ owned by this uid, a reader built from the parsed `PI_DADDY_AUTO_MODE_REF` is an
 and the directory is gone after close and after an exit without close.
 Not established: behaviour on macOS, on Windows, or on a host with no writable `/tmp` (the refusal is tested with an
 injected missing root, not on such a host); the EINVAL itself was not reproduced here.
-
-### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
-
-The rule: the automatic cold review and an escalation review wait 120 s (a named constant in
-`extensions/review-deadline.ts`; `delegation.reviewTimeoutSec` in `ecosystem.json`, 30 to 1800, overrides it), the
-tournament judge 60 s, each through a timer cleared when the call ends. A review that started and
-gave no verdict (timeout, provider error or stop, no answer text, no review model, anything thrown) appends a
-`pi-daddy-cold-review-unavailable` session entry with its purpose, reason, scope and limit, warns in the UI and, in
-print mode, on stderr; it is not a review round, and only a review that gave a verdict calls `countColdReview`. It
-still activates the final sign-off gate for that checkout, as before. The meter (`extensions/model-usage.ts`) records
-an answer with `stopReason: "aborted"` as `usageUnavailable: "stopped"` and `"error"` as `"call-failed"`, keeping its
-usage only when it is not zero, as a lower bound; the same for `classify`. The benchmark counts the unavailable
-entries per arm and names them under the set's table. What forces it: in the 2026-12-02 live run (gpt-5.6-sol through
-openai-codex, pi-daddy 1.5.0 plus the review budget) every automatic cold review, five of five, ended exactly 15.0 s
-after it started with a zero-usage `cold-review` call and no `pi-daddy-cold-review` entry. The provider answers a
-stopped request with `stopReason: "aborted"` rather than throwing, the review threw "Review model unavailable", the
-catch warned only with a UI, and the round was already counted, so the request went on unreviewed with one review
-round fewer and nothing in print or JSON mode said so. Why 120 s: the prompt is up to 24,000 characters of diff plus
-the request, answered at low reasoning by whatever strong model is configured; 15 s finished for 1.4.0's smaller
-whole-diff prompts only sometimes, and two minutes is several times what a short verdict needs while staying far
-inside a session. The judge has a deterministic fallback, so it gets less. Pinned by
-`test/cold-review-deadline.test.ts` and the benchmark's `observe.test.mjs` and `report.test.mjs`.
-Not established: that 120 s is enough for every provider and model (no live run since); how long the reviews in the
-2026-12-02 run would have taken; an escalation review's unavailability is recorded but never was a round.
 
 ### 2026-12-02 — One review budget per user request; after a passing sign-off a fix gets a change check
 
@@ -1410,6 +1185,8 @@ package makes is not seen.
 
 ### 2026-11-30 — Automatic reviews start from the working copy the request found
 
+**2026-12-11 (2.0.0):** the automatic review was removed; the verify review measures the delivery from the same snapshot.
+
 The rule: at the start of each request (`before_agent_start`), `extensions/request-snapshot.ts` writes a Git tree of
 the working copy, tracked and non-ignored untracked files, through a temporary copy of the index; the user's index,
 files and refs are not touched (only unreferenced objects are added, as `git stash create` does). The automatic cold
@@ -1429,6 +1206,8 @@ and `quick_review` is unchanged because it reads named files, not a diff. This a
 checkout counts as a delivery" gap of the 2026-11-30 sign-off entry below whenever a snapshot exists.
 
 ### 2026-11-30 — Two review rounds per request, and sign-off re-checks only the fix
+
+**2026-12-11 (2.0.0):** the round table is one round at `Size: large`, none below, one when the request asks for a review, in both modes; the fix check is unchanged.
 
 The rule: in Standard and Ambitious, an owning parent's root request allows two review rounds
 (`src/kernel/work-mode.ts`). A round is one call that starts review work: `delegate`, `delegate_all` or
@@ -1470,29 +1249,6 @@ not establish how a given model's call quality changes with shorter per-item tex
 the provider tokenizer's count (o200k_base is a proxy). Turn-1 exposure of all six tools is unchanged, as is
 the lean Turn-1 opt-in in `extensions/delegation-activation.ts`.
 
-### 2026-11-30 — Ambitious effort follows the stated task size
-
-The rule: an Ambitious root request is asked to state `Size: small|medium|large` before choosing a workflow (small: one
-or two files, behaviour fixed by the request or an existing test, no contract, schema, security or public API change;
-medium: several files, or behaviour no test pins yet, inside existing contracts; large: a new module or contract, a
-shared boundary, or depth the user asked for; the same three definitions as Principal's `bootstrap/BOOTSTRAP.md`). A
-`tool_call` hook in `extensions/work-mode.ts` reads the last size the prompt or the model stated and refuses delegation
-beyond it: no children at small, two child units per request at medium or when unsized, `delegate_tournament` only at
-large. `delegate_all` and `delegate_chain` count their children; `quick_review` counts as one. The `delegate` to
-`review` that a pending final sign-off asks for is exempt and uncounted; without that, a sign-off hold after an
-exhausted budget would ask for a call the bound refuses until the request is BLOCKED. The model may restate the size;
-the refusal says how. The automatic cold review in balanced Ambitious now skips a diff under two files and 60 lines, as
-Standard already did; an explicit Deeper proof emphasis still reviews every diff. The parent guidance drops the
-24-descendant figure and puts second reviewers and tournaments behind large size. What forces it: the 2026-11-30
-benchmark (Pi 1.6.1, one repetition, all 12 sessions passed) cost a one-line fix 5 turns and $0.016 in plain Pi, 10 and
-$0.060 in Standard and 13 and $0.119 in Ambitious, which read two skill files and delegated a review; a complex task
-cost $0.849 and 8 children in Ambitious against $0.216 in Standard. Unsized requests are medium, not small, so
-forgetting the line never removes delegation and no compulsory stage is added. Standard behaviour, session fanout (24 in
-Ambitious) and child sessions are unchanged; fanout bounds concurrent descendants, not total spend, which is why the
-bound is per request. Pinned in `test/work-mode-effort.test.ts`. It does not establish that sized work costs less or
-keeps quality on real models; a model can state a larger size to lift the bound, and nested delegation by children is
-not counted. The ambition benchmark can measure it.
-
 ### 2026-11-30 — Every tournament needs the caller's approaches; there are no defaults
 
 The rule: `delegate_tournament` without `explore` refuses a call with no or an empty `approaches` list before any
@@ -1515,7 +1271,7 @@ definition whose `allowed-tools` has what the task needs). What forces it: a rec
 user from inference. ADR-0016 says the model chooses which definition and never its tools, so honouring the list as a
 narrowing was rejected as a new grant form; no new refusal code was added because the code list is the published
 ledger contract, and `NARROWING_VIOLATED` already means "the record would state a request the child does not
-receive" (as for `workspace:*`). Pinned by `test/delegate.test.ts` and `test/delegate-chain-wiring.test.ts`. It does
+receive" (as for `workspace:*`). Pinned by `test/delegate.test.ts` and `test/delegate-chain-wiring.test.ts` (the latter was removed with the chain in 2.0.0). It does
 not establish that models stop sending both, nor change the `tools:`-only path.
 
 ### 2026-11-30 — Daddy's registered delegation tools exist for the planner before they are observed
@@ -1798,6 +1554,8 @@ original note stays and no answer is recorded. Answer and correction share the o
 canonical provenance, persistence and answer/correction exclusion; Daddy does not classify question prose.
 
 ### 2026-11-19 — Optional work mode steers approach without changing execution authority
+
+**2026-12-11 (2.0.0):** Ambitious no longer gives guidance or takes emphases; it turns the verify review on.
 
 Standard is the default and an exact guidance no-op. Only explicit operator selection in the
 dashboard or `/work-mode` chooses Ambitious, for the session or one next request. Preserve a
@@ -3161,3 +2919,332 @@ Telemetry remains off by default and owner-controlled. Use only configured read-
 ### 2026-11-26 - Model choices follow the active session on a fresh profile
 
 Keep a saved research model and decision classifier independent. Resolve model availability before dispatch. Offer repair in the owning session. Retry only the pending classification after a settings save, within its original turn and session.
+
+## Superseded by 2.0.0 (decisions that became untrue on 2026-12-11)
+
+These decisions were in force until pi-daddy 2.0.0 removed what they describe (decision 2026-12-11, at the top of
+"Decisions still in force"). They are kept as written, as the record of what was tried and measured; the files,
+switches and variables they name may no longer exist.
+
+### 2026-12-08 — A switch to measure Standard without its sign-off, and a corpus of real review answers
+
+Two things from the same run on the owner's local model (Qwen3.8 Flash, held-out set, 36 sessions, pi-daddy 1.8.2).
+
+**The switch.** Standard passed all 27 of its sessions and plain Pi 6 of 9, yet no complete review asked for a
+change. Two of the three tasks plain Pi lost, it lost to a shell command that never returned; pi-daddy stopped
+seven such commands at its 300 second default. Over two gpt-6-luna runs the Standard arms had approved 18 of their
+23 failed deliveries. So the question is what the sign-off review adds to the features around it, and nothing could
+ask it: the review could not be switched off.
+
+Feature `nosignoff` (`extensions/features.ts`): while it is named, a delivered change in Standard owes no sign-off
+review, whatever its size (`armByDelivery`, `extensions/final-review.ts`). Nothing else changes: the command limit,
+the edit check, the brief and the answer shape stay; a review the user's own request asks for still has its round;
+Ambitious is not touched. A worker that starts its own review is refused as before, in words that do not promise a
+sign-off (`standardReviewRoundRefusal`). It is the one feature that takes a check away, so it is on only when named
+itself: `all` does not name it, in the environment or in the settings, as with `profile`. It is not a default and
+not a recommendation; it is in the dashboard's list with a note that says nothing independent checks the work.
+
+The benchmark's `standard-guards` arm sets it, switches the automatic review off as well, and is read against
+`standard-checks`. `--without-base` lets a run name an arm without its chain of base arms, which on a slow model
+was 18 of 45 sessions.
+
+Marks proposed for the owner to fix before the first run that is read for a decision (none is fixed yet): the
+sign-off stays Standard's default on a model class unless, over at least 27 paired sessions on the held-out set,
+the guards arm passes no fewer sessions than the shipped arm less one, and its median wall time is at most 0.8
+times the shipped arm's. One repetition of nine tasks decides nothing.
+
+**The corpus.** `test/review-answers.corpus.json` holds 53 real sign-off answers with how each is to be read: the
+seventeen of that run and one for each of the 36 most common shapes among 322 answers of four gpt-6-luna runs.
+`test/review-corpus.test.ts` replays them through `signoffVerdict` and `reviewSection`. Releases 1.8.1 to 1.8.3
+each changed the reader from a handful of hand-written cases, and 1.8.2 dropped two real passes; put back to the
+1.8.2 rule, 30 of the 53 entries read differently. All 322 hosted answers come to the same verdict under the
+readers of 1.8.1, 1.8.2 and 1.8.3 (202 PASS, 109 FAIL, 11 UNVERIFIED). An expectation in the corpus changes only
+with a reason written into its entry. This does not make a verdict parsed from prose sound; a structured verdict
+is the open design question.
+
+Not established: any live session with the switch on (unit and real-Pi integration tests only); what the guards
+arm scores on any model.
+
+Pinned by `test/standard-signoff.test.ts`, `test/feature-settings.test.ts`,
+`test-integration/pi-sdk/standard-signoff.it.ts`, `test/review-corpus.test.ts` and the benchmark's
+`pi-session.test.mjs` (the two standard-signoff tests were renamed verify-review in 2.0.0, which removed the switch).
+
+### 2026-12-06 — A decision model reads each request and reply in shadow; nothing acts on it yet
+
+Feature `profile` in `PI_DADDY_FEATURES`, off by default and not part of `all`: it sends the request, its numbered
+sentences and each reply the worker stops on to the decision model's provider (secrets redacted as for the harvest
+classifier), so it is on only when named itself. The model is `PI_DADDY_PROFILE_MODEL`, else the classifier chosen in
+the dashboard (`harvest.classifier`); with neither, the record says `no-model` and nothing is sent.
+
+`extensions/request-profile.ts` asks, for the owning parent's requests only (questions in
+`src/products/request-profile.ts`, several per call through `askDecisions` in `src/products/decision-classifier.ts`):
+
+- as the request begins, without delaying it: what it asks for (`change`, `answer`, `review`, `plan`), its size by
+  the definitions the worker is given (`small`, `medium`, `large`), and for each numbered sentence
+  (`requirementClauses`) the probability that it is a requirement and not background;
+- at each stop (`agent_before_settle`, the first 6 of a request): what the reply is (`finished`, `partial`,
+  `question`, `announcement`) and the probability that the delivery needs an independent review.
+
+One `pi-daddy-request-profile` entry is written when the request has settled, before the health line so that line
+counts the calls (metered as `request-profile`). It sets each answer beside what the harness did at the same point:
+the worker's own `Size:` line, the edits and runs so far, and after each reply whether the harness sent it on as an
+unstarted plan (`pi-daddy-plan-not-started`), continued the request for another reason, or settled. A call that
+gave no answer is named in `unavailable`; an answer outside what was offered is recorded as none. The settle waits
+at most 8 seconds for answers still on their way; a call is given 12.
+
+Nothing reads the entry back. No rule, review, tool list or prompt changes because of it, and no hook of this
+module returns anything to Pi.
+
+What forces it: the harness makes these decisions with fixed rules over the model's own words. Whether a reply
+announced a plan is a list of patterns, added on 2026-12-04 and widened the next day;
+the size is whatever the worker states, and Luna sized split-bill small every time; which sentences of a request
+are requirements is left to whoever reads the list. A decision model may judge these better. Replacing a rule with
+a model that is wrong more often would be worse than the rule, so the model is measured against the rules first.
+
+Decided against, for now: a decision model choosing between variants of each tool, and a plan inside a plan. Both
+change what the worker sees on every call, and neither has a measurement that says where the current tools fail.
+
+Not established: everything. No decision model has been asked these questions on a live run; the question wording
+is a first draft; and agreement with the harness is not correctness, since the harness's rule may be the one that
+is wrong. The benchmark's `standard-profile` arm records it, and the report sets the answers against the task tier
+(size), the harness's action (reply), the verifier (review needed) and the worker's stated size. What would let an
+answer steer, to be fixed as pass marks once the first run shows the base rates: the reply question must agree with
+the verifier-checked outcome more often than `announcedPlanOnly` does, and "review needed" must be higher on
+deliveries the verifier failed than on ones it passed.
+
+Pinned by `test/request-profile.test.ts` and, against real Pi, `test-integration/pi-sdk/work-mode.it.ts`.
+
+### 2026-12-06 — Six quality features, each off until a live run shows its pass marks hold
+
+`PI_DADDY_FEATURES` is a comma list (`all` for these six) read by `extensions/features.ts`; nothing is on without it.
+`extensions/quality.ts` wires all six into Pi's events for the owning parent's requests, in either work mode; a child
+session that inherits the variable gets the edit check and nothing else:
+
+- `editcheck`: after a successful `edit` or `write`, the file is parsed (`extensions/edit-check.ts`: `.js`, `.cjs`,
+  `.mjs` with `node --check`, `.json` with `JSON.parse`, TypeScript by stripping types in a child process, `.py` with
+  `ast.parse`), and a syntax error is appended to that tool result. A check that cannot run says nothing.
+- `brief`: the workspace's top-level files, package scripts and git state (at most 2,000 characters), as a hidden
+  message when a session's first request begins (`extensions/workspace-brief.ts`).
+- `answer`: a system prompt section asking for one final answer shape: what changed, the command that shows each
+  thing asked and what it printed, conflicts and the choice made, what is not done.
+- `ledger`: the request cut into its own sentences, list items and semicolon parts, numbered, at most 16
+  (`requirementClauses` in `src/kernel/requirements.ts`). Nothing is interpreted and no word is dropped; a request
+  with fewer than two clauses, more than 30 sentences or more than 6,000 characters gets none. The lines are the
+  request's contract with source `request` when the user wrote no `Done when:` list, so both reviews judge them line
+  by line, with one added rule: a line that only gives background is MET. A request that changed a file is held once
+  before the reviews (`pi-daddy-requirements-check`): the worker gets the numbered lines and must name the run that
+  exercises each one, with a separate run for each condition a line joins.
+- `oracle`: one model call as the request begins (`extensions/planning-oracle.ts`), which names requirements that
+  conflict and what to watch in each line; its answer reaches the worker as a hidden message marked as advice.
+- `acceptance`: one model call as the request begins writes a test per numbered line, from the request and the
+  files it names, before any implementation exists (`extensions/acceptance-tests.ts`, text in
+  `src/kernel/acceptance.ts`). The file is frozen read-only in a private temp directory outside the workspace. At
+  the requirements check the worker is told to run it (`node "<path>"`); Daddy reads that `bash` call's result,
+  trusts it only when the file's SHA-256 is unchanged, asks at most twice more while checks fail, and records a
+  `pi-daddy-acceptance` entry. The health line reports `tests 5/6 passed` or `tests: not run` and flags both.
+
+`oracle` and `acceptance` work from the numbered lines, so naming either turns `ledger` on. Both calls use
+`PI_DADDY_PLANNER_MODEL` when set, else the strong tier, else the session's model, at high thinking, and are metered
+as `planning-oracle` and `acceptance-tests`.
+
+Rule adopted with it: Daddy executes no model-written code on its own authority. It parses the test file and
+refuses one that does not parse; the worker's own governed `bash` runs it, under the session's usual approvals.
+
+What forces it: of the 53 failed sessions in the full Luna runs of 2026-12-04 and 2026-12-05, 45 had run a command
+after their last edit and still missed a requirement the request states in words ("touches itself anywhere", "keeps
+its place", "must not be modified"); reviewers signed off 8 wrong deliveries; and the list a worker wrote for itself
+left such a clause out (decision 2026-12-05). The harness survey of 2026-12-06 (Claude Code, Codex CLI, Gemini CLI,
+SWE-agent, Aider, opencode, Amp) pointed the same way: executable checks beat a second reader, requirements must
+come from the request's own words, and feedback right after an edit is cheap.
+
+Left out on purpose: skipping a review where the acceptance tests cover every line. Whether passing tests can
+stand in for a review is exactly what the first run measures (the report sets each test run against the verifier),
+so that rule waits for it.
+
+Not established: any of it. No live session has run with these features. Sentence splitting has only been checked
+against the benchmark's own request texts. A test written blind can be wrong about an interface the request did not
+name; the worker is told to say so instead of bending the code, and whether small models do that is unmeasured.
+The requirements check adds one model turn to every request that changes a file.
+
+Pass marks, fixed before the first run (Luna at medium; the working set's 7 complex tasks and 5 probes, 3
+repetitions, so 21 complex and 15 probe sessions an arm). Changed on 2026-12-06 after the smoke run and before any
+measured run: every quality arm now includes `fixfirst` (the entry above) and is read against `standard-fix`, not
+`standard`; the numbers are as first written. `standard-checks` has at most 1 pass fewer over its 36 sessions and a
+median cost at most 15 percent higher; `standard-ledger` has at least 3 more complex passes and at most 1 fewer
+probe pass; `standard-tests` or `standard-tests-strong` passes at least 19 of the 21 complex sessions, at most 1 in
+10 of its failing acceptance checks is a wrong test when read by hand, and its median cost is at most 3 times plain
+Pi's. A feature that misses its mark stays off. One that holds is run on the holdout set at 4 repetitions before it
+becomes a default.
+
+What the smoke run already says about them (2 tasks, 1 repetition, so nothing about pass rates): every feature
+fired. Luna's own acceptance tests passed 12 of 12 on a floor-area delivery the verifier failed, so tests written
+by the session's model can be too weak to catch what it misses. Sol's tests were the only arm to pass floor-area,
+at a median of 0.149 dollars a session against 0.005 for `standard`: with Sol at high thinking the strong planner
+cannot meet the cost mark, and the run can only show what it buys.
+
+Pinned by `test/quality.test.ts`, `test/edit-check.test.ts`, `test/workspace-brief.test.ts`,
+`test/planning-oracle.test.ts`, `test/acceptance-tests.test.ts` and, against real Pi,
+`test-integration/pi-sdk/work-mode.it.ts`. The benchmark's quality arms are in `benchmarks/ambition/arms.mjs`; its
+report has a table of what each feature did per arm, and `benchmarks/ambition/failures.mjs` sorts a run's failed
+sessions by how they ended. The same day the benchmark gained ten tasks (34 in all, 14 of them complex): the
+earlier tasks are unchanged, but a tier's total from before is not comparable with one from after.
+
+### 2026-12-03 — Standard gives a delivered change one independent check: the sign-off, armed by the change
+
+The rule: in a Standard request of the owning parent, review rounds are none at small, at medium and when no size is
+stated, and one at large (the Standard size table in `src/kernel/work-mode.ts`, applied by
+`extensions/review-budget.ts`). The automatic cold review is a round, so in Standard it runs only at large. Final
+sign-off is armed by the delivery, not by a review (`armByDelivery` in `extensions/final-review.ts`): when a completed
+request settles having changed at least two files or 60 lines since the request-start snapshot, Daddy holds once and
+asks for the sign-off review, whatever size the model stated. Lines are added plus removed, from `git diff --numstat`
+between the snapshot tree and a tree of the working copy (`changeSinceSnapshot` in `extensions/request-snapshot.ts`),
+so staged, unstaged, untracked and committed changes count and the user's earlier uncommitted work does not. A smaller
+change gets no hold and no review, and in such a request `noteReviewRequest` and `startIndependentReview` no longer arm
+sign-off. After arming, the rules of 2026-11-30 and 2026-12-02 apply unchanged: two sign-off calls per request, a fix
+check of the changed files after a FAIL, a change check after a PASS, BLOCKED after two failures, the pending sign-off
+call exempt from rounds and counted against its cap. A request that itself asks for a review gets one round at any
+size: `asksForReview` looks for the whole word review, reviews, reviewed, reviewer, reviewers or reviewing in the text
+the user typed, taken from Pi's `input` event before a `/skill:name` command or a prompt template is expanded (the
+prompt itself when no such event was seen). The cold review never uses that allowance. A refused round is told that
+Daddy asks for one final sign-off review when the change is large enough and not to start its own; unlike the
+2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
+are unchanged.
+
+What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
+with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition
+that declares `allowed-tools`. Where either is missing, Standard keeps the 2026-12-02 rule entire, rounds by size and
+sign-off after a review. Why: with no Git nothing can be measured; without a snapshot the delivery cannot be told from
+work that was already there, so a dirty checkout would be held on a question (the 2026-11-30 demo); without a reviewer
+the hold asks for a call that cannot run and every two-file change would settle BLOCKED. Arming waits for a completed
+outcome, so an interrupted or failed run settles as it did. A change that cannot be measured at settlement, although
+the request had a snapshot, counts as large enough.
+
+What forces it: live benchmark runs of 2026-12 (pi-daddy 1.4.0 to 1.5.0 and the unreleased review budget, gpt-5.6-sol).
+Complex tasks took plain Pi about 7 model calls, $0.14 and 2 minutes and passed. Standard took 17 to 18 calls, $0.60 to
+$0.85 and 6 to 7 minutes and also passed, in the sequence build, model-initiated review (with findings about three
+times in four), fix, sign-off review, fix, fix check. In both repetitions of one task the two same-model reviews
+contradicted each other: the first demanded stricter behaviour than the request, the sign-off demanded its removal.
+The operator decided that Standard is one independent check of a delivered change and Ambitious keeps the depth, and
+that the check is the governed sign-off review, a `review` child that reads the delivered files, not the automatic
+cold review of a diff. The threshold is the one Standard's cold review already used, now two named constants in
+`src/kernel/work-mode.ts`; the cold review still counts lines of diff text, sign-off counts changed lines.
+
+Pinned by `test/standard-signoff.test.ts`, `test-integration/pi-sdk/standard-signoff.it.ts` (a real Pi through settle
+and continue), `test-integration/pi-sdk/standard-signoff-cli.it.ts` (the real CLI and the session pi-daddy builds)
+and `test-integration/pi-sdk/review-budget.it.ts` (Ambitious, and Standard without a reviewer, keep the older budget).
+
+Not established: that live Standard sessions now cost less or keep their quality (no live run); that a model finishes
+after the refusal instead of stating a large size to get its round; that one sign-off review finds what the earlier
+round found. The word match is not intent: "add a reviews table" allows a round, and a review asked for in a message
+steered into a running request is not seen. A change under the threshold gets no independent check at all unless the
+user asks for one. A sign-off the conditions cannot foresee as unobtainable (a `review` grant refused in print mode, a
+spawn failure, more changed paths than the 32,000-byte list holds) now ends BLOCKED for every change over the
+threshold, where before it did so only after a model-initiated review. No operator setting turns the hold off.
+
+### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
+
+The rule: the automatic cold review and an escalation review wait 120 s (a named constant in
+`extensions/review-deadline.ts`; `delegation.reviewTimeoutSec` in `ecosystem.json`, 30 to 1800, overrides it), the
+tournament judge 60 s, each through a timer cleared when the call ends. A review that started and
+gave no verdict (timeout, provider error or stop, no answer text, no review model, anything thrown) appends a
+`pi-daddy-cold-review-unavailable` session entry with its purpose, reason, scope and limit, warns in the UI and, in
+print mode, on stderr; it is not a review round, and only a review that gave a verdict calls `countColdReview`. It
+still activates the final sign-off gate for that checkout, as before. The meter (`extensions/model-usage.ts`) records
+an answer with `stopReason: "aborted"` as `usageUnavailable: "stopped"` and `"error"` as `"call-failed"`, keeping its
+usage only when it is not zero, as a lower bound; the same for `classify`. The benchmark counts the unavailable
+entries per arm and names them under the set's table. What forces it: in the 2026-12-02 live run (gpt-5.6-sol through
+openai-codex, pi-daddy 1.5.0 plus the review budget) every automatic cold review, five of five, ended exactly 15.0 s
+after it started with a zero-usage `cold-review` call and no `pi-daddy-cold-review` entry. The provider answers a
+stopped request with `stopReason: "aborted"` rather than throwing, the review threw "Review model unavailable", the
+catch warned only with a UI, and the round was already counted, so the request went on unreviewed with one review
+round fewer and nothing in print or JSON mode said so. Why 120 s: the prompt is up to 24,000 characters of diff plus
+the request, answered at low reasoning by whatever strong model is configured; 15 s finished for 1.4.0's smaller
+whole-diff prompts only sometimes, and two minutes is several times what a short verdict needs while staying far
+inside a session. The judge has a deterministic fallback, so it gets less. Pinned by
+`test/cold-review-deadline.test.ts` and the benchmark's `observe.test.mjs` and `report.test.mjs`.
+Not established: that 120 s is enough for every provider and model (no live run since); how long the reviews in the
+2026-12-02 run would have taken; an escalation review's unavailability is recorded but never was a round.
+
+### 2026-11-30 — Ambitious effort follows the stated task size
+
+The rule: an Ambitious root request is asked to state `Size: small|medium|large` before choosing a workflow (small: one
+or two files, behaviour fixed by the request or an existing test, no contract, schema, security or public API change;
+medium: several files, or behaviour no test pins yet, inside existing contracts; large: a new module or contract, a
+shared boundary, or depth the user asked for; the same three definitions as Principal's `bootstrap/BOOTSTRAP.md`). A
+`tool_call` hook in `extensions/work-mode.ts` reads the last size the prompt or the model stated and refuses delegation
+beyond it: no children at small, two child units per request at medium or when unsized, `delegate_tournament` only at
+large. `delegate_all` and `delegate_chain` count their children; `quick_review` counts as one. The `delegate` to
+`review` that a pending final sign-off asks for is exempt and uncounted; without that, a sign-off hold after an
+exhausted budget would ask for a call the bound refuses until the request is BLOCKED. The model may restate the size;
+the refusal says how. The automatic cold review in balanced Ambitious now skips a diff under two files and 60 lines, as
+Standard already did; an explicit Deeper proof emphasis still reviews every diff. The parent guidance drops the
+24-descendant figure and puts second reviewers and tournaments behind large size. What forces it: the 2026-11-30
+benchmark (Pi 1.6.1, one repetition, all 12 sessions passed) cost a one-line fix 5 turns and $0.016 in plain Pi, 10 and
+$0.060 in Standard and 13 and $0.119 in Ambitious, which read two skill files and delegated a review; a complex task
+cost $0.849 and 8 children in Ambitious against $0.216 in Standard. Unsized requests are medium, not small, so
+forgetting the line never removes delegation and no compulsory stage is added. Standard behaviour, session fanout (24 in
+Ambitious) and child sessions are unchanged; fanout bounds concurrent descendants, not total spend, which is why the
+bound is per request. Pinned in `test/work-mode-effort.test.ts`. It does not establish that sized work costs less or
+keeps quality on real models; a model can state a larger size to lift the bound, and nested delegation by children is
+not counted. The ambition benchmark can measure it.
+
+### 2026-12-05 — A request's "done when" lines are its contract, recorded and judged line by line
+
+**Amended the same day, after measuring it: only the user's own list is a contract by default.** The worker's list
+is asked for and read only with `PI_DADDY_CONTRACT=ask` (the benchmark's `ambitious-contract` arm); `0` or `off` turns
+the user's list off too. The contract run of 2026-12-05 (Luna at medium, 96 sessions) missed two of the four pass
+marks fixed beforehand: passes 16 of 24 with the worker's list against 18 without (with split-bill rescored for the
+quote bug below: 18 against 20), and split-bill could not be tested, because Luna sized it small every time and was
+never asked for a list. A list was present in 18 of the 18 sessions that owed one (median 4 lines) and cost stayed
+within 10 percent. The losses point at anchoring: in both critical-path failures the worker's lines covered long
+chains but not long loops, the sign-off judged all lines met and signed off, and the verifier failed the long-loop
+checks; without the list the same task passed 4 of 4. A user's list is kept on because it is the user's own statement
+of done, costs nothing when absent, and was not what failed; it has not been measured.
+
+The rule as first built: a `Done when:` list in the user's request is the request's contract in either work mode. In
+Ambitious, the parent guidance (`CONTRACT_GUIDANCE` in `src/kernel/contract.ts`) asks the worker for one under its
+`Size:` line at medium or large size when the request has none: 3 to 6 checkable lines, a conflict in the request as one line with the
+choice made, then start at once, with no approval stop; the final reply marks each line met or not met. Standard gets
+no guidance. `extensions/request-contract.ts` keeps the owning parent's record: `contractLines` reads the last list in
+a reply (Markdown, bullets, numbers and checkboxes; at most 8 lines of 300 characters; a sentence starting "Done when"
+is not a heading), each version is a `pi-daddy-contract` entry, an identical restatement adds none, and the worker's
+list never replaces the user's. Both reviews get the lines with one rule (`contractForReview`): an unmet line is a
+blocker of kind 1 when the reviewer names the line and what shows it unmet, a requirement the lines left out still
+counts, and the lines never make something a blocker that the five kinds do not; a line the request does not support
+is a request conflict. A complete sign-off also answers a `CONTRACT:` section, one `N. MET|NOT MET|UNCONFIRMED` line
+each; `extensions/final-review.ts` reads a NOT MET line as a blocker, so a PASS with one is no verdict and an
+UNVERIFIED with one is a FAIL. Narrower checks (fix, evidence, change) see the lines without being asked to judge
+them, and a later PASS marks the lines an earlier review left open as met. The health line carries the contract
+(`contract 4/5 met`, `contract: N lines, not judged`, or `contract: none` when an Ambitious request at medium or large
+size gave no list) and flags lines not met. Child sessions keep no contract. `PI_DADDY_CONTRACT=0` turns the ask, the
+record and the review rule off; the benchmark's `ambitious-no-contract` arm sets it.
+What forces it: the 2026-12-04 full Luna run. split-bill passed 0 of 8 times in the reviewed arms because no session
+named the request's conflict, and wrong floor-area deliveries were signed off twice (and again in the 2026-12-05
+smoke run): the reviewer had no written statement of done to check against. Item 2 of the 2026-12-03 build order;
+the Bookie half (save, recover after compaction or in a new session, close each line) is item 3.
+Pass marks fixed before measuring (Ambitious with the contract against `ambitious-no-contract`, Luna at medium,
+complex tier plus split-bill, 4 repetitions): split-bill at least 2 of 4; no drop in passes; a contract present in at
+least 80 percent of the sessions that owe one; cost up at most 10 percent. The contract stays on by default only if
+they hold. Pinned by `test/request-contract.test.ts` (reading lists and statuses, the user's list winning, versions,
+the switch, children, the per-line record, the health line, the sign-off reading NOT MET as a blocker) and
+`test/review-calibration.test.ts` (the cold review gets the lines and is not asked to judge them).
+Not established: whether a cheap model writes useful lines, whether reviewers judge lines more reliably than the
+request, and whether naming a conflict up front makes the delivery handle it; none of it has run live yet.
+
+### 2026-12-05 — The owning parent is offered `delegate_chain` and `delegate_describe` only when asked for
+
+The rule: `extensions/delegation-activation.ts` leaves `delegate_chain` and `delegate_describe` out of the owning
+parent's active tools unless the operator asks for them: names them in Pi's `--tools` (`-t`) list or in
+`PI_DADDY_OFFER_TOOLS` (a comma list), or, for the chain, switches it on in the dashboard. `PI_DADDY_REQUIRE_DESCRIBE=1`,
+which makes a describe a precondition of `delegate`, also brings `delegate_describe` back. A tool named in `--tools`
+counts because the operator chose it; a pattern does not.
+Child sessions keep whatever their grant activates. `delegate` binds the definition it selects
+(`bindDescribedDefinitions`), so nothing a describe did is lost. What forced it: in 282 benchmark sessions
+`delegate_chain` was called 0 times and `delegate_describe` 82 times, each an extra model call before a `delegate`
+that bound the same definition; every offered tool's schema is also in every request's context. Pinned by
+`test/delegate-chain-wiring.test.ts` (including `askedForTool`), `test/definition-input-recovery.test.ts` and the
+integration runs that name the tools in `--tools` (`parent-run-tools`, `child-tool-delivery`, `child-usage-total`). Not established: that no workflow
+needs the chain unprompted; the switch is one variable away.
+
+The temp folders child runs leave behind were looked at in the same batch and left alone: they hold the receipts the
+cleanup and retention checks read, so removing them needs a retention design first, not a sweep.

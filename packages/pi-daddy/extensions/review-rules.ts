@@ -1,47 +1,23 @@
 /**
- * What both review gates ask of a reviewer, and how their answers are read (AGENTS.md decision of 2026-12-04).
+ * What the verify review asks of a reviewer, and how its answers are read (AGENTS.md decisions of 2026-12-04,
+ * 2026-12-10 and 2026-12-11).
  *
- * The automatic cold review (`extensions/work-mode.ts`) and the final sign-off review (`extensions/final-review.ts`)
- * share one definition of a blocker. Before it, the cold review was asked to check "boundary/edge cases" and
- * "memory/resource cleanup" with no reference point and the sign-off to pass "only when the whole candidate is
- * acceptable"; in the reviewer check of 2026-12-03 both failed 64 to 77 percent of correct deliveries, mostly on
- * inputs no request mentioned and on runs the reviewer could not see. No imports.
+ * The verify review (`extensions/final-review.ts`) is the one review Daddy asks for: on its switch, in Ambitious, or
+ * when the user's request asks for a review. It judges the delivery against the user's own words, counts as a
+ * blocker only a break of something the request covers, and confirms behaviour only from a run; a behaviour no run
+ * shows becomes a probe for the worker to run. Until 2.0.0 these were the texts of the `probes` feature; the texts
+ * Standard's sign-off and the automatic cold review used before it were removed with them (decision 2026-12-11).
+ * No imports.
  */
 
-/** The definition of a blocker, with generic examples that are not taken from any benchmark task. */
-export const BLOCKER_STANDARD = [
-  "What counts as a blocker. A finding is a blocker only if it does one of these five things:",
-  "1. It breaks something the request states, including its examples.",
-  "2. It breaks existing behaviour that code, tests or callers rely on.",
-  "3. It gives a wrong result or crashes on an input a real user of this code would plausibly send, even if the " +
-    "request does not list that input.",
-  "4. It risks security or data: it leaks a secret, lets untrusted input run commands or reach files it should " +
-    "not, or deletes or corrupts data.",
-  "5. It makes a change the request did not ask for and does not need: an edit to another file, a change to " +
-    "existing behaviour or output, or a clean-up outside the request's scope. Tests for the change and updates the " +
-    "change requires of its callers are within scope.",
-  "Give each blocker its source: the request sentence it breaks, the file and line it breaks, or a concrete input " +
-    "and the wrong output it produces.",
-  "Everything else is a note, not a blocker: inputs far outside plausible use (numbers beyond the safe integer " +
-    "range, years past 9999, deliberately hostile input to an internal helper), hardening, style, and tests the " +
-    "request did not ask for. Notes never fail a review.",
-  "If the request contradicts itself or the existing code, say so under REQUEST CONFLICT. A conflict is not a " +
-    "defect of the code and does not fail the review on its own.",
-  "Examples. Blocker (1): the request says temperatures are rounded to one decimal and toFahrenheit(21.05) " +
-    "returns 69.89. Blocker (2): the change renames the exported loadConfig to readConfig while scripts/deploy.js " +
-    'still calls loadConfig. Blocker (3): normalizeEmail(" Ann@Example.com ") keeps the spaces that form input ' +
-    "routinely has. Blocker (5): asked to add a CSV export, the change also renames variables across the billing " +
-    "module. Note, not a blocker: a helper that formats a person's age is not checked against an age of 10**20.",
-].join("\n");
-
 /**
- * The definition of a blocker with feature `probes` (decision 2026-12-10). Rule 3 covers only inputs the request
- * covers, and every blocker quotes what it breaks. What forced it: in the gpt-6-luna run of 2026-12-10, 5 of the 8
+ * The definition of a blocker (decision 2026-12-10). Rule 3 covers only inputs the request covers, and every blocker
+ * quotes what it breaks. What forced it: in the gpt-6-luna run of 2026-12-10, 5 of the 8
  * sign-off reviews that answered FAIL did so on deliveries the task's verifier passed, each time on an input the
  * request did not cover, and each cost a fix round and a second review; meanwhile the 4 deliveries that were wrong
  * all broke a plain sentence of their request and all were signed off.
  */
-export const PROBE_BLOCKER_STANDARD = [
+export const BLOCKER_STANDARD = [
   "What counts as a blocker. A finding is a blocker only if it does one of these five things:",
   "1. It breaks something the request states, including its examples.",
   "2. It breaks existing behaviour that code, tests or callers rely on.",
@@ -69,12 +45,12 @@ export const PROBE_BLOCKER_STANDARD = [
 ].join("\n");
 
 /**
- * How a sign-off review answers with feature `probes` (decision 2026-12-10): reading confirms no behaviour; a
+ * How the verify review answers (decisions 2026-12-10 and 2026-12-11): reading confirms no behaviour; a
  * behaviour no run in the evidence shows becomes a probe for the worker to run. The 4 wrong deliveries of the
  * 2026-12-10 run were each exposed by one input taken from a sentence of their request, and the reviewer, which
  * cannot run anything, passed all 4 by reading the code and the worker's own thin runs.
  */
-export const PROBE_SIGNOFF_ANSWER_FORMAT = [
+export const SIGNOFF_ANSWER_FORMAT = [
   "Answer with one of these first lines, exactly:",
   "VERDICT: PASS when you found no blocker and every behaviour the request asks for is confirmed. A behaviour is " +
     "confirmed only by a run in the evidence that exercises it with a concrete input and shows the output the " +
@@ -95,7 +71,7 @@ export const PROBE_SIGNOFF_ANSWER_FORMAT = [
     "probes), NOTES (at most 5, one line each, or none), REQUEST CONFLICT (or none). A partial review cannot pass.",
 ].join("\n");
 
-/** With feature `probes`, how a review that checks the probes' runs judges them (final-review.ts). */
+/** How a verify review that checks the probes' runs judges them (final-review.ts). */
 export const PROBE_EVIDENCE_RULE =
   "The items below are probes. The PROBE RUNS section shows the last recorded run of each probe's command, command " +
   "and output in full; judge each probe by that run, and by whether it came after the last change to the code. A " +
@@ -107,17 +83,7 @@ export const PROBE_EVIDENCE_RULE =
   "probe expects.\n";
 
 /**
- * With feature `probes`, the first sign-off hold asks for the runs before the review (decision 2026-12-11): in the
- * two probes runs 23 of 32 first reviews answered UNVERIFIED for want of a run, and each such round cost a review and
- * a worker turn.
- */
-export const SIGNOFF_PROBES_FIRST =
-  "Before the call, run for each behaviour the request states one command on a concrete input taken from the " +
-  "request's words that prints the result, and show what it printed: the review confirms behaviour only from runs " +
-  "Daddy recorded, and asks for a run of whatever no run shows. ";
-
-/**
- * The user's request as a sign-off review is given it, with feature `probes` (decision 2026-12-10, second). Without
+ * The user's request as the verify review is given it (decision 2026-12-10, second). Without
  * it the review sees only the worker's own summary in its task: in the gpt-6-luna probes run of 2026-12-10 every
  * request sentence a review quoted was the worker's paraphrase, and the one wrong delivery signed off broke a part of
  * a sentence that the paraphrase had dropped.
@@ -135,34 +101,6 @@ export function originalRequestSection(prompt: string): string {
     shown
   );
 }
-
-/** The blocker definition and the sign-off answer form, with or without feature `probes`. */
-export const blockerStandard = (probes: boolean) => (probes ? PROBE_BLOCKER_STANDARD : BLOCKER_STANDARD);
-export const signoffAnswerFormat = (probes: boolean) => (probes ? PROBE_SIGNOFF_ANSWER_FORMAT : SIGNOFF_ANSWER_FORMAT);
-
-/** How the cold review answers: PASS or FAIL, then its sections. */
-export const COLD_REVIEW_ANSWER_FORMAT = [
-  "Answer in this form. The first line is exactly VERDICT: PASS or VERDICT: FAIL; FAIL only when there is at " +
-    "least one blocker.",
-  "BLOCKERS: one line each, `- [file:line] the flaw — its source — the minimal fix`, or none",
-  "NOTES: at most 5, one line each, or none",
-  "REQUEST CONFLICT: where the request contradicts itself or the existing code, or none",
-  "You see a diff and the runs below, not the program: a requirement to show a run, or one that no run covers, is " +
-    "not a blocker here; list it under NOTES as unconfirmed.",
-].join("\n");
-
-/** How a sign-off review answers: one of three verdicts, then its sections. */
-export const SIGNOFF_ANSWER_FORMAT = [
-  "Answer with one of these first lines, exactly:",
-  "VERDICT: PASS when you found no blocker and nothing the request asks remains unconfirmed. A requirement is " +
-    "confirmed by a run in the evidence that exercises it, or by code simple enough that reading it settles it. A " +
-    "run confirms only the inputs it ran: judge every other case the request names from the code.",
-  "VERDICT: FAIL when you found at least one blocker.",
-  "VERDICT: UNVERIFIED when you found no blocker but could not confirm something the request asks.",
-  "Then these sections: BLOCKERS (FAIL only, one line each with its source), UNCONFIRMED (UNVERIFIED only, one " +
-    "line for each thing you could not confirm), NOTES (at most 5, one line each, or none), REQUEST CONFLICT " +
-    "(or none). A partial review cannot pass.",
-].join("\n");
 
 export type ReviewVerdict = "PASS" | "FAIL" | "UNVERIFIED";
 
@@ -264,18 +202,4 @@ export function signoffVerdict(answer: string, alsoBlocked = false): ReviewVerdi
   const said = reviewVerdict(answer);
   const blockers = alsoBlocked || reviewSection(answer, "BLOCKERS").length > 0;
   return said === "PASS" && blockers ? undefined : said === "UNVERIFIED" && blockers ? "FAIL" : said;
-}
-
-export function reviewRemarks(text: string): string | undefined {
-  const notes = reviewSection(text, "NOTES").slice(0, 5);
-  const conflict = reviewSection(text, "REQUEST CONFLICT");
-  const parts = [
-    ...(notes.length
-      ? ["Notes (not blocking):", ...notes.map((line) => (line.startsWith("-") ? line : `- ${line}`))]
-      : []),
-    ...(conflict.length
-      ? ["Request conflict:", ...conflict.map((line) => (line.startsWith("-") ? line : `- ${line}`))]
-      : []),
-  ];
-  return parts.length ? parts.join("\n") : undefined;
 }

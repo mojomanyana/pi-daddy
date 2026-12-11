@@ -2,13 +2,14 @@
  * The model calls pi-daddy makes itself reach the session file with their usage, and the ambition benchmark's own
  * reader adds them to the session's total (decision 2026-12-01). The actual Pi CLI runs as the benchmark runs it
  * (print mode, JSON events, a seeded Ambitious session file, the benchmark's hermetic ecosystem settings) with the
- * scripted provider of `extension-usage-extension.ts`: the session calls `quick_review`, writes two files, and the
- * automatic cold review runs before it settles. No network, no credential.
+ * scripted provider of `extension-usage-extension.ts`: the session calls `quick_review`, then writes two files and
+ * settles (no review: the profile has no `review` definition). The seeded selection names an emphasis, as one stored
+ * before 2.0.0 does; it still parses. No network, no credential.
  *
- * Breaks if: `quick_review` or the cold review stops recording `pi-daddy:model-usage:v1` entries, records them
- * without the provider's usage, or stops closing `quick_review` with its `tool` entry (the benchmark then reports
- * the session's total as unknown); if quick_review's result stops carrying its usage (Pi's own statistics miss it);
- * or if benchmarks/ambition/observe.mjs stops adding the recorded calls (the total misses 96 tokens).
+ * Breaks if: `quick_review` stops recording `pi-daddy:model-usage:v1` entries, records them without the provider's
+ * usage, or stops closing `quick_review` with its `tool` entry (the benchmark then reports the session's total as
+ * unknown); if quick_review's result stops carrying its usage (Pi's own statistics miss it); or if
+ * benchmarks/ambition/observe.mjs stops adding the recorded calls (the total misses 32 tokens).
  */
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -19,7 +20,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { MODEL, PROVIDER } from "./scripted-provider.ts";
-import { COLD_REVIEW, QUICK_REVIEW, ROOT_TURN } from "./extension-usage-extension.ts";
+import { QUICK_REVIEW, ROOT_TURN } from "./extension-usage-extension.ts";
 
 const cli =
   process.env.DADDY_TEST_PI_CLI ??
@@ -28,7 +29,7 @@ const daddy = fileURLToPath(new URL("../../extensions/grants.ts", import.meta.ur
 const provider = fileURLToPath(new URL("./extension-usage-extension.ts", import.meta.url));
 const observePath = fileURLToPath(new URL("../../../../benchmarks/ambition/observe.mjs", import.meta.url));
 
-test("quick_review and the cold review record their usage, and the benchmark's reader adds it", async (t) => {
+test("quick_review records its usage, and the benchmark's reader adds it", async (t) => {
   const observe = await import(pathToFileURL(observePath).href);
   const root = mkdtempSync(join(tmpdir(), "daddy-extension-usage-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -54,7 +55,6 @@ test("quick_review and the cold review record their usage, and the benchmark's r
       autoOnStartup: true,
       models: {},
       dashboard: { autoStart: false, autoSplit: false },
-      escalation: { auto: false },
       harvest: { mode: "off" },
     }),
   );
@@ -122,14 +122,10 @@ test("quick_review and the cold review record their usage, and the benchmark's r
 
   const session = observe.readSession(sessionFile);
   const purposes = session.modelUsage.calls.map((call: any) => [call.purpose, call.ended, call.unavailable]);
-  assert.deepEqual(purposes, [
-    ["quick-review", true, null],
-    ["cold-review", true, null],
-  ]);
-  const [review, cold] = session.modelUsage.calls;
+  assert.deepEqual(purposes, [["quick-review", true, null]]);
+  const [review] = session.modelUsage.calls;
   assert.deepEqual(review.usage, QUICK_REVIEW);
   assert.equal(review.model, `${PROVIDER}/${MODEL}`);
-  assert.deepEqual(cold.usage, COLD_REVIEW);
   assert.deepEqual(session.modelUsage.tools, { [review.toolCallId]: { toolName: "quick_review", calls: 1 } });
 
   const usage = observe.sessionUsage({
@@ -142,12 +138,12 @@ test("quick_review and the cold review record their usage, and the benchmark's r
   assert.deepEqual(usage.unmetered, []);
   assert.deepEqual(usage.root, { tokens: turns * ROOT_TURN.totalTokens, costUsd: turns * ROOT_TURN.cost.total });
   assert.deepEqual(usage.extension, {
-    calls: 2,
-    byPurpose: { "quick-review": 1, "cold-review": 1 },
-    tokens: 96,
-    costUsd: 0.375,
+    calls: 1,
+    byPurpose: { "quick-review": 1 },
+    tokens: 32,
+    costUsd: 0.25,
   });
-  assert.deepEqual(usage.total, { tokens: turns + 96, costUsd: turns * 0.5 + 0.375 });
+  assert.deepEqual(usage.total, { tokens: turns + 32, costUsd: turns * 0.5 + 0.25 });
 
   // Pi's own accounting: quick_review's persisted tool result carries its usage.
   const entries = readFileSync(sessionFile, "utf8")

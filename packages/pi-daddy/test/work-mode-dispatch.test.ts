@@ -21,7 +21,7 @@ interface Launch {
   mode?: string;
   prompts: string[];
 }
-const ambitious: WorkModeSelection = { mode: "ambitious", emphases: ["depth"] };
+const ambitious: WorkModeSelection = { mode: "ambitious", emphases: [] };
 const standard: WorkModeSelection = { mode: "standard", emphases: [] };
 
 test("dispatch captures before its first await, preserves one retry, and isolates the later Standard request", async () => {
@@ -112,7 +112,8 @@ else process.stdout.write("read complete");
     assert.equal(retried.length, 2);
     for (const launch of retried) {
       assert.deepEqual(JSON.parse(launch.mode!), ambitious);
-      assert.equal(launch.prompts.filter((prompt) => prompt.includes("Working style: Ambitious")).length, 1);
+      // Since 2.0.0 the mode reaches a child as data only, never as guidance (decision 2026-12-11).
+      assert.equal(launch.prompts.filter((prompt) => prompt.includes("Working style")).length, 0);
     }
     process.env[ENV_WORK_MODE] = JSON.stringify(ambitious);
     const next = await call("next ordinary read");

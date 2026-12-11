@@ -104,7 +104,6 @@ export interface StartWebDashboardOptions {
   readonly onSteer?: (message: string, deliverAs: "steer" | "followUp") => Promise<void> | void;
   readonly onAutoModeChange?: (enabled: boolean) => Promise<void> | void;
   readonly onConfigChange?: (patch: WebDashboardConfigUpdate) => Promise<void> | void;
-  readonly onEscalate?: (reason?: string) => Promise<void> | void;
   readonly onHarvest?: (
     reason?: string,
   ) =>
@@ -187,12 +186,11 @@ function renderHtml(token: string): string {
     <h2>Ecosystem activity</h2><div id="ecosystem-activity" style="white-space:pre-wrap"></div>
   </div>
   <div class="card">
-    <h2>Live Steering & Escalation</h2>
+    <h2>Live Steering</h2>
     <textarea id="steer-text" rows="2" placeholder="Steer active run or queue follow-up…"></textarea>
     <div class="bar">
       <button class="primary" onclick="sendSteer('steer')">Steer Now</button>
       <button onclick="sendSteer('followUp')">Queue Follow-up</button>
-      <button onclick="escalate()">Escalate to Strong</button>
       <button onclick="harvestEval()">Harvest Eval</button>
       <span id="steer-msg" class="msg"></span>
     </div>
@@ -200,17 +198,13 @@ function renderHtml(token: string): string {
   <div class="grid2">
     <div class="card">
       <h2>Work Mode & Permissions</h2>
-      <p>Work mode changes how Pi approaches the task. Daddy Auto approves eligible tool requests. Switching Auto also switches Bookie memory for this session.</p>
+      <p>Standard reviews only when you ask for a review. Ambitious adds the verify review to every change of 2 or
+        more files or 60 or more lines. Daddy Auto approves eligible tool requests. Switching Auto also switches
+        Bookie memory for this session.</p>
       <div class="row">Current: <strong id="wm">-</strong></div>
-      <div class="bar" style="margin-top:6px">
-        <label class="chk"><input type="checkbox" value="speed" class="emp" />speed</label>
-        <label class="chk"><input type="checkbox" value="altitude" class="emp" />altitude</label>
-        <label class="chk"><input type="checkbox" value="depth" class="emp" />depth</label>
-        <label class="chk"><input type="checkbox" value="range" class="emp" />range</label>
-      </div>
       <div class="bar">
         <button onclick="applyMode('standard')">Standard</button>
-        <button class="primary" onclick="applyMode('ambitious')">Apply Ambitious</button>
+        <button class="primary" onclick="applyMode('ambitious')">Ambitious</button>
         <button id="auto-btn" onclick="toggleAuto()">Auto: OFF</button>
       </div>
       <div id="wm-msg" class="msg"></div>
@@ -291,10 +285,7 @@ function render(s) {
   ab.textContent = 'Auto: ' + (s.autoEnabled ? 'ON' : 'OFF');
   ab.className = s.autoEnabled ? 'primary' : '';
   const sel = s.workMode && s.workMode.selection;
-  document.getElementById('wm').textContent = sel ? (sel.mode === 'standard' ? 'Standard' : 'Ambitious (' + (sel.emphases.join('+') || 'balanced') + ')') : 'Standard';
-  for (const el of document.querySelectorAll('.emp')) {
-    if (document.activeElement !== el) el.checked = !!(sel && sel.emphases && sel.emphases.includes(el.value));
-  }
+  document.getElementById('wm').textContent = sel && sel.mode === 'ambitious' ? 'Ambitious (verify every change)' : 'Standard';
   const t = s.modelTiers || {};
   for (const [id, val] of [['m-fast', t.fast], ['m-work', t.work], ['m-strong', t.strong]]) {
     const el = document.getElementById(id);
@@ -340,17 +331,12 @@ async function sendSteer(deliverAs) {
   if (r.ok) { box.value = ''; msg.textContent = deliverAs === 'steer' ? 'Steered.' : 'Queued.'; }
   else msg.textContent = r.data.error || 'Failed';
 }
-async function escalate() {
-  const r = await post('/api/escalate', { reason: 'operator-requested' });
-  document.getElementById('steer-msg').textContent = r.ok ? 'Escalation requested.' : (r.data.error || 'Failed');
-}
 async function harvestEval() {
   const r = await post('/api/harvest', { reason: 'web-panel' });
   document.getElementById('steer-msg').textContent = r.ok ? ('Harvested: ' + (r.data.scenarioId || 'saved')) : (r.data.error || 'Failed');
 }
 async function applyMode(mode) {
-  const emphases = mode === 'ambitious' ? [...document.querySelectorAll('.emp:checked')].map(e => e.value) : [];
-  const r = await post('/api/work-mode', { mode, emphases, scope: 'session' });
+  const r = await post('/api/work-mode', { mode, emphases: [], scope: 'session' });
   document.getElementById('wm-msg').textContent = r.ok ? 'Updated.' : (r.data.error || 'Failed');
 }
 async function toggleAuto() {
@@ -470,10 +456,6 @@ export async function startWebDashboard(options: StartWebDashboardOptions): Prom
           } else if (parsed.pathname === "/api/config") {
             if (!options.onConfigChange) throw new Error("Config editing unavailable");
             await options.onConfigChange(data as WebDashboardConfigUpdate);
-          } else if (parsed.pathname === "/api/escalate") {
-            if (!options.onEscalate) throw new Error("Escalation unavailable");
-            const reason = typeof data.reason === "string" ? data.reason.slice(0, 200) : undefined;
-            await options.onEscalate(reason);
           } else if (parsed.pathname === "/api/harvest") {
             if (!options.onHarvest) throw new Error("Harvest unavailable");
             const reason = typeof data.reason === "string" ? data.reason.slice(0, 200) : undefined;

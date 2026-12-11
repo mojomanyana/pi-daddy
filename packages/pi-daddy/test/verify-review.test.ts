@@ -1,9 +1,9 @@
 /**
- * Standard gives a delivered change one independent check, the final sign-off review (AGENTS.md decision of
- * 2026-12-03, "Standard: one independent check, the sign-off, armed by the delivered change"). What forces it: in the
- * 2026-12 benchmark runs a complex task cost plain Pi about 7 model calls and Standard 17 to 18, in the sequence
- * build, review, fix, sign-off review, fix, fix check, and two same-model reviews of one task contradicted each other.
- * These are limits and arming rules; nothing here shows that a live session costs less or keeps its quality.
+ * The verify review (AGENTS.md decisions of 2026-12-03 and 2026-12-11): when it is on, a delivered change gets one
+ * independent check at the end, armed by the change itself. It is on by the `verify` switch and in Ambitious for a
+ * change of 2 or more files or 60 or more changed lines, and for any change when the user's request asks for a
+ * review; Standard otherwise has none. The review rounds the model may start itself follow the stated size in both
+ * modes. These are limits and arming rules; nothing here shows that a live session costs less or keeps its quality.
  */
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
@@ -31,11 +31,10 @@ import {
   REVIEW_MIN_LINES,
   REVIEW_ROUNDS_BY_SIZE,
   reviewRoundLimit,
-  STANDARD_REVIEW_ROUNDS_BY_SIZE,
-  standardReviewRoundLimit,
-  standardReviewRoundRefusal,
+  reviewRoundRefusal,
   standardWorkMode,
 } from "../src/kernel/work-mode.ts";
+import type { VerifyRule } from "../extensions/final-review.ts";
 import { nativeOutcome } from "./final-review-harness.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
@@ -48,7 +47,7 @@ const contentOf = (result: { entries?: unknown[] } | undefined) =>
   String((result?.entries?.at(-1) as { content?: unknown })?.content);
 const lines = (count: number, tag = "v") =>
   Array.from({ length: count }, (_, index) => `${tag}${index}`).join("\n") + "\n";
-/** What a session needs for Daddy to ask it for a sign-off review: delegation, depth and a `review` definition. */
+/** What a session needs for Daddy to ask it for a verify review: delegation, depth and a `review` definition. */
 const reviewer = {
   mayDelegate: true,
   maxDepth: 3,
@@ -67,25 +66,23 @@ async function checkout() {
   git("commit", "-qm", "base");
   return { cwd, git };
 }
-/** A Standard request of the owning parent, started as work-mode.ts starts it. */
-function standardRequest(session: GrantsSession, cwd: string) {
-  beginReviewedRequest(session, cwd, beginRequestSnapshot(session, cwd), true);
+/** A request of the owning parent with verify on by `rule`, started as work-mode.ts starts it. */
+function verifyRequest(session: GrantsSession, cwd: string, rule: VerifyRule = "size") {
+  beginReviewedRequest(session, cwd, beginRequestSnapshot(session, cwd), rule);
 }
 
-// Breaks if STANDARD_REVIEW_ROUNDS_BY_SIZE or standardReviewRoundLimit (src/kernel/work-mode.ts) allows a round at
-// small, medium or unsized again, if asksForReview is widened to substrings or dropped, or if the refusal stops
-// saying what happens instead (the model then retries its review).
-test("Standard's round table, the explicit-review rule and the refusal text", () => {
-  assert.deepEqual(STANDARD_REVIEW_ROUNDS_BY_SIZE, { small: 0, medium: 0, large: 1 });
-  assert.deepEqual(REVIEW_ROUNDS_BY_SIZE, { small: 0, medium: 1, large: 2 }, "Ambitious keeps its table");
-  assert.equal(reviewRoundLimit(undefined), 2, "and two rounds when unsized");
+// Breaks if REVIEW_ROUNDS_BY_SIZE or reviewRoundLimit (src/kernel/work-mode.ts) allows a round at small, medium or
+// unsized again, if asksForReview is widened to substrings or dropped, or if the refusal stops saying what happens
+// instead (the model then retries its review).
+test("the round table, the explicit-review rule and the refusal text", () => {
+  assert.deepEqual(REVIEW_ROUNDS_BY_SIZE, { small: 0, medium: 0, large: 1 });
   assert.deepEqual([REVIEW_MIN_FILES, REVIEW_MIN_LINES], [2, 60]);
   for (const size of ["small", "medium", undefined] as const) {
-    assert.equal(standardReviewRoundLimit(size, false), 0, `${size}: no round`);
-    assert.equal(standardReviewRoundLimit(size, true), 1, `${size}: one round when the user asks for a review`);
+    assert.equal(reviewRoundLimit(size, false), 0, `${size}: no round`);
+    assert.equal(reviewRoundLimit(size, true), 1, `${size}: one round when the user asks for a review`);
   }
-  assert.equal(standardReviewRoundLimit("large", false), 1);
-  assert.equal(standardReviewRoundLimit("large", true), 1, "an explicit request does not add a second round");
+  assert.equal(reviewRoundLimit("large", false), 1);
+  assert.equal(reviewRoundLimit("large", true), 1, "an explicit request does not add a second round");
   for (const asking of [
     "Fix the limiter and get a review of it",
     "REVIEW my change",
@@ -104,15 +101,17 @@ test("Standard's round table, the explicit-review rule and the refusal text", ()
     "",
   ])
     assert.equal(asksForReview(other), false, other);
-  const first = standardReviewRoundRefusal("delegate", 0);
-  assert.match(first, /^delegate did not run: in Standard a delivered change gets one independent check/);
-  assert.match(first, /Daddy asks for one final sign-off review when the change is large enough/);
-  assert.match(first, /2 or more files, or 60 or more changed lines\); do not start your own/);
-  assert.match(first, /Do not call this again: finish the work/);
-  assert.doesNotMatch(first, /state the new size/, "the refusal does not invite a larger size");
-  const spent = standardReviewRoundRefusal("quick_review", 1);
-  assert.match(spent, /already had 1 review round, all Standard allows[\s\S]*list its remaining findings/);
-  assert.match(spent, /Daddy asks for one final sign-off review when the change is large enough/);
+  const verified = reviewRoundRefusal("delegate", 0, true);
+  assert.match(verified, /^delegate did not run: a review during the work is for large work, or one when the user/);
+  assert.match(verified, /Daddy asks for one final verify review of the delivered change; do not start your own/);
+  assert.match(verified, /Do not call this again: finish the work/);
+  assert.doesNotMatch(verified, /state the new size/, "the refusal does not invite a larger size");
+  const plain = reviewRoundRefusal("delegate", 0, false);
+  assert.doesNotMatch(plain, /Daddy asks/, "no verify review promised where none will come");
+  assert.match(plain, /finish the work, run the covering tests and give your final reply/);
+  const spent = reviewRoundRefusal("quick_review", 1, true);
+  assert.match(spent, /already had 1 review round, all it allows[\s\S]*list its remaining findings/);
+  assert.match(spent, /Daddy asks for one final verify review/);
 });
 
 // Breaks if changeSinceSnapshot (extensions/request-snapshot.ts) stops counting a kind of change (edited, new,
@@ -138,14 +137,13 @@ test("the delivered change is measured from the request-start snapshot in files 
   assert.equal(beginRequestSnapshot(owner(), bare), undefined, "no Git: no snapshot");
 });
 
-// Breaks if armByDelivery (extensions/final-review.ts) is removed or stops being called by settleReviewedRequest
-// (Standard would then get no independent check at all, since its review rounds are gone), if its threshold moves,
-// or if it arms on an aborted run, on work that predates the request, or outside Standard.
-test("Standard arms sign-off by the delivered change: two files or sixty changed lines, nothing below", async () => {
+// Breaks if armByDelivery (extensions/final-review.ts) is removed or stops being called by settleReviewedRequest, if
+// its threshold moves, or if it arms on an aborted run or on work that predates the request.
+test("verify by size arms on the delivered change: two files or sixty changed lines, nothing below", async () => {
   const fixture = async () => {
     const { cwd, git } = await checkout();
     const session = owner();
-    standardRequest(session, cwd);
+    verifyRequest(session, cwd);
     return { cwd, git, session };
   };
   const small = await fixture();
@@ -197,83 +195,57 @@ test("Standard arms sign-off by the delivered change: two files or sixty changed
   await writeFile(join(cwd, "lib.ts"), lines(80, "lib") + lines(90, "wip"));
   await writeFile(join(cwd, "NOTES.md"), lines(70, "note"));
   const dirty = owner();
-  standardRequest(dirty, cwd);
+  verifyRequest(dirty, cwd);
   await writeFile(join(cwd, "app.ts"), lines(80, "app") + "a\n");
   assert.equal(settleReviewedRequest(dirty, boundary), undefined, "a one-line change beside 160 lines of WIP");
 });
 
-// Breaks if: feature `nosignoff` stops switching the sign-off off, switches it off when it is not named (the default,
-// an empty list, `all`), or leaves the refusal of a worker's own review promising a sign-off that will not come. It
-// exists to measure the guards without the review (2026-12-08); it is no default.
-test("with nosignoff named, a delivered change owes no sign-off review; otherwise the rule stands", async (t) => {
-  const before = process.env.PI_DADDY_FEATURES;
-  t.after(() => {
-    if (before === undefined) delete process.env.PI_DADDY_FEATURES;
-    else process.env.PI_DADDY_FEATURES = before;
-  });
-  const large = async () => {
-    const { cwd } = await checkout();
-    const session = owner();
-    standardRequest(session, cwd);
-    await writeFile(join(cwd, "app.ts"), lines(80, "app") + lines(200, "added"));
-    await writeFile(join(cwd, "lib.ts"), lines(80, "lib") + "b\n");
-    return { cwd, session };
-  };
-  for (const named of ["nosignoff", "editcheck,brief,answer,nosignoff"]) {
-    process.env.PI_DADDY_FEATURES = named;
-    const off = await large();
-    assert.equal(settleReviewedRequest(off.session, boundary), undefined, `${named}: no hold`);
-    assert.equal(finalReviewHold(off.session, off.cwd), undefined);
-    assert.equal(finalReviewAssignment(off.session, "review", off.cwd), undefined, "and no review to assign");
-  }
-  for (const named of ["", "all", "editcheck,brief,answer,fixfirst"]) {
-    process.env.PI_DADDY_FEATURES = named;
-    const on = await large();
-    assert.equal(typeOf(settleReviewedRequest(on.session, boundary)), "pi-daddy-final-review", `"${named}": held`);
-  }
-  // Where sign-off cannot follow the delivery (here: no Git, so no start snapshot) a review that ran arms it. With
-  // the switch named, a Standard request owes none there either (2026-12-10): in the switch's first live run a
-  // worker's own quick_review armed a sign-off in two of nine sessions. Ambitious keeps its rule under the switch.
-  const unversioned = async (standard: boolean, by: "noted" | "started") => {
-    const bare = await tempDir("standard-signoff-off-");
-    const session = owner();
-    beginReviewedRequest(session, bare, beginRequestSnapshot(session, bare), standard);
-    assert.equal(signoffFollowsDelivery(session), false);
-    await writeFile(join(bare, "a.ts"), lines(80));
-    if (by === "noted") noteReviewRequest(session, "review", bare);
-    else startIndependentReview(session, "review", bare, ["tool:read"], "exec:worker-review");
-    return settleReviewedRequest(session, boundary);
-  };
-  for (const by of ["noted", "started"] as const) {
-    process.env.PI_DADDY_FEATURES = "editcheck,brief,answer,nosignoff";
-    assert.equal(await unversioned(true, by), undefined, `switch named, Standard, review ${by}: no hold`);
-    assert.ok(await unversioned(false, by), `switch named, not Standard, review ${by}: the rule stands`);
-    process.env.PI_DADDY_FEATURES = "editcheck,brief,answer";
-    assert.ok(await unversioned(true, by), `switch not named, Standard, review ${by}: the rule stands`);
-  }
-  // A worker that starts its own review is told the truth in either case.
-  const plain = standardReviewRoundRefusal("delegate", 0);
-  const off = standardReviewRoundRefusal("delegate", 0, true);
-  assert.match(plain, /Daddy asks for one final sign-off review/);
-  assert.match(off, /the sign-off review is switched off in this session/);
-  assert.doesNotMatch(off, /Daddy asks|Daddy starts it/);
-  assert.match(off, /finish the work, run the covering tests and give your final reply/);
-  assert.doesNotMatch(standardReviewRoundRefusal("quick_review", 1, true), /Daddy asks|sign-off/);
-  assert.match(standardReviewRoundRefusal("quick_review", 1, true), /already had 1 review round/);
-  assert.equal(standardReviewRoundRefusal("delegate", 0, false), plain, "unchanged when the switch is not on");
+// Breaks if a request that asks for a review stops getting the verify review of whatever it delivered, if one that
+// delivered nothing is held, or if verify off arms anything: not the delivery, not a review that ran (decision
+// 2026-12-11: Standard's sign-off review fixed none of 11 wrong deliveries in the runs read that day).
+test("verify any holds any delivered change; verify off holds none, whatever ran", async () => {
+  const { cwd } = await checkout();
+  const asked = owner();
+  verifyRequest(asked, cwd, "any");
+  assert.equal(settleReviewedRequest(asked, boundary), undefined, "nothing delivered: no hold");
+  await writeFile(join(cwd, "app.ts"), lines(80, "app").replace("app3\n", "changed\n"));
+  const hold = settleReviewedRequest(asked, boundary);
+  assert.equal(typeOf(hold), "pi-daddy-final-review", "one file, two lines");
+  assert.match(
+    contentOf(hold),
+    /the request asks for a review, this request changed 1 file \(2 lines added or removed\)/,
+  );
+
+  const other = await checkout();
+  const off = owner();
+  verifyRequest(off, other.cwd, "off");
+  assert.equal(signoffFollowsDelivery(off), false);
+  await writeFile(join(other.cwd, "app.ts"), lines(80, "app") + lines(200, "added"));
+  await writeFile(join(other.cwd, "lib.ts"), lines(80, "lib") + "b\n");
+  assert.equal(settleReviewedRequest(off, boundary), undefined, "a large change: no hold");
+  noteReviewRequest(off, "review", other.cwd);
+  startIndependentReview(off, "review", other.cwd, ["tool:read"], "exec:worker-review");
+  assert.equal(settleReviewedRequest(off, boundary), undefined, "a review that ran arms nothing either");
+  assert.equal(finalReviewAssignment(off, "review", other.cwd), undefined, "and there is no review to assign");
+  const bare = await tempDir("verify-off-bare-");
+  const unversioned = owner();
+  verifyRequest(unversioned, bare, "off");
+  await writeFile(join(bare, "a.ts"), lines(80));
+  noteReviewRequest(unversioned, "review", bare);
+  assert.equal(settleReviewedRequest(unversioned, boundary), undefined, "no Git and verify off: no hold");
 });
 
 // Breaks if signoffFollowsDelivery (extensions/final-review.ts) stops requiring what the rule relies on. Without a
 // start snapshot the delivery cannot be told from work that was already there (a dirty checkout would be held on a
 // question); without a `review` child the hold asks for a call that cannot run and the request ends BLOCKED.
-test("the rule needs a start snapshot and a reviewer it can ask; without either Standard keeps the older rule", async () => {
+test("the rule needs a start snapshot and a reviewer it can ask; without either a review that ran arms it", async () => {
   const { cwd } = await checkout();
   const change = async () => {
     await writeFile(join(cwd, "app.ts"), lines(80, "app") + `${Math.random()}\n`);
     await writeFile(join(cwd, "lib.ts"), lines(80, "lib") + `${Math.random()}\n`);
   };
   const able = owner();
-  standardRequest(able, cwd);
+  verifyRequest(able, cwd);
   assert.equal(signoffFollowsDelivery(able), true);
   const unable: [string, object][] = [
     ["no review definition", { ...reviewer, definitions: new Map([["build", { allowedTools: "read, edit" }]]) }],
@@ -283,25 +255,17 @@ test("the rule needs a start snapshot and a reviewer it can ask; without either 
   ];
   for (const [label, extra] of unable) {
     const session = owner(extra);
-    standardRequest(session, cwd);
+    verifyRequest(session, cwd);
     assert.equal(signoffFollowsDelivery(session), false, label);
     await change();
     assert.equal(settleReviewedRequest(session, boundary), undefined, `${label}: a large change is not held`);
     noteReviewRequest(session, "review", cwd);
     assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review", `${label}: a review arms`);
   }
-  // Ambitious, and any request not marked Standard: unchanged, armed by a review and never by the delivery.
-  const ambitious = owner();
-  beginReviewedRequest(ambitious, cwd, beginRequestSnapshot(ambitious, cwd));
-  assert.equal(signoffFollowsDelivery(ambitious), false);
-  await change();
-  assert.equal(settleReviewedRequest(ambitious, boundary), undefined, "Ambitious: no hold by delivery");
-  noteReviewRequest(ambitious, "review-perf", cwd);
-  assert.equal(typeOf(settleReviewedRequest(ambitious, boundary)), "pi-daddy-final-review", "Ambitious: review arms");
   // No snapshot (here: no Git): the older rule, and its fail-closed result once a review ran.
   const bare = await tempDir("standard-signoff-bare-");
   const unversioned = owner();
-  standardRequest(unversioned, bare);
+  verifyRequest(unversioned, bare);
   assert.equal(signoffFollowsDelivery(unversioned), false);
   await writeFile(join(bare, "a.ts"), lines(80));
   await writeFile(join(bare, "b.ts"), lines(80));
@@ -310,17 +274,17 @@ test("the rule needs a start snapshot and a reviewer it can ask; without either 
   assert.equal(typeOf(settleReviewedRequest(unversioned, boundary)), "pi-daddy-final-review-blocked");
   // A child session has no reviewed request at all.
   const child = owner({ ...reviewer, depth: 1 });
-  standardRequest(child, cwd);
+  verifyRequest(child, cwd);
   assert.equal(signoffFollowsDelivery(child), false);
   assert.equal(settleReviewedRequest(child, boundary), undefined);
 });
 
-// Breaks if noteReviewRequest or startIndependentReview (extensions/final-review.ts) arms sign-off in Standard again:
-// a requested review of a small change would be followed by a second, sign-off review of the same small change.
-test("in Standard a review during the work does not arm sign-off; only the delivered change does", async () => {
+// Breaks if noteReviewRequest or startIndependentReview (extensions/final-review.ts) arms the verify review where the
+// delivery can be measured: a review of a small change would be followed by a second review of the same change.
+test("where the delivery is measured, a review during the work does not arm the verify review; the change does", async () => {
   const { cwd } = await checkout();
   const session = owner();
-  standardRequest(session, cwd);
+  verifyRequest(session, cwd);
   await writeFile(join(cwd, "app.ts"), lines(80, "app") + "a\n");
   noteReviewRequest(session, "review", cwd);
   assert.equal(startIndependentReview(session, "review-security", cwd, ["tool:read"], "advisory"), undefined);
@@ -329,16 +293,20 @@ test("in Standard a review during the work does not arm sign-off; only the deliv
   assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review", "the second file arms it");
 });
 
-// Breaks if a delivery-armed hold stops using the sign-off rules that already existed: the complete review, the fix
-// check of only the changed files after a FAIL, the change check after a PASS, and BLOCKED after two failures.
-test("after arming, the existing sign-off rules apply: fix check, change check, two failures settle BLOCKED", async () => {
+// Breaks if an armed hold stops using the sign-off rules: the complete review with the instruction to fix a FAIL, the
+// fix check of only the changed files after a FAIL with the review's words shown and fix-first wording (decision
+// 2026-12-06, built in since 2026-12-11), the change check after a PASS, and BLOCKED after two failures.
+test("after arming: fix first, fix check, change check, two failures settle BLOCKED", async () => {
   const fixture = async () => {
     const { cwd } = await checkout();
     const session = owner();
-    standardRequest(session, cwd);
+    verifyRequest(session, cwd);
     await writeFile(join(cwd, "app.ts"), lines(80, "app") + "a\n");
     await writeFile(join(cwd, "lib.ts"), lines(80, "lib") + "b\n");
-    assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+    const first = settleReviewedRequest(session, boundary);
+    assert.equal(typeOf(first), "pi-daddy-final-review");
+    assert.match(contentOf(first), /If the review answers VERDICT: FAIL, do not stop there/);
+    assert.match(contentOf(first), /Blockers are to be fixed; notes are not/);
     const review = async (paths: string[], verdict = "VERDICT: PASS") => {
       const assignment = finalReviewAssignment(session, "review", cwd)!;
       startIndependentReview(session, "review", cwd, ["tool:read"], "signoff", assignment)!.finish(
@@ -363,7 +331,10 @@ test("after arming, the existing sign-off rules apply: fix check, change check, 
   const fixed = await fixture();
   await fixed.review(["app.ts", "lib.ts"], failing);
   await writeFile(join(fixed.cwd, "app.ts"), lines(80, "app") + "fixed\n");
-  assert.equal(typeOf(settleReviewedRequest(fixed.session, boundary)), "pi-daddy-final-review");
+  const fixHold = settleReviewedRequest(fixed.session, boundary);
+  assert.equal(typeOf(fixHold), "pi-daddy-final-review");
+  assert.match(contentOf(fixHold), /The review said:\nVERDICT: FAIL[\s\S]*Fix each blocker in the code now/);
+  assert.match(contentOf(fixHold), /Then make this call, once/);
   const fix = finalReviewAssignment(fixed.session, "review", fixed.cwd)!;
   assert.equal(fix.fixCheck, failing, "after a FAIL the fix gets a fix check");
   assert.deepEqual(JSON.parse(fix.files!.material).readInFull, ["app.ts"], "of only the changed files");
@@ -380,7 +351,7 @@ test("after arming, the existing sign-off rules apply: fix check, change check, 
   assert.match(contentOf(end), /all 2 sign-off reviews/);
 });
 
-/** The owning parent with the real hooks of registerWorkMode, able to be asked for a sign-off review. */
+/** The owning parent with the real hooks of registerWorkMode, able to be asked for a verify review. */
 async function hooked(t: { after: (fn: () => unknown) => void }, extra: object = reviewer, tools?: string[]) {
   const { cwd } = await checkout();
   const session = {
@@ -398,19 +369,11 @@ async function hooked(t: { after: (fn: () => unknown) => void }, extra: object =
     registerCommand: () => {},
     ...(tools ? { getActiveTools: () => tools } : {}),
   } as unknown as ExtensionAPI;
-  const reviews: string[] = [];
   const ctx = {
     sessionManager: { getSessionId: () => "signoff-native", getEntries: () => records, getBranch: () => records },
     ui: { notify: () => {} },
     cwd,
     model: { provider: "fixture", id: "active" },
-    modelRegistry: {
-      find: (provider: string, id: string) => ({ provider, id }),
-      streamSimple: (model: { id: string }) => {
-        reviews.push(model.id);
-        return { result: async () => ({ content: [{ type: "text", text: "VERDICT: PASS" }] }) };
-      },
-    },
   } as unknown as ExtensionContext;
   await initializeSessionAutoMode(session, {}, "signoff-native");
   t.after(() => closeSessionAutoMode(session));
@@ -419,7 +382,6 @@ async function hooked(t: { after: (fn: () => unknown) => void }, extra: object =
   return {
     cwd,
     session,
-    reviews,
     start: (prompt = "Build the limiter") =>
       hooks.get("before_agent_start")!({ prompt, systemPromptOptions: { sections: {} } }, ctx),
     typed: (text: string) => hooks.get("input")!({ type: "input", text, source: "interactive" }, ctx),
@@ -434,96 +396,72 @@ async function hooked(t: { after: (fn: () => unknown) => void }, extra: object =
     },
   };
 }
-const withStrongModel = (t: { after: (fn: () => unknown) => void }, dir: string) => {
-  const previous = { ...process.env };
+/** PI_DADDY_FEATURES for the test, so the operator's saved settings play no part. */
+const features = (t: { after: (fn: () => unknown) => void }, names: string) => {
+  const previous = process.env.PI_DADDY_FEATURES;
   t.after(() => {
-    for (const key of ["PI_ECO_MODEL_STRONG", "PI_CODING_AGENT_DIR", "PI_DADDY_AUTO_REVIEW"]) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
-    }
+    if (previous === undefined) delete process.env.PI_DADDY_FEATURES;
+    else process.env.PI_DADDY_FEATURES = previous;
   });
-  process.env.PI_CODING_AGENT_DIR = dir;
-  process.env.PI_ECO_MODEL_STRONG = "fixture/strong";
-  delete process.env.PI_DADDY_AUTO_REVIEW;
+  process.env.PI_DADDY_FEATURES = names;
 };
 const reviewCalls: [string, unknown][] = [
   ["delegate", { agent: "review" }],
   ["delegate", { agent: "review-security" }],
   ["delegate_all", { children: [{ agent: "build" }, { agent: "review-perf" }] }],
-  ["delegate_chain", { steps: [{ agent: "build" }, { agent: "review" }] }],
   ["quick_review", { role: "review" }],
 ];
 
-// Breaks if the tool_call hook (extensions/review-budget.ts) applies REVIEW_ROUNDS_BY_SIZE to Standard again (one
-// round at medium, two when unsized), if the automatic cold review runs below large, or if the settle hook stops
-// arming sign-off whatever size the model stated. This is the sequence the benchmark paid for twice: a
-// model-initiated review, then the sign-off review.
-test("Standard at small, medium or unsized: no review round, no cold review, one sign-off hold for a real change", async (t) => {
+// Breaks if Standard asks for a verify review again without the switch or a request for one (decision 2026-12-11),
+// if the `verify` switch stops arming it by the delivered change, or if a review the model starts below large runs.
+test("Standard: no verify review by default; with the switch, one hold for a large enough change", async (t) => {
   const f = await hooked(t);
-  withStrongModel(t, f.cwd);
+  features(t, "");
   for (const size of ["Size: small (one file)", "Size: medium", undefined]) {
     f.start();
-    if (size) f.say(size);
+    if (size) f.say(`${size}. Wrote the code.`);
     for (const [tool, input] of reviewCalls) {
       const refused = f.call(tool, input);
       assert.equal(refused?.block, true, `${size}: ${tool} ${JSON.stringify(input)}`);
-      assert.match(refused.reason, /Daddy asks for one final sign-off review when the change is large enough/);
-      assert.match(refused.reason, /do not start your own/);
+      assert.doesNotMatch(refused.reason, /Daddy asks/, "no verify review is promised");
     }
     assert.equal(f.call("delegate", { agent: "build" }), undefined, "other work is not a review");
     assert.equal(f.call("quick_review", { role: "architect" }), undefined);
     await f.deliver(["app.ts", "lib.ts"]);
-    const hold = await f.settle();
-    assert.equal(typeOf(hold), "pi-daddy-final-review", `${size}: the delivered change is held for sign-off`);
-    assert.equal(hold.continue, true);
-    assert.equal(f.call("delegate", { agent: "review" }), undefined, "the sign-off review Daddy asked for runs");
-    assert.equal(f.call("quick_review", { role: "review" })?.block, true, "any other review is still refused");
+    assert.equal(await f.settle(), undefined, `${size}: no hold`);
     f.settled();
   }
-  assert.deepEqual(f.reviews, [], "no automatic cold review below large");
-  // A small change, whatever the size says: no hold, no review of any kind. The reply reports work: a bare size line
-  // with no tool run would be sent on (decision 2026-12-05).
+  process.env.PI_DADDY_FEATURES = "verify";
+  f.start();
+  f.say("Size: medium. Wrote the code.");
+  assert.match(f.call("delegate", { agent: "review" }).reason, /Daddy asks for one final verify review/);
+  await f.deliver(["app.ts", "lib.ts"]);
+  const hold = await f.settle();
+  assert.equal(typeOf(hold), "pi-daddy-final-review", "the switch holds the delivered change");
+  assert.equal(hold.continue, true);
+  assert.equal(f.call("delegate", { agent: "review" }), undefined, "the verify review Daddy asked for runs");
+  assert.equal(f.call("quick_review", { role: "review" })?.block, true, "any other review is still refused");
+  f.settled();
   f.start();
   f.say("Size: large. Changed app.ts.");
   await f.deliver(["app.ts"]);
-  assert.equal(await f.settle(), undefined, "one file, two changed lines");
-  assert.deepEqual(f.reviews, []);
-});
-
-// Breaks if STANDARD_REVIEW_ROUNDS_BY_SIZE.large changes, or if the cold review stops using that one round.
-test("Standard at large: one review round, which the automatic cold review uses when the model did not", async (t) => {
-  const f = await hooked(t);
-  withStrongModel(t, f.cwd);
-  f.start();
-  f.say("Size: large");
-  assert.equal(f.call("delegate", { agent: "review" }), undefined, "one round at large");
-  const second = f.call("delegate", { agent: "review-perf" });
-  assert.equal(second?.block, true);
-  assert.match(second.reason, /already had 1 review round, all Standard allows/);
-  await f.deliver(["app.ts", "lib.ts"]);
-  assert.equal(typeOf(await f.settle()), "pi-daddy-final-review");
-  assert.deepEqual(f.reviews, [], "the model's review was the round: no cold review");
-  f.settled();
-  f.start();
-  f.say("Size: large. Changed app.ts and lib.ts.");
-  await f.deliver(["app.ts", "lib.ts"]);
-  assert.equal(typeOf(await f.settle()), "pi-daddy-final-review", "then the sign-off hold, in the same settle");
-  assert.deepEqual(f.reviews, ["strong"], "no model review: the cold review is the round");
-  assert.equal(f.call("quick_review", { role: "review" })?.block, true, "and it spent it");
+  assert.equal(await f.settle(), undefined, "one file, two changed lines: below the size");
 });
 
 // Breaks if the budget stops reading the user's own words (asksForReview on the typed input in
 // extensions/work-mode.ts and review-budget.ts), reads Pi's expanded workflow prompt instead (every /principal-feature
-// request would then count as asking for a review), or lets the cold review use the allowance.
-test("a request that itself asks for a review gets one round at any size; a workflow prompt's wording does not", async (t) => {
+// request would then count as asking for a review), or a request that asks stops getting the verify review.
+test("a request that itself asks for a review gets one round and the verify review; a workflow prompt does not", async (t) => {
   const f = await hooked(t);
-  withStrongModel(t, f.cwd);
+  features(t, "");
   f.start("Build the limiter, then get a review of it");
   f.say("Size: medium");
   assert.equal(f.call("delegate", { agent: "review" }), undefined, "the review the user asked for");
   const second = f.call("quick_review", { role: "review" });
   assert.equal(second?.block, true, "one, not two");
   assert.match(second.reason, /already had 1 review round/);
+  await f.deliver(["app.ts"]);
+  assert.equal(typeOf(await f.settle()), "pi-daddy-final-review", "any delivered change is held");
   f.settled();
   // Pi expands `/principal-feature <task>` into Principal's workflow text, which says "review" throughout.
   const expanded =
@@ -531,6 +469,8 @@ test("a request that itself asks for a review gets one round at any size; a work
   f.typed("/principal-feature add paging");
   f.start(expanded);
   assert.equal(f.call("delegate", { agent: "review" })?.block, true, "the template's wording is not the user asking");
+  await f.deliver(["app.ts", "lib.ts"]);
+  assert.equal(await f.settle(), undefined, "and asks for no verify review");
   f.settled();
   f.typed("/principal-review-branch main");
   f.start("Review the current branch diff against main.");
@@ -546,52 +486,44 @@ test("a request that itself asks for a review gets one round at any size; a work
   f.start("Fix the pagination bug");
   assert.equal(f.call("delegate", { agent: "review" })?.block, true, "and is not carried to the next request");
   f.settled();
-  // The allowance is for a review the model starts on the user's word, not for the automatic cold review.
-  f.start("Build the limiter, then get a review of it");
-  await f.deliver(["app.ts", "lib.ts"]);
-  assert.equal(typeOf(await f.settle()), "pi-daddy-final-review");
-  assert.deepEqual(f.reviews, [], "no cold review at medium or unsized, even when the user asked for a review");
 });
 
-// Breaks if the Standard rule leaks into Ambitious (extensions/review-budget.ts must ask signoffFollowsDelivery, and
-// work-mode.ts must mark only Standard requests), or into a Standard owner that has no reviewer to ask.
-test("Ambitious keeps its rounds and its arming; a Standard owner without a reviewer keeps the older budget", async (t) => {
+// Breaks if Ambitious stops turning the verify review on, or if an owner that cannot answer a hold (no reviewer, or
+// `delegate` not among its active tools) is held by its delivery.
+test("Ambitious: the verify review of every change of size; an owner that cannot be asked is not held", async (t) => {
   const f = await hooked(t);
-  // No automatic cold review in this test: in Ambitious it would arm sign-off, as it always has.
-  withStrongModel(t, f.cwd);
-  process.env.PI_DADDY_AUTO_REVIEW = "0";
-  setWorkMode(f.session, { mode: "ambitious", emphases: ["speed"] }, "session");
+  features(t, "");
+  setWorkMode(f.session, { mode: "ambitious", emphases: [] }, "session");
   f.start();
-  f.say("Size: medium");
-  assert.equal(f.call("delegate", { agent: "build" }), undefined);
+  f.say("Size: medium. Wrote the code.");
+  assert.equal(f.call("delegate", { agent: "review" })?.block, true, "Ambitious medium: no round of its own");
   await f.deliver(["app.ts", "lib.ts"]);
-  assert.equal(await f.settle(), undefined, "Ambitious: a delivery alone arms nothing");
-  assert.equal(f.call("delegate", { agent: "review" }), undefined, "Ambitious medium: one review round");
-  const second = f.call("delegate", { agent: "review-perf" });
-  assert.match(second.reason, /`Size: medium` allows 1 review round per request[\s\S]*state the new size/);
+  assert.equal(typeOf(await f.settle()), "pi-daddy-final-review", "Ambitious: the delivery is held");
   f.settled();
   f.start();
-  assert.equal(f.call("delegate", { agent: "review" }), undefined, "Ambitious unsized: a first round");
-  assert.equal(f.call("quick_review", { role: "review" }), undefined, "and a second");
+  f.say("Size: small. Changed app.ts.");
+  await f.deliver(["app.ts"]);
+  assert.equal(await f.settle(), undefined, "a change below the size is not");
   f.settled();
   setWorkMode(f.session, standardWorkMode(), "session");
   f.start();
-  assert.equal(f.call("delegate", { agent: "review" })?.block, true, "back in Standard: refused");
+  await f.deliver(["app.ts", "lib.ts"]);
+  assert.equal(await f.settle(), undefined, "back in Standard: no hold");
   f.settled();
   const alone = await hooked(t, { mayDelegate: true, maxDepth: 3, definitions: new Map() });
+  setWorkMode(alone.session, { mode: "ambitious", emphases: [] }, "session");
   alone.start();
-  assert.equal(alone.call("quick_review", { role: "review" }), undefined, "no reviewer to ask: two rounds unsized");
-  assert.equal(alone.call("quick_review", { role: "review" }), undefined);
-  assert.match(alone.call("quick_review", { role: "review" }).reason, /a request allows 2 review rounds/);
   await alone.deliver(["app.ts", "lib.ts"]);
-  assert.equal(await alone.settle(), undefined, "and a delivery alone is not held");
-  // The same when the operator's tool selection leaves out `delegate`, the tool a sign-off hold asks for.
+  assert.equal(await alone.settle(), undefined, "no reviewer to ask: a delivery alone is not held");
+  // The same when the operator's tool selection leaves out `delegate`, the tool a hold asks for.
   const narrowed = await hooked(t, reviewer, ["read", "edit", "quick_review"]);
+  setWorkMode(narrowed.session, { mode: "ambitious", emphases: [] }, "session");
   narrowed.start();
-  assert.equal(narrowed.call("quick_review", { role: "review" }), undefined, "`delegate` inactive: the older budget");
   await narrowed.deliver(["app.ts", "lib.ts"]);
-  assert.equal(await narrowed.settle(), undefined, "and no hold that could not be answered");
+  assert.equal(await narrowed.settle(), undefined, "`delegate` inactive: no hold that could not be answered");
   const selected = await hooked(t, reviewer, ["read", "edit", "delegate"]);
+  setWorkMode(selected.session, { mode: "ambitious", emphases: [] }, "session");
   selected.start();
-  assert.equal(selected.call("delegate", { agent: "review" })?.block, true, "`delegate` active: the Standard rule");
+  await selected.deliver(["app.ts", "lib.ts"]);
+  assert.equal(typeOf(await selected.settle()), "pi-daddy-final-review", "`delegate` active: held");
 });

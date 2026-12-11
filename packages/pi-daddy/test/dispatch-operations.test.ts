@@ -159,7 +159,7 @@ async function failingLedgerPath() {
 
 // Moving election after a throwing refusal or ledger append loses the only native no-start evidence.
 for (const ledger of ["absent", "broken"]) {
-  for (const tool of ["delegate", "delegate_all", "delegate_chain"]) {
+  for (const tool of ["delegate", "delegate_all"]) {
     test(`${tool}: ${ledger} ledger cannot lose routing refusal or no-start evidence`, async () => {
       const owner = await createAutoModeAuthority({ enabled: false, source: "default" });
       try {
@@ -172,8 +172,7 @@ for (const ledger of ["absent", "broken"]) {
           }
           return true;
         };
-        const params =
-          tool === "delegate" ? routedSpec : { [tool === "delegate_all" ? "children" : "steps"]: [routedSpec] };
+        const params = tool === "delegate" ? routedSpec : { children: [routedSpec] };
         const dispatch = () =>
           harness.tools.get(tool).execute("refused-call", params, undefined, undefined, { cwd: "/tmp" });
         await assert.rejects(dispatch(), refused);

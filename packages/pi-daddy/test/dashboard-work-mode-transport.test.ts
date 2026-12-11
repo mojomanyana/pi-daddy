@@ -54,7 +54,7 @@ test("work mode transport requires current owner and explicit valid selection wi
     const request = (action: DashboardSessionAction) =>
       dashboardSessionRequest(endpoint.socketPath, endpoint.token, action);
     const initial = await request({ action: "get" });
-    const selection = { mode: "ambitious" as const, emphases: ["depth" as const, "range" as const] };
+    const selection = { mode: "ambitious" as const, emphases: [] };
     const valid = { action: "set-work-mode" as const, selection, scope: "session" as const, expectedOwner: owner };
     await assert.rejects(dashboardSessionRequest(endpoint.socketPath, "bad-token", valid), /unauthorised/);
     await assert.rejects(request({ ...valid, expectedOwner: undefined }), /owner changed/);
@@ -62,7 +62,7 @@ test("work mode transport requires current owner and explicit valid selection wi
     await assert.rejects(request({ ...valid, extra: true } as unknown as DashboardSessionAction), /Invalid work mode/);
     await assert.rejects(
       request({ ...valid, selection: { mode: "ambitious", emphases: ["depth", "depth"] } }),
-      /valid emphases/,
+      /Choose Standard or Ambitious/,
     );
     assert.equal(records.length, 0, "refusals cannot persist a mode");
     const applied = await request(valid);
@@ -72,12 +72,12 @@ test("work mode transport requires current owner and explicit valid selection wi
     assert.deepEqual(applied.settings?.jev, initial.settings?.jev);
     assert.equal(applied.settings?.wallSeconds, initial.settings?.wallSeconds);
     assert.equal(applied.settings?.idleSeconds, initial.settings?.idleSeconds);
-    assert.equal(applied.settings?.descendants, 24, "Ambitious mode widens active fanout budget to 24");
+    assert.equal(applied.settings?.descendants, 8, "Ambitious keeps Standard's fanout budget (2.0.0)");
     assert.deepEqual(applied.rows, initial.rows);
     assert.equal(records.length, 1);
     beginWorkModeRequest(session);
     const queued = await request({ ...valid, selection: { mode: "standard", emphases: [] }, scope: "next-request" });
-    assert.deepEqual(queued.settings?.workMode?.active, selection, "active request keeps captured guidance");
+    assert.deepEqual(queued.settings?.workMode?.active, selection, "active request keeps its captured mode");
     assert.deepEqual(queued.settings?.workMode?.nextRequest, { mode: "standard", emphases: [] });
     assert.equal(records.length, 2);
     session.reloadLifecycle.workMode!.inherited = true;

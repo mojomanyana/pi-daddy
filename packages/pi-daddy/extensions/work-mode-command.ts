@@ -2,16 +2,11 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
 import { setWorkMode, workModeSnapshot } from "./work-mode.ts";
-import {
-  WORK_MODE_EMPHASES,
-  WORK_MODE_LABELS,
-  workModeLabel,
-  type WorkModeSelection,
-} from "../src/kernel/work-mode.ts";
+import { workModeLabel, type WorkModeSelection } from "../src/kernel/work-mode.ts";
 
 export function registerWorkModeCommand(pi: ExtensionAPI, session: GrantsSession): void {
   pi.registerCommand("work-mode", {
-    description: "Choose Standard (current behavior) or optional Ambitious guidance for this session or next request",
+    description: "Choose Standard, or Ambitious (verify review on every change), for this session or the next request",
     handler: async (args, ctx) => {
       try {
         const initial = workModeSnapshot(session);
@@ -30,17 +25,18 @@ export function registerWorkModeCommand(pi: ExtensionAPI, session: GrantsSession
         let selection: WorkModeSelection;
         let scope: "session" | "next-request";
         if (args.trim()) {
-          const [mode, target = "session", ...emphases] = args.trim().split(/\s+/);
+          // Emphases after the scope were taken until 2.0.0 and are ignored now (decision 2026-12-11).
+          const [mode, target = "session"] = args.trim().split(/\s+/);
           if ((mode !== "standard" && mode !== "ambitious") || !["session", "next"].includes(target))
-            throw new Error(
-              "Use /work-mode, or /work-mode standard|ambitious session|next [speed altitude depth range]",
-            );
-          selection = { mode, emphases: emphases as WorkModeSelection["emphases"] };
+            throw new Error("Use /work-mode, or /work-mode standard|ambitious session|next");
+          selection = { mode, emphases: [] };
           scope = target === "next" ? "next-request" : "session";
         } else {
-          if (!ctx.hasUI)
-            throw new Error("Use /work-mode standard|ambitious session|next [speed altitude depth range]");
-          const mode = await ctx.ui.select("Work mode · approach only", ["Standard · current behavior", "Ambitious"]);
+          if (!ctx.hasUI) throw new Error("Use /work-mode standard|ambitious session|next");
+          const mode = await ctx.ui.select("Work mode", [
+            "Standard · review only when you ask for one",
+            "Ambitious · verify review on every change",
+          ]);
           if (!mode) return;
           const target = await ctx.ui.select("Apply to", [
             "This session · /new resets to Standard",
@@ -49,24 +45,6 @@ export function registerWorkModeCommand(pi: ExtensionAPI, session: GrantsSession
           if (!target) return;
           scope = target.startsWith("This session") ? "session" : "next-request";
           selection = { mode: mode.startsWith("Standard") ? "standard" : "ambitious", emphases: [] };
-          if (selection.mode === "ambitious") {
-            while (true) {
-              const options = WORK_MODE_EMPHASES.map(
-                (key) => `${selection.emphases.includes(key) ? "[x]" : "[ ]"} ${WORK_MODE_LABELS[key]}`,
-              );
-              const chosen = await ctx.ui.select("Optional emphases · none selected means balanced", [
-                ...options,
-                "Apply selection",
-              ]);
-              if (!chosen) return;
-              if (chosen === "Apply selection") break;
-              const key = WORK_MODE_EMPHASES[options.indexOf(chosen)];
-              if (key)
-                selection.emphases = selection.emphases.includes(key)
-                  ? selection.emphases.filter((item) => item !== key)
-                  : [...selection.emphases, key];
-            }
-          }
         }
         if (session.reloadLifecycle.workMode !== owner) throw new Error("Session changed; choose the mode again");
         setWorkMode(session, selection, scope);

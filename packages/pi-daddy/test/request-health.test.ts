@@ -12,11 +12,9 @@ import type { GrantsSession } from "../extensions/session.ts";
 import { initializeSessionAutoMode, closeSessionAutoMode } from "../extensions/session-auto-mode.ts";
 import { PLAN_NOT_STARTED_MESSAGE, registerWorkMode, initializeWorkMode } from "../extensions/work-mode.ts";
 import {
-  COLD_REVIEW_BLOCKERS_MESSAGE,
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_PASSED_ENTRY,
   FINAL_REVIEW_UNCONFIRMED_MESSAGE,
-  REVIEW_UNAVAILABLE_ENTRY,
 } from "../extensions/review-records.ts";
 import {
   healthFlagContent,
@@ -54,8 +52,8 @@ test("a request's line counts its calls, cost, delegations and reviews from the 
       { type: "message", message: { role: "user", content: [{ type: "text", text: "do it" }] } },
       assistant(priced(0.002)),
       result("delegate", "VERDICT: PASS", { usage: priced(0.01) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "started", call: "c1", purpose: "cold-review" }),
-      custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c1", purpose: "cold-review", usage: priced(0.001) }),
+      custom(MODEL_USAGE_ENTRY, { kind: "started", call: "c1", purpose: "harvest-classifier" }),
+      custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c1", purpose: "harvest-classifier", usage: priced(0.001) }),
       custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c2", purpose: "x", toolCallId: "t1", usage: priced(5) }),
       custom(MODEL_USAGE_ENTRY, { kind: "tool", toolCallId: "t1", toolName: "delegate", calls: 1 }),
       custom(FINAL_REVIEW_PASSED_ENTRY, { candidate: "x" }),
@@ -69,42 +67,37 @@ test("a request's line counts its calls, cost, delegations and reviews from the 
   assert.equal(health.delegations, 1);
   assert.equal(Math.round(health.costUsd * 1e6), 16_000);
   assert.equal(health.costIncomplete, false);
-  assert.deepEqual(health.reviews, { cold: 1, signoff: 1, refused: 0, unavailable: 0, coldBlockers: 0 });
+  assert.deepEqual(health.reviews, { signoff: 1, refused: 0 });
   assert.equal(health.outcome, "passed");
   assert.deepEqual(health.flags, []);
   assert.equal(
     healthLine(health),
-    "2 model calls (+1 by Daddy) · 4.2 s · $0.0160 · 1 delegation · reviews: 1 sign-off, 1 automatic review · signed off",
+    "2 model calls (+1 by Daddy) · 4.2 s · $0.0160 · 1 delegation · reviews: 1 verify review · signed off",
   );
   assert.equal(healthFlagContent(health), undefined, "nothing off: nothing in the chat");
 });
 
-test("what went wrong is flagged: no check ran, a refusal loop, a plan sent on, reminders, errors, the verdict", () => {
+test("what went wrong is flagged: a refusal loop, a plan sent on, reminders, errors, the verdict", () => {
   // Breaks if: a refusal by Daddy's limits counts as a tool error (or any error saying "did not run" counts as a
-  // refusal), an unavailable review or a sent-on plan goes unflagged, or the thresholds move.
+  // refusal), a sent-on plan goes unflagged, or the thresholds move.
   const refusal = "delegate did not run: this request already had 2 review rounds and a request allows 2";
   const entries = [
     assistant(priced(0.001)),
-    custom(REVIEW_UNAVAILABLE_ENTRY, { reason: "timeout" }),
     shown(PLAN_NOT_STARTED_MESSAGE),
     result("delegate", refusal, { isError: true }),
     result("quick_review", "quick_review did not run: Standard allows one check", { isError: true }),
     result("bash", "Checks and setup after the failure did not run", { isError: true }),
     shown("principal-verify-before-settle"),
     shown("principal-verify-before-settle"),
-    shown(COLD_REVIEW_BLOCKERS_MESSAGE),
     shown(FINAL_REVIEW_BLOCKED_MESSAGE),
   ];
   const health = requestHealth(entries, 1000);
   assert.equal(health.reviews.refused, 2);
   assert.equal(health.toolErrors, 1);
-  assert.equal(health.reviews.unavailable, 1);
-  assert.equal(health.reviews.coldBlockers, 1);
   assert.equal(health.sentOn, 1);
   assert.equal(health.verifyNudges, 2);
   assert.equal(health.outcome, "blocked");
   assert.deepEqual(health.flags, [
-    "1 review could not finish and ran no check",
     "the delivery settled BLOCKED",
     "2 calls refused by Daddy's limits",
     "the request was sent on after only announcing a plan",
@@ -112,7 +105,7 @@ test("what went wrong is flagged: no check ran, a refusal loop, a plan sent on, 
   ]);
   assert.match(
     healthFlagContent(health)!,
-    /^Request health: 1 model call · 1 s · \$0\.0010 · reviews: 2 refused, 1 unavailable · BLOCKED\nCheck: 1 review could not finish/,
+    /^Request health: 1 model call · 1 s · \$0\.0010 · reviews: 2 refused · BLOCKED\nCheck: the delivery settled BLOCKED/,
   );
 
   const one = requestHealth(
@@ -127,7 +120,7 @@ test("what went wrong is flagged: no check ran, a refusal loop, a plan sent on, 
   assert.deepEqual(errors.flags, ["5 tool calls failed"]);
   const unconfirmed = requestHealth([shown(FINAL_REVIEW_UNCONFIRMED_MESSAGE)], 0);
   assert.equal(unconfirmed.outcome, "unconfirmed");
-  assert.deepEqual(unconfirmed.flags, ["the sign-off review could not confirm everything"]);
+  assert.deepEqual(unconfirmed.flags, ["the verify review could not confirm everything"]);
   // Breaks if a request whose start could not be snapshotted in a Git working copy settles with nothing said
   // (decision 2026-12-10): that state took Standard's sign-off from 33 benchmark sessions and showed nowhere.
   const unpinned = requestHealth([assistant(priced(0.001))], 0, 0, undefined, true);
@@ -192,7 +185,7 @@ test("recording: the entry and the event always, the chat and stderr only when s
   assert.deepEqual(written, []);
 
   calls.length = 0;
-  const flagged = requestHealth([custom(REVIEW_UNAVAILABLE_ENTRY)], 0);
+  const flagged = requestHealth([shown(FINAL_REVIEW_BLOCKED_MESSAGE)], 0);
   recordRequestHealth(pi, flagged, { print: true });
   assert.deepEqual(
     calls.map((c) => c.kind),
@@ -310,7 +303,7 @@ test("work mode records each owning request's health once it has settled, counte
   }
 });
 
-test("the sign-offs on the line are the ones the gate counted, read before the request's review state is cleared", async () => {
+test("the verify reviews on the line are the ones the gate counted, read before the request's review state is cleared", async () => {
   // Breaks if: agent_settled forgets the reviewed request (forgetReviewedRequest) before the line is computed, so
   // every line says no sign-off ran.
   const cwd = await tempDir("request-health-");
@@ -341,7 +334,7 @@ test("the sign-offs on the line are the ones the gate counted, read before the r
   try {
     registerWorkMode(pi, session);
     initializeWorkMode(pi, session, ctx, "startup", {});
-    hooks.get("before_agent_start")!({ prompt: "fix it", systemPromptOptions: {} }, ctx);
+    hooks.get("before_agent_start")!({ prompt: "fix it and review it", systemPromptOptions: {} }, ctx);
     await writeFile(join(cwd, "app"), "delivered");
     noteReviewRequest(session, "review", cwd);
     const hold = settleReviewedRequest(session, { outcome: "completed", entries: [], continue: false } as never);

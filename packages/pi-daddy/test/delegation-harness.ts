@@ -1,11 +1,11 @@
 /**
- * Shared harness for the `delegate_chain` suites — a fake `pi` driving the real extension.
+ * Shared harness for delegation suites — a fake `pi` driving the real extension. (It was the `delegate_chain`
+ * suites' harness until that tool was removed in 2.0.0.)
  *
- * **Shared because the chain's tests belong in two tiers, and that split is the point.** A test that refuses or
- * aborts before spawning is pure and belongs in `test/`. A test that lets a step actually run spawns a real `pi`
- * child, and a `pi` child always calls a **model** — so it costs tokens, needs network and credentials, and varies
- * in duration. Those belong in `test-integration/`, opt-in behind `PI_DADDY_IT_MODEL=1`, exactly as
- * `delegation.it.ts` already is.
+ * **Its tests belong in two tiers, and that split is the point.** A test that refuses or aborts before spawning is
+ * pure and belongs in `test/`. A test that lets a child actually run spawns a real `pi` child, and a `pi` child
+ * always calls a **model** — so it costs tokens, needs network and credentials, and varies in duration. Those belong
+ * in `test-integration/`, opt-in behind `PI_DADDY_IT_MODEL=1`, exactly as `delegation.it.ts` already is.
  *
  * A reviewer measured what ignoring that line costs: `npm test` became **2m19s wall on 14.8s of CPU** — two minutes
  * waiting on a provider — with runs of 66s, 127s and 346s, while `CLAUDE.md` still advertised it as "fast, pure, no
@@ -43,6 +43,8 @@ const KEYS = [
   // The owning parent's offer switches (extensions/delegation-activation.ts, 2026-12-05): set per harness, never leaked.
   "PI_DADDY_OFFER_TOOLS",
   "PI_DADDY_REQUIRE_DESCRIBE",
+  // The `tournament` feature offers delegate_tournament (decision 2026-12-11).
+  "PI_DADDY_FEATURES",
 ];
 const saved = new Map<string, string | undefined>();
 
@@ -102,7 +104,7 @@ export type GateAnswer =
   | "allow-then-decline";
 
 export async function harness(env: Record<string, string>, existingDir?: string, answer: GateAnswer = "decline") {
-  const dir = existingDir ?? (await tempDir("grants-chain-"));
+  const dir = existingDir ?? (await tempDir("grants-delegation-"));
   for (const k of KEYS) if (!saved.has(k)) saved.set(k, process.env[k]);
   for (const k of KEYS) delete process.env[k];
   Object.assign(process.env, { ...env });

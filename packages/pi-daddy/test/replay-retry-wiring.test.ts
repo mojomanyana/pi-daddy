@@ -6,8 +6,8 @@
  * Production changes that break this file: not retrying an eligible read-only child, retrying a second time,
  * retrying a write-capable child, a cancelled child, a stable operation or a child whose approval was spent;
  * ignoring `PI_DADDY_REPLAY_RETRY=0`; giving the retry a fresh full deadline; losing the retained retry link or the first
- * attempt's receipt; not telling the model that a retry happened; feeding a chain the first attempt's identity, or
- * dropping a later step's provenance on its retry; letting a retry on the workspace-routed path ask anyone; not
+ * attempt's receipt; not telling the model that a retry happened; letting a retry on the workspace-routed path ask
+ * anyone; not
  * marking a stable operation's eligible failure `replayable`, or marking one any other guard refused;
  * re-planning a retry without the call's bound definitionId, or without checking it.
  */
@@ -358,19 +358,6 @@ test("a child whose first attempt spent an approval is never retried", async () 
   assert.equal(result.details.reason, NO_FINAL, "no second attempt was even planned");
 });
 
-test("a chain step that spent an upfront approval is never retried", async () => {
-  const { call, launches, prompts } = await harness(
-    { [ENV_GRANT]: GRANT, [ENV_GATED]: "tool:grep", [ENV_FANOUT]: "4" },
-    { answer: "allow-once" },
-  );
-  const result = await call("delegate_chain", { steps: [{ task: "fail-once first", tools: ["read", "grep"] }] });
-  assert.equal(prompts.length, 1, "asked once, before any step ran");
-  assert.equal((await launches()).length, 1);
-  assert.equal(result.details.outcomes[0].retry, undefined);
-  assert.equal(result.details.outcomes[0].reason, NO_FINAL, "no second attempt was even planned");
-  assert.equal(result.details.aborted, true);
-});
-
 test("a retry asks nobody: a gate that appears after the first attempt refuses it instead of prompting", async () => {
   const { call, launches, prompts, session, release } = await harness(
     { [ENV_GRANT]: GRANT, [ENV_GATED]: "" },
@@ -587,37 +574,6 @@ test("delegate_all retries per child, leaving a sibling that succeeded alone", a
     evidenceFromProvider(result).outcomes.map((outcome: any) => outcome.retry ?? null),
     [{ attempts: 2, firstFailure: "process exited without a final" }, null],
   );
-});
-
-test("delegate_chain retries a step before deciding to continue, and the next step names the retry", async () => {
-  const dir = await tempDir("replay-retry-chain-ledger-");
-  const path = join(dir, "ledger.jsonl");
-  const { call, launches } = await harness({ [ENV_GRANT]: GRANT, [ENV_LEDGER]: path, [ENV_FANOUT]: "4" });
-  const result = await call("delegate_chain", {
-    steps: [
-      { task: "fail-once first", tools: ["read"] },
-      { task: "fail-once second uses {previous}", tools: ["read"] },
-    ],
-  });
-  assert.equal(result.isError, false);
-  assert.equal(result.details.aborted, false);
-  const runs = await launches();
-  assert.equal(runs.length, 4);
-  assert.match(runs[2].task, /second uses[\s\S]*answer 2/, "the retry's answer composed the next task");
-  assert.equal(runs[3].task, runs[2].task, "a later step's retry has the same composed task");
-  const decisions = (await ledger(path)).filter((event) => event.event === "capability_decision");
-  assert.deepEqual(
-    decisions.map((event) => [event.executionId, event.retryOf ?? null, event.taskFromExecutionId ?? null]),
-    [
-      [runs[0].execution, null, null],
-      [runs[1].execution, null, null],
-      // ADR-0033 provenance names the execution that wrote the input, for the step and for its retry alike.
-      [runs[2].execution, null, runs[1].execution],
-      [runs[3].execution, null, runs[1].execution],
-    ],
-  );
-  assert.equal(result.details.outcomes[0].retry.attempts, 2);
-  assert.equal(result.details.outcomes[1].retry.attempts, 2);
 });
 
 test("a retry on the workspace-routed path asks nobody either", async () => {
