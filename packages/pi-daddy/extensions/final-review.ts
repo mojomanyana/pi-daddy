@@ -37,6 +37,7 @@ import {
   blockerStandard,
   originalRequestSection,
   PROBE_EVIDENCE_RULE,
+  SIGNOFF_PROBES_FIRST,
   reviewSection,
   signoffAnswerFormat,
   signoffVerdict,
@@ -598,6 +599,8 @@ export function settleReviewedRequest(
   const findings = request.findings;
   // Feature `fixfirst`: the hold says to fix the blockers before the check is called (decision 2026-12-06).
   const fixFirst = featureOn("fixfirst");
+  // Feature `probes`: the first hold asks for a run of each behaviour before the review (decision 2026-12-11).
+  const probesFirst = !findings && featureOn("probes");
   const kind = !findings
     ? "complete"
     : findings.text !== undefined
@@ -614,8 +617,10 @@ export function settleReviewedRequest(
           : `It could not confirm:\n${findings!.unconfirmed}\nRun what shows these (a test or a short script) first. `
         : kind === "fix" && fixFirst
           ? signoffFixFirst(findings!.text)
-          : "") +
-      signoffCallInstruction(kind, fixFirst) +
+          : probesFirst
+            ? SIGNOFF_PROBES_FIRST
+            : "") +
+      signoffCallInstruction(kind, fixFirst, probesFirst) +
       "A clean result starts with VERDICT: PASS. " +
       (kind === "complete" && fixFirst ? SIGNOFF_FAIL_RULE : "") +
       `At most ${limit} sign-off reviews run in this request; after the first, each checks only what changed or what ` +

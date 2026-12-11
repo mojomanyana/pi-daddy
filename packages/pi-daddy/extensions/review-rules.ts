@@ -87,8 +87,10 @@ export const PROBE_SIGNOFF_ANSWER_FORMAT = [
     '- "the sentence of the ORIGINAL REQUEST, quoted word for word" — run: one shell command that runs the ' +
     "delivered code on a concrete input the request covers and prints the result — expect: the exact output the " +
     "request requires. Take inputs and expected outputs from the request's own words and examples, and probe the " +
-    "case of each sentence that no run shows. The worker will run each probe exactly as written, so make each " +
-    "command complete, runnable from the checkout's top folder, and short.",
+    "case of each sentence that no run shows; when a sentence covers several cases, write one probe for each case " +
+    "no run shows (for “any argument”, one per argument). The worker will run each probe exactly as written, so " +
+    "make each command complete, runnable from the checkout's top folder, and short, and make it print everything " +
+    "its expectation names: when something finishes later (a promise settles, a timer fires), print again then.",
   "Then these sections: BLOCKERS (FAIL only, one line each with its source), UNCONFIRMED (UNVERIFIED only, the " +
     "probes), NOTES (at most 5, one line each, or none), REQUEST CONFLICT (or none). A partial review cannot pass.",
 ].join("\n");
@@ -97,10 +99,22 @@ export const PROBE_SIGNOFF_ANSWER_FORMAT = [
 export const PROBE_EVIDENCE_RULE =
   "The items below are probes. The PROBE RUNS section shows the last recorded run of each probe's command, command " +
   "and output in full; judge each probe by that run, and by whether it came after the last change to the code. A " +
-  "probe whose output differs from its expectation is a blocker: quote the probe and the output. A probe the worker " +
-  "contested is judged by the definition of a blocker against the ORIGINAL REQUEST. A probe with no recorded run of " +
+  "probe is a blocker only when what its run printed contradicts its expectation and that expectation follows from " +
+  "the ORIGINAL REQUEST: check the probe itself first, its setup and what it prints, then quote the probe and the " +
+  "output. A run that printed nothing for part of its expectation leaves that part unconfirmed; it is not a " +
+  "blocker. A probe the worker contested is judged by the definition of a blocker against the ORIGINAL REQUEST. A probe with no recorded run of " +
   "its command stays unconfirmed, unless another run in the evidence ran the same input and shows the output the " +
   "probe expects.\n";
+
+/**
+ * With feature `probes`, the first sign-off hold asks for the runs before the review (decision 2026-12-11): in the
+ * two probes runs 23 of 32 first reviews answered UNVERIFIED for want of a run, and each such round cost a review and
+ * a worker turn.
+ */
+export const SIGNOFF_PROBES_FIRST =
+  "Before the call, run for each behaviour the request states one command on a concrete input taken from the " +
+  "request's words that prints the result, and show what it printed: the review confirms behaviour only from runs " +
+  "Daddy recorded, and asks for a run of whatever no run shows. ";
 
 /**
  * The user's request as a sign-off review is given it, with feature `probes` (decision 2026-12-10, second). Without

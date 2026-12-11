@@ -219,6 +219,55 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-11 — The second probes run, what two weeks of runs show, and marks that measure the review itself
+
+The gpt-6-luna run of pi-daddy 1.8.7 (72 sessions, held-out set) met one mark of three again: passed 31 against
+35, missed; 1 of 5 failed deliveries signed off against 1 of 1, met; reviewed sessions 156 s against 109 s, 1.43
+times, missed. `probes` stays a named switch. Its two fixes worked: 51 of 55 request sentences the reviews quoted
+were the user's words (0 of 60 before), and the next review saw the run of 39 of 43 probes in full (13 of 51).
+
+Mark 1 was decided where the switch does nothing: 3 of the probes arm's 5 failures had no review at all (small
+deliveries, the same setup in both arms), where checks passed 22 of 22 and probes 17 of 20. That is the general
+lesson of the runs since 2026-12-03. On gpt-6-luna, every run that had both, Standard as it shipped at the time
+against plain Pi: 259 against 257 of 296 sessions (87.5% and 86.8%), at about three times the cost and twice the
+wall time. The same `standard-checks` arm on the same held-out set passed 33, 33, 30, 31 and 35 of 36 in five runs.
+With 36 sessions an arm the 95% interval of a difference in pass rate is about ±15 points; showing a 5-point gain
+at this pass rate takes about 500 sessions an arm. Marks on pass counts of one run cannot see what the features do
+on this model and task set. Where pi-daddy did show a difference, it came from mechanisms read in the sessions: on
+the local Qwen model the command limit (Standard 26 of 27 against plain Pi 23 of 27 on the held-out set; plain Pi lost
+mostly to commands that never returned), and since 1.8.6 the probe review.
+
+Every reviewed session of the guards run and both probes runs was rebuilt as its first review saw it and as
+delivered. The review of Standard as it ships fixed none of the 7 deliveries that were wrong when it reviewed them
+and signed off all 7. The probe review fixed 4 of 8 and signed off 2. It left 5 of 28 correct deliveries
+unconfirmed or BLOCKED (Standard: 0 of 27) and cost about 42 seconds a reviewed session. The two faults read in
+the 1.8.7 run: a probe for a sentence about any of several cases tested one case and missed the broken one; and a
+review blocked a correct delivery twice on its own probe, which printed its state before the step it claimed to
+check (run properly, the delivery behaved as the request says).
+
+Changes, all with `probes` named (`extensions/review-rules.ts`, `extensions/final-review.ts`):
+
+- When a sentence covers several cases, the review writes one probe for each case no run shows.
+- A probe prints everything its expectation names, again when something finishes later.
+- A probe is a blocker only when what its run printed contradicts an expectation that follows from the ORIGINAL
+  REQUEST, after the review checks the probe itself; a run that printed nothing for part of an expectation leaves
+  it unconfirmed, not failed.
+- The first sign-off hold asks the worker to run each behaviour the request states on a concrete input before the
+  call (the first hold's probes-first sentence, `extensions/review-rules.ts`), since 23 of the 32 first reviews of the two runs answered UNVERIFIED for want of a
+  run.
+
+Marks proposed, to be fixed before the next run starts, read from the reviewed sessions of `standard-probes` and
+`standard-checks` in the same runs, rebuilt as their first review saw them and as delivered, pooled over runs of
+1.8.8 until `standard-probes` has at least 10 deliveries that were wrong when first reviewed. `probes` becomes
+Standard's default on the model class when (1) of those wrong deliveries it gets at least a third fixed and signs off
+at most a third, and fixes a larger share than `standard-checks`; (2) of its deliveries that were correct when first
+reviewed, at most 10% end unconfirmed or BLOCKED; and (3) the mean wall time of its reviewed sessions is at most 1.3
+times that of `standard-checks`'. Whole-arm pass counts are reported and not marked.
+
+The launcher's `probes-hard` step runs the five held-out tasks where a delivery was wrong when reviewed in either
+probes run (critical-path, fair-limiter, merge-config, single-flight, task-runner), 2 arms × 6 repetitions = 60
+sessions, so more of the sessions measure the review. The review texts still name nothing from the tasks.
+
 ### 2026-12-10 — The first probes run: one mark of three; the review is given the user's words and the probes' runs
 
 The gpt-6-luna run of pi-daddy 1.8.6 (72 sessions, held-out set, 36 pairs of `standard-checks` and

@@ -1,5 +1,10 @@
 # Changelog — pi-daddy
 
+## 1.8.8 - 2026-12-11
+
+- With `probes` named: the first sign-off hold asks for a run of each behaviour the request states before the review is called; a sentence covering several cases gets one probe per case; a probe prints everything its expectation names; and a probe is a blocker only when what it printed contradicts an expectation the request supports, so a review no longer blocks correct work on its own badly written probe (seen once in the second probes run). Without the switch nothing changes.
+- Second probes run (gpt-6-luna, 72 sessions): again one of three pass marks, so `probes` stays a switch. Over both runs the probe review fixed 4 of 8 deliveries that were wrong when reviewed; Standard's review fixed none of 7 across three runs. New marks, proposed in AGENTS.md, judge the review on the sessions it reviewed.
+
 ## 1.8.7 - 2026-12-10
 
 - With `probes` named, every sign-off review is given the user's request word for word, as ORIGINAL REQUEST, and quotes it in blockers and probes. Until now the review saw only the worker's own summary of the request: in the first probes run every sentence a review quoted was the worker's paraphrase, and the one wrong delivery signed off broke a part the paraphrase had dropped.

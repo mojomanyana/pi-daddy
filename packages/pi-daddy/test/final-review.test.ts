@@ -654,13 +654,21 @@ test("with probes named, the review writes probes, the worker runs them as writt
   for (const named of ["", "fixfirst,editcheck,brief,answer", "probes", "fixfirst,editcheck,brief,answer,probes"]) {
     process.env.PI_DADDY_FEATURES = named;
     const on = named.split(",").includes("probes");
-    const { session, call } = await heldRequest();
+    const { session, call, hold: firstHold } = await heldRequest();
     const complete = await call("c1", { paths: ["app", "lib"], verdict: unverified });
     const first = finalReviewTask(complete as NonNullable<ReturnType<typeof finalReviewAssignment>>);
     const hold = contentOf(settleReviewedRequest(session, boundary));
     const check = await call("c2", { paths: ["app", "lib"], verdict: "VERDICT: PASS" });
     const second = finalReviewTask(check as NonNullable<ReturnType<typeof finalReviewAssignment>>);
     const label = `"${named}"`;
+    // The first hold asks for a run of each behaviour before the call (decision 2026-12-11); later holds do not.
+    assert.equal(
+      contentOf(firstHold).includes("Before the call, run for each behaviour the request states"),
+      on,
+      label,
+    );
+    assert.equal(/Then make this call, once/.test(contentOf(firstHold)), on, label);
+    assert.ok(!hold.includes("Before the call, run for each behaviour"), label);
     // The complete review: how it answers and what a blocker is.
     assert.equal(/Under UNCONFIRMED write one probe for each such behaviour/.test(first), on, label);
     assert.equal(/reading the code confirms what is not behaviour/.test(first), on, label);
@@ -674,9 +682,13 @@ test("with probes named, the review writes probes, the worker runs them as writt
       label,
     );
     assert.equal(/Run what shows these \(a test or a short script\) first/.test(hold), !on, label);
-    // The review after it: an output that differs from the expectation is a blocker.
+    // The review after it: an output that contradicts an expectation the request supports is a blocker.
     assert.match(second, /\[DADDY FINAL SIGN-OFF EVIDENCE CHECK\]/);
-    assert.equal(/A probe whose output differs from its expectation is a blocker/.test(second), on, label);
+    assert.equal(
+      /A probe is a blocker only when what its run printed contradicts its expectation/.test(second),
+      on,
+      label,
+    );
     assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed", label);
   }
 });
