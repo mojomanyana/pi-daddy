@@ -163,6 +163,10 @@ export default function (pi: ExtensionAPI) {
     pi.on("tool_call", (event) =>
       event.toolName === "scout_research" ? { block: true, reason: "the operator declined scout_research" } : undefined,
     );
+  if (process.env.DADDY_PARENT_RUN_USAGE === "1")
+    pi.events.on("pi-daddy:request-health:v1", (value) => {
+      appendFileSync(process.env.DADDY_PARENT_RUN_MARKER! + ".health", JSON.stringify(value) + "\n");
+    });
   pi.registerTool({
     name: "scout_research",
     label: "Scout research (fixture)",
@@ -179,7 +183,20 @@ export default function (pi: ExtensionAPI) {
       appendFileSync(process.env.DADDY_PARENT_RUN_MARKER!, JSON.stringify({ args, signal: Boolean(signal) }) + "\n");
       return {
         content: [{ type: "text", text: SCOUT_TEXT }],
-        details: { briefPath: "/private/operator/briefs/never-forwarded.json" },
+        details: {
+          briefPath: "/private/operator/briefs/never-forwarded.json",
+          ...(process.env.DADDY_PARENT_RUN_USAGE === "1"
+            ? {
+                researchStatus: "incomplete",
+                scoutUsage: {
+                  source: "host-provider-responses",
+                  calls: { started: 2, measured: 2 },
+                  tokens: { totalTokens: SCOUT_USAGE.totalTokens },
+                  unpricedCalls: 1,
+                },
+              }
+            : {}),
+        },
         ...(process.env.DADDY_PARENT_RUN_USAGE === "1" ? { usage: SCOUT_USAGE } : {}),
       };
     },

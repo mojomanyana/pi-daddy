@@ -233,6 +233,12 @@ test("the root's own scout_research usage is in the delegation's result once, an
     // Pi adds the nested call's usage to the persisted result of the delegation that made it, once. (Pi 1.5.2 also
     // adds `cost.totalFromProvider`, so the comparison names the figures both versions keep.)
     const recorded = run.events.find((e) => e.type === "message_end" && e.message.toolCallId === "delegate-call");
+    const health = JSON.parse((await readFile(join(run.root, "scout-calls.jsonl.health"), "utf8")).trim());
+    assert.equal(health.scout.calls, 2);
+    assert.equal(health.scout.tokens, SCOUT_USAGE.totalTokens);
+    assert.equal(health.scout.partial, 1);
+    assert.equal(health.costIncomplete, true);
+    assert.equal(health.costUsd, 0.75);
     const kept = recorded.message.usage;
     assert.deepEqual(
       { input: kept.input, output: kept.output, totalTokens: kept.totalTokens, cost: kept.cost.total },
