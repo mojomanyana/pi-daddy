@@ -1,5 +1,9 @@
 # Changelog — pi-daddy
 
+## 2.1.0 - 2026-12-17
+
+Update Scout and Pi Daddy together for request totals that include recorded Scout prices and token usage. Older Scout receipts still contribute token counts when available. The health line identifies partial research and limits. A blocked task check explains how to confirm the current Bookie task before retrying.
+
 ## 2.0.0 - 2026-12-11
 
 A major release: most of what was built since 1.4 to make the work better is removed, because the runs did not show that it did. The owner went through each part one by one with what was measured (AGENTS.md, decision of 2026-12-11). Standard against plain Pi on gpt-6-luna: 261 against 257 of 296 sessions, at about three times the cost. Standard's sign-off review fixed none of the 11 wrong deliveries it reviewed there and signed off 10 of them; on the local Qwen model it saved 1 session in 54, and the whole gain there came from the command time limit. What measurably helps is small and stays: the command time limit, the model-call silence limit, the edit check, the workspace brief, the answer shape, the health line, and sending on an announced plan.

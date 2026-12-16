@@ -40,5 +40,6 @@ test("unavailable task binding holds work without echoing provider details", asy
   const result = await taskInlineControl("edit", session);
   assert.equal(result?.block, true);
   assert.match(result!.reason, /selected task/);
+  assert.match(result!.reason, /bookie_task_history once/);
   assert.doesNotMatch(result!.reason, /private detail/);
 });

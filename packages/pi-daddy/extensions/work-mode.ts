@@ -7,7 +7,7 @@ import {
 } from "./final-review.ts";
 import { featureOn } from "./features.ts";
 import { silenceContinuation } from "./model-silence.ts";
-import { recordRequestHealth, requestHealth } from "./request-health.ts";
+import { recordRequestHealth, requestHealth, scoutCounters, type ScoutCounters } from "./request-health.ts";
 import { beginContract, contractSummary, forgetContract } from "./request-contract.ts";
 /** Session-owned optional guidance. Selection is operator input, never a model tool or memory inference. */
 import { randomUUID } from "node:crypto";
@@ -263,7 +263,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let lastReply = "";
   let sentOnForRequest = false;
   // Where and when the owning parent's request began, for its health line (request-health.ts, 2026-12-05).
-  let requestStart: { index: number; at: number } | undefined;
+  let requestStart: { index: number; at: number; research: Map<string, ScoutCounters> } | undefined;
   // Per-request review budget, by the size the model or prompt stated (review-budget.ts).
   const budget = createReviewBudget(session);
   const skillHarnessGate = createSkillHarnessGate();
@@ -326,7 +326,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     // What this request runs, for the review; only the owning parent keeps a record (decision 2026-12-04).
     beginReviewEvidence(session);
     const owning = session.depth === 0 && !session.ownExecutionId;
-    requestStart = owning ? { index: ctx?.sessionManager?.getBranch?.()?.length ?? 0, at: Date.now() } : undefined;
+    requestStart = owning
+      ? { index: ctx?.sessionManager?.getBranch?.()?.length ?? 0, at: Date.now(), research: new Map() }
+      : undefined;
     // Only a new prompt starts a request; Pi's settle continuations never re-emit before_agent_start.
     budget.begin(lastPrompt, lastPrompt ? typed : undefined);
     // The request's `Done when:` lines, when the user wrote some (request-contract.ts).
@@ -356,6 +358,8 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   });
   // A sign-off review call that ended before a review child was launched gives its claim back (2026-12-03).
   pi.on("tool_execution_end", (event) => {
+    if (event.toolName === "scout_research" && requestStart)
+      requestStart.research.set(event.toolCallId, scoutCounters(event.result));
     budget.toolEnded(event.toolCallId, event.result, event.isError === true);
     noteToolEnd(session, event.toolCallId, event.result, event.isError === true);
   });
@@ -472,6 +476,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         signoffReviewsRun(session),
         contractSummary(session),
         snapshotFailedInRepository(session),
+        requestStart.research,
       );
       recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
     }

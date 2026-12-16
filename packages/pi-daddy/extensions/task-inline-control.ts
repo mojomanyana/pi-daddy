@@ -15,7 +15,7 @@ export async function taskInlineControl(toolName: string, session: InlineSession
     const reason =
       error instanceof Error && error.message === "Task dispatch is stopped. Inspect task controls before resuming."
         ? "This task is paused or cancelled. Open task controls to resume when ready."
-        : "The selected task could not be verified. Reopen its history before starting new work.";
+        : "The selected task could not be verified. Check bookie_task_history once. Confirm the same task is active before retrying. If still blocked, pause and ask the owner.";
     return { block: true, reason };
   }
 }

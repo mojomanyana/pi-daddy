@@ -220,6 +220,13 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-17 — Report Scout usage once per request
+
+Read the host's counters on Scout results, with the older host runtime and failure receipts as fallbacks.
+Pi tool usage supplies the recorded price. Missing prices make the total a lower bound. Never sum the worker
+copy and the host measurement. The tests in `test/scout-usage.test.ts` use synthetic receipts and do not
+verify a provider invoice. A failed inline task check still blocks the action and now names the history tool.
+
 ### 2026-12-11 — 2.0.0: Standard is the guards; one review, the verify review, only when asked; the rest removed
 
 The owner went through every feature built since 2026-11-29 one by one, with what the runs measured

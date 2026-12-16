@@ -15,6 +15,7 @@
  * is a lower bound when any part is unknown, and the line says so.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { countScout, type ScoutUsage } from "./scout-usage.ts";
 import type { ContractSummary } from "./request-contract.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
 import { MODEL_SILENCE_ENTRY } from "./model-silence.ts";
@@ -47,6 +48,8 @@ export interface RequestHealth {
   /** Model calls of the session itself, and those pi-daddy made outside any tool. */
   modelCalls: number;
   daddyCalls: number;
+  reportedTokens?: number;
+  scout?: ScoutUsage;
   /** Delegation calls that started children. */
   delegations: number;
   /** Recorded cost: the session's calls, tool results that report usage, pi-daddy's own calls. */
@@ -73,8 +76,11 @@ type Entry = {
   message?: {
     role?: string;
     toolName?: string;
+    toolCallId?: string;
+    nestedCalls?: { calls?: { id?: string; name?: string; status?: string }[] };
     isError?: boolean;
-    usage?: { cost?: { total?: unknown } };
+    details?: unknown;
+    usage?: { totalTokens?: number; cost?: { total?: unknown } };
     content?: unknown;
   };
 };
@@ -103,6 +109,16 @@ export const SNAPSHOT_FAILED_FLAG =
   "the working copy could not be snapshotted when the request began: reviews compared with the last commit, and " +
   "the verify review did not follow the delivered change";
 
+export type ScoutCounters = { scout?: ScoutUsage; costIncomplete: boolean };
+
+// The Pi SDK may strip parentToolCallId on extension events. Keep counters only,
+// and identify nested calls by the parent tool's persisted nestedCalls at settlement.
+export function scoutCounters(result: { details?: unknown; usage?: { totalTokens?: number } } | undefined) {
+  const summary: ScoutCounters = { costIncomplete: false };
+  countScout(summary, result?.details, result?.usage?.totalTokens, cost(result?.usage) !== undefined);
+  return summary;
+}
+
 /**
  * The health of one request from its session entries (those after the request began, then the ones its settle is
  * adding). `wallMs` is measured by the caller, and `signoffs` is the sign-off reviews the gate counted
@@ -115,6 +131,7 @@ export function requestHealth(
   signoffs = 0,
   contract?: ContractSummary,
   snapshotFailed = false,
+  observed?: ReadonlyMap<string, ScoutCounters>,
 ): RequestHealth {
   let costKnown = false;
   const health: RequestHealth = {
@@ -140,13 +157,36 @@ export function requestHealth(
       costKnown = true;
     }
   };
+  const pending = new Map(observed);
+  const tokens = (value: unknown) => {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+      health.reportedTokens = (health.reportedTokens ?? 0) + value;
+  };
   for (const raw of entries) {
     const entry = raw as Entry;
     const message = entry?.message;
     if (entry?.type === "message" && message?.role === "assistant") {
+      tokens(message.usage?.totalTokens);
       health.modelCalls++;
       add(cost(message.usage));
     } else if (entry?.type === "message" && message?.role === "toolResult") {
+      if (message.toolName === "scout_research") {
+        tokens(countScout(health, message.details, message.usage?.totalTokens, cost(message.usage) !== undefined));
+        if (message.toolCallId) pending.delete(message.toolCallId);
+      } else {
+        tokens(message.usage?.totalTokens);
+        const nested = message.nestedCalls?.calls;
+        if (Array.isArray(nested))
+          for (const call of nested) {
+            if (call?.name !== "scout_research" || !call.id) continue;
+            const measured = pending.get(call.id);
+            if (!measured && call.status !== "error") health.costIncomplete = true;
+            if (measured?.scout && message.usage?.totalTokens === undefined) {
+              tokens(measured.scout.tokens);
+              if (measured.scout.calls) health.costIncomplete = true;
+            }
+          }
+      }
       const delegation = DELEGATION_TOOLS.has(String(message.toolName));
       // A delegation result reports its children's spend; one without it spent what nothing recorded.
       if (message.usage !== undefined || (delegation && !message.isError)) add(cost(message.usage));
@@ -159,6 +199,7 @@ export function requestHealth(
       // Calls inside a tool are in that tool's result usage; only those outside any tool are added here.
       if (data.kind === "call" && data.toolCallId === undefined) {
         health.daddyCalls++;
+        if (!data.usageUnavailable) tokens((data.usage as { totalTokens?: number } | undefined)?.totalTokens);
         add(data.usageUnavailable ? undefined : cost(data.usage));
       }
     } else if (entry?.type === "custom" && entry.customType === MODEL_SILENCE_ENTRY) {
@@ -171,6 +212,19 @@ export function requestHealth(
       else if (entry.customType === PLAN_NOT_STARTED) health.sentOn++;
       else if (entry.customType === VERIFY_NUDGE) health.verifyNudges++;
     }
+  }
+  // Nested results are absent from the transcript. Pi folds their spend into
+  // the parent, so merge their breakdown only, never charge a second time.
+  for (const part of pending.values()) {
+    if (part.costIncomplete) health.costIncomplete = true;
+    const s = part.scout;
+    if (!s) continue;
+    const total = (health.scout ??= { calls: 0, tokens: 0, unmeasured: 0, partial: 0, stopped: 0 });
+    total.calls += s.calls;
+    total.tokens += s.tokens;
+    total.unmeasured += s.unmeasured;
+    total.partial += s.partial;
+    total.stopped += s.stopped;
   }
   if (!costKnown) health.costIncomplete = true;
   const flags = health.flags;
@@ -216,8 +270,21 @@ export function healthLine(health: RequestHealth): string {
     : contract.judged
       ? [`contract ${contract.met}/${contract.lines} met`]
       : [`contract: ${plural(contract.lines, "line")}, not judged`];
+  const scout = health.scout;
+  const research = scout
+    ? [
+        "Scout: " + plural(scout.calls, "call"),
+        plural(scout.tokens, "token"),
+        scout.partial && scout.partial + " partial",
+        scout.unmeasured && scout.unmeasured + " unmeasured",
+        scout.stopped && scout.stopped + " limited",
+      ]
+        .filter(Boolean)
+        .join(", ")
+    : "";
   return [
     calls,
+    ...(research ? [research, (health.reportedTokens ?? 0) + " reported tokens"] : []),
     `${seconds} s`,
     money,
     ...(health.delegations ? [plural(health.delegations, "delegation")] : []),
