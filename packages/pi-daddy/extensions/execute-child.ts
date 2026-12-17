@@ -1,3 +1,4 @@
+import { observeWorker } from "./worker-usage.ts";
 import { childExecutionLimits } from "./dashboard-settings.ts";
 import { CHILD_MCP_UNDELIVERED_EXIT } from "../src/kernel/mcp-delivery.ts";
 import { realpath } from "node:fs/promises";
@@ -257,6 +258,7 @@ async function executePreparedChild(
 ): Promise<DelegationOutcome> {
   const { session, plan, childId, executionId, parentExecutionId, preparedWorkspace, signal, onProgress } = input;
   const ledgerPath = session.ledgerPath;
+  const observe = observeWorker(session, input.agent);
   let executorEntered = false;
   const teardownFailures: string[] = [];
   const controlFailures: string[] = [];
@@ -332,9 +334,12 @@ async function executePreparedChild(
 
   async function observeUsage(): Promise<import("../src/executors/activity-session.ts").ChildUsageObservation> {
     try {
-      return await activitySession.usage();
+      const usage = await activitySession.usage();
+      observe(usage);
+      return usage;
     } catch (error) {
       if (error instanceof BoundedReadCleanupError) onReadCleanup(error);
+      observe({ unavailable: "session-invalid" });
       teardownFailures.push(`usage observation unavailable: ${String(error)}`);
       return { unavailable: "session-invalid" };
     }

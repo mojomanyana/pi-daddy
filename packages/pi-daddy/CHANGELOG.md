@@ -1,5 +1,11 @@
 # Changelog — pi-daddy
 
+## 2.3.0 - 2026-12-17
+
+Open `/dashboard open` or the terminal panel's **2 Tasks** tab for per-worker usage, first-call input and read counts. Observations stay separate from accounting so nested work appears once. After an update, new worker runs supply these figures.
+
+Governed workers can reuse verified identical results from their current task. Ordinary reviews start with the assigned change and trace its dependencies. Required verification and tool access are unchanged. Set `PI_DADDY_CONTEXT=observe` before starting Pi to measure without changing prompts or results, or `off` to disable context assistance and its counters.
+
 ## 2.2.0 - 2026-12-17
 
 Open `/dashboard open` or the first terminal panel tab to see context use, cache reuse, repeated operations and estimated duplicate and omitted tokens for the current or last request.

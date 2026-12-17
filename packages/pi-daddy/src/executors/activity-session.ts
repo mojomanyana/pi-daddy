@@ -8,6 +8,7 @@
  * already carries `--session` (native-session retention), that file is the probe; otherwise a private temporary
  * file is allocated for the run and removed afterwards.
  */
+import { WORKER_ENTRY, workerNote, type WorkerNote } from "./worker-metrics.ts";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
 import { BoundedReadCleanupError, readBoundedBytes } from "../kernel/bounded-read.ts";
@@ -24,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export interface ChildUsageObservation {
+  worker?: WorkerNote;
   /** The child's own model calls: what the ledger records. Never what its delegation results reported. */
   usage?: ChildUsageTotals;
   /** What the child's own delegation results reported: its descendants, already in its session total. */
@@ -201,6 +203,7 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
   let resolvedModel: ChildUsageObservation["resolvedModel"];
   let effectiveThinkingLevel: string | undefined;
   let compactionCount = 0;
+  let worker: WorkerNote | undefined;
   let delegated: ObservedChildUsage | undefined;
   // This turn's delegation calls still without a result, by id: a child stopped while it waited on its own child.
   const unanswered = new Map<string, number>();
@@ -227,6 +230,10 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
       }
       // Current-turn accounting excludes both inherited prior turns and abandoned branch work.
       if (userIndex < 0 || index <= userIndex) continue;
+      if (entry.type === "custom" && entry.customType === WORKER_ENTRY) {
+        worker = workerNote(entry.data);
+        continue;
+      }
       if (entry.type === "compaction") compactionCount += 1;
       let usage: Record<string, unknown> | undefined;
       if (entry.type === "message") {
@@ -298,6 +305,7 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
       [...unanswered.values()].reduce((sum, waiting) => sum + waiting, 0),
     );
     const metadata = {
+      ...(worker ? { worker } : {}),
       ...(resolvedModel ? { resolvedModel } : {}),
       ...(effectiveThinkingLevel ? { effectiveThinkingLevel } : {}),
       compactionCount,

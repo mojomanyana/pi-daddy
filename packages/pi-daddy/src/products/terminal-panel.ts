@@ -207,6 +207,7 @@ export function renderTerminalPanel(
     if (!state.recentEvents?.length) body.push("Waiting for session activity.");
     body.push("", heading("Active tools"), state.activeTools.join(", ") || "None");
   } else if (tab === 2) {
+    if (state.workerUse?.length) body.push(heading("Worker usage"), ...state.workerUse, "");
     body.push(heading("Recent tasks"));
     for (const t of [...(state.tasks ?? [])].reverse())
       body.push(`${t.at.slice(11, 19)}  ${t.kind} · ${t.status}`, `  ${t.detail}`);
