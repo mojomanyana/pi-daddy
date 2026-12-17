@@ -47,6 +47,8 @@ test("real Pi keeps every physical read, shows one copy to the model, and picks 
   try {
     await f.session.prompt("Inspect the notes.");
     assert.deepEqual(f.errors, []);
+    for (const request of f.requests)
+      assert.equal(JSON.stringify(request.context).split("Reuse visible file text").length - 1, 1);
     const sent = JSON.stringify(f.requests[3]?.context.messages);
     assert.equal(sent.split("ORIGINAL_MARKER").length - 1, 1);
     assert.match(sent, /verified unchanged/);

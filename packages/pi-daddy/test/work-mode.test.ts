@@ -19,6 +19,7 @@ import {
   workModeSnapshot,
   WORK_MODE_ENTRY,
 } from "../extensions/work-mode.ts";
+import { READ_GUIDANCE } from "../extensions/context-efficiency.ts";
 import { REQUEST_HEALTH_ENTRY } from "../extensions/request-health.ts";
 import { ENV_WORK_MODE, parseWorkMode, standardWorkMode } from "../src/kernel/work-mode.ts";
 
@@ -211,7 +212,29 @@ test("children keep the inherited mode but cannot select settings; root ignores 
 
 // Breaks if Ambitious adds guidance to the parent's prompt again (decision 2026-12-11: no emphasis or guidance was
 // ever measured to help), or a Standard selection mid-run changes what the running request captured.
-test("Ambitious adds nothing to the prompt; a Standard selection mid-run waits for the next request", async () => {
+test("observation and opt-out leave the system prompt unchanged in Ambitious", async (t) => {
+  const previous = process.env.PI_DADDY_CONTEXT;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PI_DADDY_CONTEXT;
+    else process.env.PI_DADDY_CONTEXT = previous;
+  });
+  for (const mode of ["observe", "off"]) {
+    process.env.PI_DADDY_CONTEXT = mode;
+    const f = await fixture();
+    try {
+      setWorkMode(f.session, ambitious, "session");
+      const event = { systemPrompt: "base", systemPromptOptions: { promptGuidelines: [], sections: {} } };
+      const original = structuredClone(event);
+      assert.equal(f.hooks.get("before_agent_start")!(event), undefined);
+      assert.deepEqual(event, original);
+      f.hooks.get("agent_settled")!();
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("Ambitious adds nothing beyond Standard's identical read guidance and a mid-run selection waits", async () => {
   const f = await fixture();
   try {
     setWorkMode(f.session, ambitious, "session");
@@ -220,11 +243,16 @@ test("Ambitious adds nothing to the prompt; a Standard selection mid-run waits f
       systemPromptOptions: { promptGuidelines: [] as string[], sections: {} as Record<string, string> },
     };
     assert.equal(f.hooks.get("before_agent_start")!(event), undefined);
-    assert.deepEqual(event.systemPromptOptions, { promptGuidelines: [], sections: {} });
+    assert.deepEqual(event.systemPromptOptions, {
+      promptGuidelines: [],
+      sections: { "pi-daddy-reads": READ_GUIDANCE },
+    });
     setWorkMode(f.session, standardWorkMode(), "session");
     assert.deepEqual(capturedWorkMode(f.session), ambitious, "active children keep their assigned mode");
     f.hooks.get("agent_settled")!();
-    assert.equal(f.hooks.get("before_agent_start")!({ systemPrompt: "base" }), undefined);
+    const standard = { systemPrompt: "base", systemPromptOptions: { promptGuidelines: [], sections: {} } };
+    assert.equal(f.hooks.get("before_agent_start")!(standard), undefined);
+    assert.deepEqual(standard, event);
     assert.equal(capturedWorkMode(f.session), undefined);
     // The settled request's health record (request-health.ts) is the one other entry.
     assert.deepEqual(
