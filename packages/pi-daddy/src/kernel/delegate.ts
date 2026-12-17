@@ -4,6 +4,7 @@
  */
 
 import { planSpawn } from "./spawn.ts";
+
 import { ceilingForDefinition, digestDefinition, type DefinitionDigest, type SkillDefinition } from "./definitions.ts";
 import { assertNarrowing, type Capability, type ResolveResult, expandSubsumed, resolve } from "./resolve.ts";
 import {
@@ -119,6 +120,10 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
 
   // ADR-0016. A named definition replaces the model's tool list with an operator-authored ceiling.
   let requested: Capability[];
+  const REVIEW_FOCUS =
+    "Start with the assigned change and its requirements. Trace affected callers, dependencies, tests and edge cases, including outside the listed files. " +
+    "Use targeted searches to locate relevant evidence before reading unrelated files. Widen the review whenever needed. " +
+    "Complete every required check and report unresolved evidence. Never narrow the requested scope to save tokens.";
   let systemPrompt: string | undefined;
   let definitionDigest: DefinitionDigest | undefined;
   let definitionHash: string | undefined;
@@ -506,6 +511,9 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // `-e` loads even under `--no-extensions`. A delegate-capable child loads the governance extension;
   // a leaf gets only the no-tool observer. Neither path alters --tools or the computed grant.
   const args = [...plan.args];
+  // Keep the operator's exact definition and the neutralized task intact as separate arguments.
+  if (ctx.focusReview && request.agent === "review" && systemPrompt)
+    args.splice(args.length - 1, 0, "--append-system-prompt", REVIEW_FOCUS);
   // Parent-run tools (2026-11-17): the child loads Daddy's own child-side entrypoint and is told, as public
   // metadata, which tools it may ask the root to run. The same predicate kept these out of the delivery refusal
   // above; here it is applied to what the child actually received. Loaded before the observer or governance

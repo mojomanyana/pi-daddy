@@ -12,6 +12,7 @@
  * Every scripted model call carries a fixed usage, a distinct power of two in tokens and in cost, so a call counted
  * twice or not at all changes every total.
  */
+import { writeFileSync } from "node:fs";
 import { createAssistantMessageEventStream, type TranscriptContext } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ProviderConfig } from "@earendil-works/pi-coding-agent";
 import { providerConfig, PROVIDER, textStep, toolStep } from "./scripted-provider.ts";
@@ -68,11 +69,33 @@ const taskOf = (context: TranscriptContext) =>
 export default function (pi: ExtensionAPI) {
   const depth = Number(process.env.PI_DADDY_DEPTH ?? "0");
   const level = depth === 0 ? "root" : depth === 1 ? "child" : "leaf";
+  if (level === "root")
+    pi.events.on("pi-daddy:request-health:v1", (payload) => writeFileSync("health.json", JSON.stringify(payload)));
+  const verifyReads = process.env.DADDY_TEST_CHILD_USAGE === "reads";
   const thrown = level === "root" && process.env.DADDY_TEST_CHILD_USAGE === "thrown";
   let requests = 0,
     index = 0;
   const script = providerConfig(({ context }) => {
     const task = taskOf(context);
+    if (verifyReads && level !== "root") {
+      const path = level + ".txt";
+      if (index === 2) writeFileSync(path, level + " changed externally");
+      if (index < 3) return toolStep("read", { path }, "read-" + index);
+      if (index === 3) {
+        const sent = JSON.stringify(context.messages);
+        writeFileSync(
+          level + "-checks.json",
+          JSON.stringify({
+            once: sent.split("UNIQUE_ORIGINAL").length === 2,
+            receipt: sent.includes("Read verified unchanged"),
+            fresh: sent.includes(level + " changed externally"),
+            isolated: !sent.includes((level === "leaf" ? "child" : "leaf") + " changed externally"),
+          }),
+        );
+        if (level === "child") return toolStep("delegate", { task: "Answer.", tools: ["read"] }, "to-leaf");
+      }
+      return textStep(level + " done");
+    }
     if (thrown) return THROWN_CALLS[index] ?? textStep("ROOT DONE");
     if (/\bVETO usage=/.test(task)) {
       // An upstream controller's veto: the token first, then a non-zero exit (`isCriticalAssuranceBlock`).
@@ -94,11 +117,13 @@ export default function (pi: ExtensionAPI) {
         await options?.onPayload?.({ tools: [] }, model);
         index = requests++;
         const named = /usage=(\d+)/.exec(taskOf(context));
-        const fixed = thrown
-          ? THROWN.root[index]
-          : named && level !== "root"
-            ? THROWN.children[Number(named[1])]
-            : CALLS[level][index];
+        const fixed = verifyReads
+          ? usage(8, 0.125)
+          : thrown
+            ? THROWN.root[index]
+            : named && level !== "root"
+              ? THROWN.children[Number(named[1])]
+              : CALLS[level][index];
         for await (const event of script.streamSimple!(model, context, options)) {
           if (event.type === "done" && fixed) event.message.usage = structuredClone(fixed);
           stream.push(event);

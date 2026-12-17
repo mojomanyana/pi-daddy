@@ -31,13 +31,16 @@ const sum = (calls: Array<{ input: number; cost: { total: number } }>) => ({
   cost: calls.reduce((total, call) => total + call.cost.total, 0),
 });
 
-async function runTree(tools = "read,delegate", scenario?: "thrown") {
+async function runTree(tools = "read,delegate", scenario?: "thrown" | "reads") {
   const root = await mkdtemp(join(tmpdir(), "daddy-child-usage-"));
   const agent = join(root, "agent"),
     bin = join(root, "bin"),
     ledger = join(root, "grants.jsonl");
   await Promise.all([mkdir(agent), mkdir(bin)]);
   await writeFile(join(agent, "auth.json"), "{}");
+  if (scenario === "reads")
+    for (const level of ["leaf", "child"])
+      await writeFile(join(root, level + ".txt"), "UNIQUE_ORIGINAL " + "unchanged ".repeat(160));
   await writeFile(
     join(agent, "settings.json"),
     JSON.stringify({
@@ -136,10 +139,41 @@ async function runTree(tools = "read,delegate", scenario?: "thrown") {
   }
 }
 
+test("both delegated levels reuse their own reads, observe external edits, and report their own counters", async () => {
+  const run = await runTree("read,delegate", "reads");
+  try {
+    assert.equal(run.stats.success, true, run.stderr);
+    const health = JSON.parse(await readFile(join(run.root, "health.json"), "utf8"));
+    assert.equal(health.workers.rows.length, 2);
+    assert.equal(health.reportedTokens, run.stats.data.tokens.input);
+    for (const [index, level] of ["child", "leaf"].entries()) {
+      const checks = JSON.parse(await readFile(join(run.root, level + "-checks.json"), "utf8"));
+      assert.deepEqual(checks, { once: true, receipt: true, fresh: true, isolated: true });
+      const row = health.workers.rows[index];
+      assert.equal(row.depth, index);
+      assert.equal(row.tokens.fresh, index ? 32 : 40);
+      assert.equal(row.counters.opening, 8);
+      assert.equal(row.counters.reads, 3);
+      assert.equal(row.counters.repeatReads, 1);
+      assert.ok(row.counters.omittedTokens > 300);
+    }
+    assert.doesNotMatch(JSON.stringify(health.workers), /UNIQUE_ORIGINAL|\.txt|changed externally/);
+  } finally {
+    await rm(run.root, { recursive: true, force: true });
+  }
+});
 test("a three-level governed tree reaches the root Pi session's statistics once per model call", async () => {
   const run = await runTree();
   try {
     assert.equal(run.stats.success, true, run.stderr);
+    const health = JSON.parse(await readFile(join(run.root, "health.json"), "utf8"));
+    assert.deepEqual(
+      health.workers.rows.map((r: any) => [r.depth, r.tokens.fresh, r.counters.calls]),
+      [
+        [0, 12, 2],
+        [1, 16, 1],
+      ],
+    );
     const tree = sum([...CALLS.root, ...CALLS.child, ...CALLS.leaf]);
     assert.deepEqual({ input: run.stats.data.tokens.input, cost: run.stats.data.cost }, tree, "31 tokens, $1.9375");
     const delegated = run.events.find((event) => event.type === "tool_execution_end" && event.toolName === "delegate");
@@ -182,6 +216,11 @@ test("delegation calls that throw after their children ran still reach the root 
   const run = await runTree("read,delegate,delegate_all", "thrown");
   try {
     assert.equal(run.stats.success, true, run.stderr);
+    const health = JSON.parse(await readFile(join(run.root, "health.json"), "utf8"));
+    assert.deepEqual(
+      health.workers.rows.map((r: any) => r.tokens.fresh).sort((a: number, b: number) => a - b),
+      [16, 32, 64, 128, 256],
+    );
     const children = (...tokens: number[]) => sum(tokens.map((n) => THROWN.children[n]));
     const tree = sum([...THROWN.root, ...[16, 32, 64, 128, 256].map((n) => THROWN.children[n])]);
     assert.deepEqual(

@@ -190,6 +190,27 @@ const definition = (over: Partial<SkillDefinition> = {}): SkillDefinition => ({
   ...over,
 });
 
+test("ordinary review guidance cannot modify the task, command permissions or sign-off plan", () => {
+  const task = "Review the change and all callers";
+  const opts = ctx({
+    ownGrant: ["agent:review", "tool:read", "tool:grep"],
+    definitions: new Map([["review", definition()]]),
+  });
+  const base = planDelegation({ task, agent: "review" }, opts);
+  const focused = planDelegation({ task, agent: "review" }, { ...opts, focusReview: true });
+  assert.ok(base.ok && focused.ok);
+  assert.deepEqual(base.effective, focused.effective);
+  assert.equal(focused.args.at(-1), base.args.at(-1));
+  assert.equal(focused.args.at(-1), " " + task, "Pi receives the same neutralized task");
+  assert.doesNotMatch(base.args.join(" "), /Trace affected callers/);
+  assert.match(focused.args.join(" "), /Trace affected callers.*Widen the review.*Complete every required check/);
+  const args = focused.args.slice();
+  const index = args.findIndex((x) => x.includes("Trace affected callers"));
+  assert.equal(args[index - 1], "--append-system-prompt");
+  args.splice(index - 1, 2);
+  assert.deepEqual(args, base.args);
+});
+
 test("ADR-0016: a named definition supplies the ceiling, clamped by the session grant", () => {
   const plan = planDelegation(
     { task: "review the diff", agent: "review" },

@@ -74,6 +74,7 @@ export interface WebDashboardState {
   readonly classifier?: { model: string; threshold: number; mode: string; shadow: boolean };
   readonly harvest?: WebDashboardHarvestInfo;
   readonly contextUse?: readonly string[];
+  readonly workerUse?: readonly string[];
   readonly requestHealth?: readonly WebDashboardHealthLine[];
   /** pi-daddy's switchable features and who decided them: the environment, the saved settings, or the default. */
   readonly features?: {
@@ -182,6 +183,9 @@ function renderHtml(token: string): string {
   </div>
   <div class="card">
     <h2>Context use</h2><div id="context-use" class="row" style="white-space:pre-line">Waiting for a request.</div>
+  </div>
+  <div class="card">
+    <h2>Worker usage</h2><div id="worker-use" class="row" style="white-space:pre-line">No workers in this request.</div>
   </div>
   <div class="card">
     <h2>Request health</h2><div id="request-health" class="row">-</div>
@@ -297,6 +301,7 @@ function render(s) {
     el.oninput = () => { el.dataset.edited = 'true'; };
   }
   const esc = v => String(v || '').replace(/</g, '&lt;');
+  document.getElementById('worker-use').textContent = (s.workerUse || []).join('\\n') || 'No workers in this request.';
   document.getElementById('context-use').textContent = (s.contextUse || []).join('\\n') || 'Waiting for a request.';
   const health = (s.requestHealth || []).slice().reverse();
   document.getElementById('request-health').innerHTML = health.length

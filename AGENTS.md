@@ -220,6 +220,14 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+**2026-12-17 — Delegated context and worker usage.** Extend the owning session's policy to governed leaves and
+children that can delegate. The most recent user turn delimits reuse in a fork. Keep the original read evidence
+for sign-off. Only ordinary reviews receive focused exploration guidance. Always allow wider investigation.
+Report one execution's own tokens, calls and read counts for each worker, using bounded role categories and
+numeric observations from the active child turn. Settlement, recorded ledger usage, permission decisions and
+verification must never depend on the availability of these observations. The owning request records its rows
+with health, with no new transcript retention. A retry has its own row and reusing a completed operation has none.
+
 **2026-12-17 — Context use (2.2.0).** The owning request may shorten repeated plain results in the
 provider view after ordinary context filters. Rebuild matches from the visible history on each call.
 Preserve tool execution, recorded results and interleaved system updates. A repeat needs identical

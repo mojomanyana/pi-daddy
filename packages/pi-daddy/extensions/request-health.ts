@@ -15,6 +15,8 @@
  * is a lower bound when any part is unknown, and the line says so.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { WorkerReport } from "../src/executors/worker-metrics.ts";
+import { workerLines } from "./worker-usage.ts";
 import { contextLines, type ContextStats } from "./context-efficiency.ts";
 import { countScout, type ScoutUsage } from "./scout-usage.ts";
 import type { ContractSummary } from "./request-contract.ts";
@@ -51,6 +53,7 @@ export interface RequestHealth {
   daddyCalls: number;
   reportedTokens?: number;
   contextStats?: ContextStats;
+  workers?: WorkerReport;
   scout?: ScoutUsage;
   /** Delegation calls that started children. */
   delegations: number;
@@ -327,6 +330,7 @@ export function recordRequestHealth(
 /** A record as the dashboard shows it. */
 export interface HealthView {
   contextUse?: string[];
+  workerUse?: string[];
   at: string;
   line: string;
   flags: string[];
@@ -350,10 +354,12 @@ export function healthItem(value: unknown, at = new Date().toISOString()): Healt
   const record = value as { line?: unknown; flags?: unknown } | undefined;
   if (typeof record?.line !== "string") return undefined;
   const flags = Array.isArray(record.flags) ? record.flags.filter((f): f is string => typeof f === "string") : [];
+  const workerUse = workerLines((value as { workers?: unknown }).workers);
   const contextUse = contextLines((value as { contextStats?: unknown }).contextStats);
   return {
     at,
     ...(contextUse ? { contextUse } : {}),
+    ...(workerUse ? { workerUse } : {}),
     line: record.line.slice(0, 300),
     flags: flags.map((f) => f.slice(0, 200)).slice(0, 8),
   };

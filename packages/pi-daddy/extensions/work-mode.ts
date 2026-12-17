@@ -8,6 +8,7 @@ import {
 import { featureOn } from "./features.ts";
 import { silenceContinuation } from "./model-silence.ts";
 import { recordRequestHealth, requestHealth, scoutCounters, type ScoutCounters } from "./request-health.ts";
+import { beginWorkers, clearWorkers, currentWorkers } from "./worker-usage.ts";
 import { beginEfficiency, clearEfficiency, READ_GUIDANCE } from "./context-efficiency.ts";
 import { beginContract, contractSummary, forgetContract } from "./request-contract.ts";
 /** Session-owned optional guidance. Selection is operator input, never a model tool or memory inference. */
@@ -275,6 +276,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   });
 
   const resetLifecycle = () => {
+    clearWorkers(session);
     requestStart = undefined;
     efficiency = undefined;
     clearEfficiency(session);
@@ -306,7 +308,11 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     const selected = beginWorkModeRequest(session, !continuing);
     const state = current(session);
     const owning = session.depth === 0 && !session.ownExecutionId;
-    if (!continuing) efficiency = owning ? beginEfficiency(session) : undefined;
+    if (!continuing) {
+      efficiency = owning ? beginEfficiency(session) : undefined;
+      if (efficiency) beginWorkers(session);
+      else clearWorkers(session);
+    }
     if (efficiency?.auto && event?.systemPromptOptions && event.systemPromptOptions.forceSystemPrompt === undefined) {
       const opts = event.systemPromptOptions;
       opts.sections = { ...opts.sections, "pi-daddy-reads": READ_GUIDANCE };
@@ -500,7 +506,10 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         requestStart.research,
       );
       if (efficiency) health.contextStats = { ...efficiency.stats };
+      const workers = currentWorkers(session);
+      if (workers) health.workers = workers;
       recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
+      clearWorkers(session);
     }
     efficiency = undefined;
     clearEfficiency(session);
@@ -514,6 +523,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   pi.on("session_tree", (_event, ctx) => {
     efficiency = undefined;
     clearEfficiency(session);
+    clearWorkers(session);
     return initializeWorkMode(pi, session, ctx, "tree");
   });
   registerWorkModeCommand(pi, session);

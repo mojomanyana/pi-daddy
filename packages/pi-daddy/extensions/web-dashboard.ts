@@ -50,6 +50,7 @@ import { setAutoApproval } from "./session-auto-mode.ts";
 import type { GrantsSession } from "./session.ts";
 import { usageMeter } from "./model-usage.ts";
 import { clearEfficiency, currentEfficiency, contextLines } from "./context-efficiency.ts";
+import { clearWorkers, currentWorkers, workerLines } from "./worker-usage.ts";
 import { requestHealthFeed } from "./request-health.ts";
 
 const MAX_EVENTS = 60;
@@ -164,6 +165,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       },
       ...(harvestInfo ? { harvest: harvestInfo } : {}),
       requestHealth: health.lines,
+      workerUse: workerLines(currentWorkers(session)) ?? (!busy ? health.lines.at(-1)?.workerUse : undefined),
       contextUse: contextLines(currentEfficiency(session)) ?? (!busy ? health.lines.at(-1)?.contextUse : undefined),
     };
   };
@@ -379,6 +381,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
 
   const resetBranch = (ctx?: ExtensionContext) => {
     clearEfficiency(session);
+    clearWorkers(session);
     busy = false;
     lastCtx = ctx;
     retryHarvest = undefined;

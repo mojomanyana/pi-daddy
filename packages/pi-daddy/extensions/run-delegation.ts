@@ -1,3 +1,4 @@
+import { efficiencyMode } from "./context-efficiency.ts";
 import { finalReviewAssignment, finalReviewTask, startIndependentReview } from "./final-review.ts";
 import { reviewThinking } from "./review-deadline.ts";
 import {
@@ -481,6 +482,7 @@ async function runOneDelegationImplementation(
     const attachedBriefSha256 = extractAttachedBriefSha256(spec);
     // Parent-run tools are decided by THIS delegation's live tool context: it is what will run them.
     const planContext = {
+      focusReview: spec.agent === "review" && !options.finalAssignment && efficiencyMode() === "auto",
       ...extra,
       ...session.parentToolContext?.(ctx),
       ...(childExtensions.length ? { childExtensions } : {}),

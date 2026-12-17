@@ -1,6 +1,5 @@
 import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
 import { ENV_CONTEXT } from "../src/kernel/env-names.ts";
-import type { GrantsSession } from "./session.ts";
 
 export const READ_GUIDANCE =
   "Reuse visible file text when current. Read again after possible changes or for verification. Prefer targeted line ranges and bounded command output.";
@@ -42,9 +41,9 @@ export function contextLines(value: unknown): string[] | undefined {
     "Est. duplicate tokens " + s.duplicateTokens + " · omitted " + s.omittedTokens,
   ];
 }
-const live = new WeakMap<GrantsSession, ContextStats>();
-export const currentEfficiency = (session: GrantsSession) => live.get(session);
-export function clearEfficiency(session: GrantsSession) {
+const live = new WeakMap<object, ContextStats>();
+export const currentEfficiency = (session: object) => live.get(session);
+export function clearEfficiency(session: object) {
   live.delete(session);
 }
 export function efficiencyMode() {
@@ -174,7 +173,7 @@ export function projectContext(
 }
 
 // Only numeric summaries reach the side panel and session health record.
-export function beginEfficiency(session: GrantsSession) {
+export function beginEfficiency(session: object) {
   const mode = efficiencyMode();
   clearEfficiency(session);
   if (mode === "off") return;
