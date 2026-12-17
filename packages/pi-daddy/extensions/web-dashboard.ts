@@ -49,6 +49,7 @@ import { setWorkMode, workModeSnapshot } from "./work-mode.ts";
 import { setAutoApproval } from "./session-auto-mode.ts";
 import type { GrantsSession } from "./session.ts";
 import { usageMeter } from "./model-usage.ts";
+import { clearEfficiency, currentEfficiency, contextLines } from "./context-efficiency.ts";
 import { requestHealthFeed } from "./request-health.ts";
 
 const MAX_EVENTS = 60;
@@ -163,6 +164,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       },
       ...(harvestInfo ? { harvest: harvestInfo } : {}),
       requestHealth: health.lines,
+      contextUse: contextLines(currentEfficiency(session)) ?? (!busy ? health.lines.at(-1)?.contextUse : undefined),
     };
   };
 
@@ -375,10 +377,19 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     return panel.stop();
   };
 
-  pi.on("session_start", async (_ev, ctx) => {
+  const resetBranch = (ctx?: ExtensionContext) => {
+    clearEfficiency(session);
+    busy = false;
     lastCtx = ctx;
     retryHarvest = undefined;
     harvestGeneration++;
+    harvestInfo = undefined;
+    pendingHarvestSuggestion = undefined;
+    health.read(ctx);
+  };
+
+  pi.on("session_start", async (_ev, ctx) => {
+    resetBranch(ctx);
     ecosystemActivity.length = 0;
     runningTools.clear();
     recent.length = 0;
@@ -388,9 +399,6 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     cacheReadTokens = 0;
     costUsd = 0;
     turns = 0;
-    harvestInfo = undefined;
-    pendingHarvestSuggestion = undefined;
-    health.read(ctx);
     const generation = panel.generation;
     await syncAuto();
     if (generation !== panel.generation || lastCtx !== ctx) return;
@@ -430,11 +438,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       );
   });
   pi.on("session_tree", (_ev, ctx) => {
-    health.read(ctx);
-    harvestGeneration++;
-    retryHarvest = undefined;
-    pendingHarvestSuggestion = undefined;
-    harvestInfo = undefined;
+    resetBranch(ctx);
     panel.current?.push(stateOf());
   });
   pi.on("model_select", (_event, ctx) => {
@@ -610,10 +614,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     run();
   });
   pi.on("session_shutdown", async () => {
-    harvestGeneration++;
-    retryHarvest = undefined;
+    resetBranch();
     classifierSettings.reset();
-    lastCtx = undefined;
     await stopPanel().catch(() => {});
   });
 

@@ -190,6 +190,7 @@ export function renderTerminalPanel(
       body.push(
         `$${u.costUsd.toFixed(4)}  ·  ${((u.inputTokens + u.outputTokens + u.cacheReadTokens) / 1000).toFixed(1)}K tokens  ·  ${u.cacheHitPct}% cache`,
       );
+    if (state.contextUse?.length) body.push(...state.contextUse);
     body.push(`Workspace  ${state.cwd}`);
     if (task) body.push(`Latest task  ${task.kind} · ${task.status} · ${task.detail}`);
     if (state.harvest)

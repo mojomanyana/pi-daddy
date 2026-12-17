@@ -1,5 +1,11 @@
 # Changelog — pi-daddy
 
+## 2.2.0 - 2026-12-17
+
+Open `/dashboard open` or the first terminal panel tab to see context use, cache reuse, repeated operations and estimated duplicate and omitted tokens for the current or last request.
+
+Pi Daddy now encourages targeted reads, shortens verified identical read results for the model and helps limit growing context at 60% and 80%. Requested tools still run and Pi retains the originals. Set `PI_DADDY_CONTEXT=observe` before starting Pi for measurement alone or `off` to opt out.
+
 ## 2.1.0 - 2026-12-17
 
 Update Scout and Pi Daddy together for request totals that include recorded Scout prices and token usage. Older Scout receipts still contribute token counts when available. The health line identifies partial research and limits. A blocked task check explains how to confirm the current Bookie task before retrying.

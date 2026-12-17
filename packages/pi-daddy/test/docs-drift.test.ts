@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
 import {
   ENV_COMMAND_TIMEOUT,
+  ENV_CONTEXT,
   ENV_MODEL_SILENCE,
   ENV_FEATURES,
   ENV_OFFER_TOOLS,
@@ -169,6 +170,8 @@ test("every environment variable the documents name is a current one, and no leg
     ENV_COMMAND_TIMEOUT,
     // Seconds a model call may send nothing before Daddy asks again (decision 2026-12-10); read, never propagated.
     ENV_MODEL_SILENCE,
+    // The owning request context policy (2026-12-17). Read locally, never propagated.
+    ENV_CONTEXT,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];

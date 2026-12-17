@@ -73,6 +73,7 @@ export interface WebDashboardState {
   readonly ecosystemActivity?: readonly WebDashboardEvent[];
   readonly classifier?: { model: string; threshold: number; mode: string; shadow: boolean };
   readonly harvest?: WebDashboardHarvestInfo;
+  readonly contextUse?: readonly string[];
   readonly requestHealth?: readonly WebDashboardHealthLine[];
   /** pi-daddy's switchable features and who decided them: the environment, the saved settings, or the default. */
   readonly features?: {
@@ -178,6 +179,9 @@ function renderHtml(token: string): string {
     <h1>Pi Daddy · Side Panel</h1>
     <span id="usage" class="pill">$0.000 · 0 tok</span>
     <span id="status" class="pill">connecting…</span>
+  </div>
+  <div class="card">
+    <h2>Context use</h2><div id="context-use" class="row" style="white-space:pre-line">Waiting for a request.</div>
   </div>
   <div class="card">
     <h2>Request health</h2><div id="request-health" class="row">-</div>
@@ -293,6 +297,7 @@ function render(s) {
     el.oninput = () => { el.dataset.edited = 'true'; };
   }
   const esc = v => String(v || '').replace(/</g, '&lt;');
+  document.getElementById('context-use').textContent = (s.contextUse || []).join('\\n') || 'Waiting for a request.';
   const health = (s.requestHealth || []).slice().reverse();
   document.getElementById('request-health').innerHTML = health.length
     ? health.map(h => '<div class="ev"><span class="ts">' + esc(h.at.slice(11,19)) + '</span>' + esc(h.line) +
