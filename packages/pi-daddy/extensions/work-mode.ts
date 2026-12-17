@@ -8,6 +8,7 @@ import {
 import { featureOn } from "./features.ts";
 import { silenceContinuation } from "./model-silence.ts";
 import { recordRequestHealth, requestHealth, scoutCounters, type ScoutCounters } from "./request-health.ts";
+import { beginEfficiency, clearEfficiency, READ_GUIDANCE } from "./context-efficiency.ts";
 import { beginContract, contractSummary, forgetContract } from "./request-contract.ts";
 /** Session-owned optional guidance. Selection is operator input, never a model tool or memory inference. */
 import { randomUUID } from "node:crypto";
@@ -263,6 +264,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let lastReply = "";
   let sentOnForRequest = false;
   // Where and when the owning parent's request began, for its health line (request-health.ts, 2026-12-05).
+  let efficiency: ReturnType<typeof beginEfficiency>;
   let requestStart: { index: number; at: number; research: Map<string, ScoutCounters> } | undefined;
   // Per-request review budget, by the size the model or prompt stated (review-budget.ts).
   const budget = createReviewBudget(session);
@@ -273,6 +275,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   });
 
   const resetLifecycle = () => {
+    requestStart = undefined;
+    efficiency = undefined;
+    clearEfficiency(session);
     forgetReviewedRequest(session);
     forgetRequestSnapshot(session);
     lastPrompt = "";
@@ -300,6 +305,12 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     skillHarnessGate.resetTurn();
     const selected = beginWorkModeRequest(session, !continuing);
     const state = current(session);
+    const owning = session.depth === 0 && !session.ownExecutionId;
+    if (!continuing) efficiency = owning ? beginEfficiency(session) : undefined;
+    if (efficiency?.auto && event?.systemPromptOptions && event.systemPromptOptions.forceSystemPrompt === undefined) {
+      const opts = event.systemPromptOptions;
+      opts.sections = { ...opts.sections, "pi-daddy-reads": READ_GUIDANCE };
+    }
     if (continuing) {
       typed = undefined;
       return;
@@ -325,7 +336,6 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), verify, lastPrompt);
     // What this request runs, for the review; only the owning parent keeps a record (decision 2026-12-04).
     beginReviewEvidence(session);
-    const owning = session.depth === 0 && !session.ownExecutionId;
     requestStart = owning
       ? { index: ctx?.sessionManager?.getBranch?.()?.length ?? 0, at: Date.now(), research: new Map() }
       : undefined;
@@ -338,7 +348,15 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   // The owning parent's review budget (extensions/review-budget.ts). Inherited child sessions are untouched. The model
   // may restate the size.
-  pi.on("message_end", (event) => {
+  // Project after ordinary context filters, leaving interleaved system updates in place.
+  pi.on("context_with_system", (event, ctx) => {
+    if (!efficiency || !Array.isArray(event?.messages)) return;
+    const messages = efficiency.project(event.messages, ctx?.model?.contextWindow ?? 0);
+    if (messages) return { messages };
+  });
+  pi.on("message_end", (event, ctx) => {
+    if (event?.message?.role === "assistant" && event.message.usage)
+      efficiency?.usage(event.message.usage, ctx?.model?.contextWindow ?? 0);
     const message = (event as { message?: { role?: string; content?: unknown } }).message;
     if (message?.role !== "assistant" || !Array.isArray(message.content)) return;
     const text = message.content
@@ -364,7 +382,10 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     noteToolEnd(session, event.toolCallId, event.result, event.isError === true);
   });
   // The owning parent's shell runs and file edits, recorded for both reviews (review-evidence.ts, 2026-12-04).
-  pi.on("tool_execution_start", (event) => noteToolStart(session, event.toolCallId, event.toolName, event.args));
+  pi.on("tool_execution_start", (event) => {
+    efficiency?.started(event.toolCallId, event.toolName);
+    noteToolStart(session, event.toolCallId, event.toolName, event.args);
+  });
 
   // Skill Harness failure gate (tracked by skill + scenario; bounded automatic retries, then an explicit unresolved
   // operator decision). The automatic cold diff review that followed it was removed on 2026-12-11.
@@ -478,8 +499,11 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
         snapshotFailedInRepository(session),
         requestStart.research,
       );
+      if (efficiency) health.contextStats = { ...efficiency.stats };
       recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
     }
+    efficiency = undefined;
+    clearEfficiency(session);
     requestStart = undefined;
     forgetContract(session);
     forgetReviewedRequest(session);
@@ -487,7 +511,11 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     forgetReviewEvidence(session);
     finishWorkModeRequest(session);
   });
-  pi.on("session_tree", (_event, ctx) => initializeWorkMode(pi, session, ctx, "tree"));
+  pi.on("session_tree", (_event, ctx) => {
+    efficiency = undefined;
+    clearEfficiency(session);
+    return initializeWorkMode(pi, session, ctx, "tree");
+  });
   registerWorkModeCommand(pi, session);
   return (ctx: ModeContext, reason: string, environment: NodeJS.ProcessEnv) => {
     initializeWorkMode(pi, session, ctx, reason, environment);

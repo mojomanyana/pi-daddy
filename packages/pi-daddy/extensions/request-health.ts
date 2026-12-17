@@ -15,6 +15,7 @@
  * is a lower bound when any part is unknown, and the line says so.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { contextLines, type ContextStats } from "./context-efficiency.ts";
 import { countScout, type ScoutUsage } from "./scout-usage.ts";
 import type { ContractSummary } from "./request-contract.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
@@ -49,6 +50,7 @@ export interface RequestHealth {
   modelCalls: number;
   daddyCalls: number;
   reportedTokens?: number;
+  contextStats?: ContextStats;
   scout?: ScoutUsage;
   /** Delegation calls that started children. */
   delegations: number;
@@ -324,6 +326,7 @@ export function recordRequestHealth(
 
 /** A record as the dashboard shows it. */
 export interface HealthView {
+  contextUse?: string[];
   at: string;
   line: string;
   flags: string[];
@@ -347,7 +350,13 @@ export function healthItem(value: unknown, at = new Date().toISOString()): Healt
   const record = value as { line?: unknown; flags?: unknown } | undefined;
   if (typeof record?.line !== "string") return undefined;
   const flags = Array.isArray(record.flags) ? record.flags.filter((f): f is string => typeof f === "string") : [];
-  return { at, line: record.line.slice(0, 300), flags: flags.map((f) => f.slice(0, 200)).slice(0, 8) };
+  const contextUse = contextLines((value as { contextStats?: unknown }).contextStats);
+  return {
+    at,
+    ...(contextUse ? { contextUse } : {}),
+    line: record.line.slice(0, 300),
+    flags: flags.map((f) => f.slice(0, 200)).slice(0, 8),
+  };
 }
 
 /**

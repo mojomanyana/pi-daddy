@@ -220,6 +220,15 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+**2026-12-17 — Context use (2.2.0).** The owning request may shorten repeated plain results in the
+provider view after ordinary context filters. Rebuild matches from the visible history on each call.
+Preserve tool execution, recorded results and interleaved system updates. A repeat needs identical
+arguments and text with an earlier full copy still present. Extend read reuse to command and search
+output at 60% and anchor guidance at 60% and 80% to the producing call. Ignore stale pressure on turns
+retained from before compaction. Persist only numeric counters in request health. Estimates describe
+text volume and never determine cost, permissions or compaction. PI_DADDY_CONTEXT defaults to auto
+with observe and off available.
+
 ### 2026-12-17 — Report Scout usage once per request
 
 Read the host's counters on Scout results, with the older host runtime and failure receipts as fallbacks.

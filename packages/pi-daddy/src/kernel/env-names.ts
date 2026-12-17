@@ -61,6 +61,8 @@ export const ENV_COMMAND_TIMEOUT = "PI_DADDY_COMMAND_TIMEOUT";
  * 2026-12-10). Unset: 600. `0` or `off`: no limit.
  */
 export const ENV_MODEL_SILENCE = "PI_DADDY_MODEL_SILENCE";
+/** Owner-only context policy. Defaults to auto. Observe measures only and off disables it. */
+export const ENV_CONTEXT = "PI_DADDY_CONTEXT";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";
