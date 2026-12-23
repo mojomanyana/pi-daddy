@@ -69,9 +69,8 @@ export interface WebDashboardState {
   readonly memoryLines: readonly string[];
   readonly researchLines: readonly string[];
   readonly recentEvents: readonly WebDashboardEvent[];
-  readonly classifierNeedsModel?: boolean;
+  readonly harvestMode?: "auto" | "suggest" | "off";
   readonly ecosystemActivity?: readonly WebDashboardEvent[];
-  readonly classifier?: { model: string; threshold: number; mode: string; shadow: boolean };
   readonly harvest?: WebDashboardHarvestInfo;
   readonly contextUse?: readonly string[];
   readonly workerUse?: readonly string[];
@@ -275,7 +274,7 @@ ${preferenceScript}
 function render(s) {
   if (LAST && LAST.autoEnabled !== s.autoEnabled) void loadPreferences();
   LAST = s;
-  document.getElementById('classifier-recovery').hidden = !s.classifierNeedsModel;
+  document.getElementById('harvest-mode').textContent = s.harvestMode || 'unavailable';
   const st = document.getElementById('status');
   st.textContent = s.busy ? 'running' : 'idle';
   st.className = 'pill ' + (s.busy ? 'on' : '');

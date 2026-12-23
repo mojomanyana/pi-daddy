@@ -6,7 +6,6 @@
  */
 import { ecosystemToolLabel, summarizeObservations } from "./dashboard-activity.ts";
 import { connectedEcosystemPreferences, repairUnavailableTiers } from "./ecosystem-preferences.ts";
-import { thresholdFor } from "../src/products/decision-classifier.ts";
 import { createClassifierSettings } from "./classifier-settings.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -161,8 +160,12 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       owner.nativeSessionId === lastCtx?.sessionManager?.getSessionId?.()
         ? owner.authority.snapshot().enabled
         : autoEnabled;
-    const harvest = loadEcosystemConfig().harvest;
-    const selected = harvest?.classifier || "";
+    let harvestMode: WebDashboardState["harvestMode"];
+    try {
+      harvestMode = readEcosystemConfig()?.harvest?.mode ?? "auto";
+    } catch {
+      // A malformed configuration cannot enable harvesting.
+    }
     return {
       sessionId: lastCtx?.sessionManager?.getSessionId?.() ?? session.episodeId,
       cwd: lastCtx?.cwd ?? session.cwd,
@@ -186,13 +189,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       researchLines,
       recentEvents: recent,
       ecosystemActivity,
-      classifierNeedsModel: false,
-      classifier: {
-        model: selected,
-        mode: harvest?.mode ?? "auto",
-        threshold: selected ? thresholdFor(harvest, selected) : (harvest?.minConfidence ?? 0.75),
-        shadow: false,
-      },
+      harvestMode,
       ...(harvestInfo ? { harvest: harvestInfo } : {}),
       requestHealth: health.lines,
       workerUse: workerLines(currentWorkers(session)) ?? (!busy ? health.lines.at(-1)?.workerUse : undefined),
@@ -314,7 +311,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
           },
           onClassifierSettings: async (data) => {
             const result = await classifierSettings.action(data);
-            if (data.action === "save") {
+            if ("changed" in result && result.changed) {
               forgetSuggestion();
               panel.current?.push(stateOf());
             }
@@ -577,7 +574,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
   });
 
   pi.registerCommand("dashboard", {
-    description: "Open the side panel, or use /dashboard settings to configure classifiers",
+    description: "Open the side panel, or use /dashboard settings for Harvest and the optional classifier test",
     handler: async (args, ctx) => {
       lastCtx = ctx;
       const sub = args.trim().toLowerCase();

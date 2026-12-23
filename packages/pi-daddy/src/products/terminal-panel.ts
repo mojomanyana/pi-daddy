@@ -32,21 +32,26 @@ const THINKING_CYCLE = ["off", "low", "medium", "high"] as const;
 
 type ClassifierRequest = (input: Record<string, unknown>) => Promise<unknown>;
 
-/** The terminal and browser both read and write the owning Pi session's classifier settings. */
+export async function editTerminalHarvest(request: ClassifierRequest, ask: (label: string) => Promise<string>) {
+  const mode = await ask("Choose suggest, auto or off for invented exercises. Enter cancels.");
+  if (!mode) return "Cancelled.";
+  if (mode !== "auto" && mode !== "suggest" && mode !== "off") throw Error("Choose suggest, auto, or off.");
+  await request({ action: "mode", mode });
+  return "Harvest mode is " + mode + ".";
+}
+
 export async function editTerminalClassifier(request: ClassifierRequest, ask: (label: string) => Promise<string>) {
   const catalog = (await request({ action: "list" })) as {
     models: string[];
     selected: string;
     recovery: string;
     thresholds: Record<string, number>;
-    legacyThreshold: number;
-    currentMode: string;
-    shadow: boolean;
+    defaultThreshold: number;
     errors: string[];
   };
   const models = [...new Set(["", ...catalog.models, catalog.selected])];
   const choices = models.map((id, index) => {
-    const label = (id || "Configured fast chat model").replace(/[\x00-\x1f\x7f]/g, "");
+    const label = (id || "Default threshold").replace(/[\x00-\x1f\x7f]/g, "");
     const status =
       id === catalog.selected ? (id && !catalog.models.includes(id) ? " (saved, unavailable)" : " (current)") : "";
     return `${index}. ${label}${status}`;
@@ -62,23 +67,12 @@ export async function editTerminalClassifier(request: ClassifierRequest, ask: (l
   if (!reply) return "Cancelled.";
   const model = models[Number(reply)];
   if (!/^\d+$/.test(reply) || model === undefined) throw Error("Choose a listed classifier number.");
-  const remembered = model ? catalog.thresholds[model] : catalog.legacyThreshold;
-  if (model && !catalog.models.includes(model)) {
-    const action = await ask(
-      "This saved model is unavailable. Type off to disable harvesting, or press Enter to return.",
-    );
-    if (action !== "off") return catalog.recovery;
-    await request({ action: "save", model, threshold: remembered, mode: "off", shadow: false });
-    return "Harvesting off.";
-  }
+  const remembered = model ? catalog.thresholds[model] : catalog.defaultThreshold;
+  if (model && !catalog.models.includes(model)) return catalog.recovery;
   const text = await ask(`Save threshold, 0 to 1 [${remembered}]`);
   const threshold = text ? Number(text) : remembered;
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw Error("Enter a threshold from 0 to 1.");
-  const defaultMode = model === catalog.selected ? catalog.currentMode : "suggest";
-  const mode = (await ask(`Harvest mode: suggest, auto, off [${defaultMode}]`)) || defaultMode;
-  if (!["suggest", "auto", "off"].includes(mode)) throw Error("Choose suggest, auto, or off.");
-  const shadow = false;
-  const settings = { model, threshold, mode, shadow };
+  const settings = { model, threshold };
   const action = await ask(
     model ? "save, test synthetic turn, or Enter to cancel (save/test)" : "Type save or press Enter to cancel",
   );
@@ -93,7 +87,7 @@ export async function editTerminalClassifier(request: ClassifierRequest, ask: (l
   }
   if (action !== "save") throw Error("No settings saved. Choose a listed action.");
   await request({ action, ...settings });
-  return `Saved: ${model || "configured fast chat model"}, threshold ${threshold}, mode ${mode}, comparisons ${shadow ? "on" : "off"}.`;
+  return `Saved ${model || "default"} threshold ${threshold} for the synthetic test.`;
 }
 
 export async function editTerminalPreferences(request: ClassifierRequest, ask: (label: string) => Promise<string>) {
@@ -238,20 +232,10 @@ export function renderTerminalPanel(
       "[p] Scout model, limits, Bookie memory and dashboard",
       "",
       heading("Private Harvest"),
-      "[c] Select model, threshold or test",
+      `[g] Harvest mode   ${state.harvestMode ?? "unavailable"}`,
+      "[c] Select model for optional test",
+      "Suggest waits for review. Auto saves. Off skips.",
       "Only invented exercises. No background model calls.",
-    );
-    if (state.classifierNeedsModel) body.push("Action needed: choose a working classifier with [c].");
-    const c = state.classifier;
-    if (c)
-      body.push(
-        c.model || "Configured fast chat model",
-        `Threshold ${c.threshold}  ·  Harvest ${c.mode}`,
-        `Background comparisons  ${c.shadow ? "on" : "off"}`,
-      );
-    body.push(
-      "The model and threshold apply only to an optional synthetic test.",
-      "Suggest: review first. Auto: save. Off: skip.",
       "",
       heading("Agent settings"),
       `[m] Work mode    ${modeName}`,
@@ -278,7 +262,9 @@ export function renderTerminalPanel(
     );
   }
   const footer = [
-    tab === 5 ? "[p] ecosystem  [c] classifier  [e] tiers  [o] tools" : "[s] steer   [f] follow-up   [h] harvest",
+    tab === 5
+      ? "[p] ecosystem  [g] Harvest  [c] test  [e] tiers  [o] tools"
+      : "[s] steer   [f] follow-up   [h] harvest",
     "←/→ tabs   ↑/↓ scroll   [?] keys   [q] quit",
   ];
   if (notice) footer.unshift(notice);
@@ -331,7 +317,7 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
       "[h] Save synthetic exercise",
       "Settings (tab 5)",
       "[p] Scout and ecosystem settings",
-      "[c] Private Harvest   [e] Model tiers",
+      "[g] Harvest   [c] Classifier test   [e] Model tiers",
       "[m] Work mode   [a] Automatic approvals",
       "[t] Agent thinking   [o] Optional tools",
       "[u] Quality features",
@@ -482,11 +468,12 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
           draw();
           return;
         }
-        if ((key === "c" || key === "p") && tab === 5 && state) {
+        if ((key === "c" || key === "p" || key === "g") && tab === 5 && state) {
           editingClassifier = true;
           notice = "Loading settings...";
           draw();
-          const edit = key === "p" ? editTerminalPreferences : editTerminalClassifier;
+          const edit =
+            key === "p" ? editTerminalPreferences : key === "g" ? editTerminalHarvest : editTerminalClassifier;
           void edit(
             (input) => request(key === "p" ? "/api/preferences" : "/api/classifiers", input),
             (label) => (closed ? Promise.reject(Error("Panel closed.")) : askLine(label)),

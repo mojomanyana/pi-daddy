@@ -21,7 +21,7 @@ This file is the product description, present tense. If code and this file disag
 
 Harvest can propose a local test when it sees repeated work, a review blocker, steering, or recovery from a failed tool. It selects from fixed, invented examples. No prompt, project text, tool output or provider request enters the Harvest test. Skill Harness must validate the proposal before it is saved under `pi-daddy/harvested-evals/synthetic-v2` in your Pi profile. Only a test specification is saved. This requires a matching Skill Harness. An older installation leaves the exercise unavailable. Proposals never enable skills or change policies.
 
-Use `harvest.mode` in `ecosystem.json` to choose `auto`, `suggest` or `off`. A trusted interactive root session and an active Principal observer are required. Private sessions and sessions without the observer skip this step.
+Choose `suggest`, `auto` or `off` in the web dashboard under Private Harvest, press `g` on terminal tab 5, or set `harvest.mode` in `ecosystem.json`. Changing the mode clears a pending suggestion and takes effect for the next request. The optional classifier test (`c`) uses a fictional example. Its model and threshold are independent of Harvest. Only running that test makes a model call. A trusted interactive root session and an active Principal observer are required. Private sessions and sessions without the observer skip this step.
 - **`principal-pi-skills@6.x` binding:** validates both v6 3-phase (`build`, `review`, `debug`) and legacy v5 manifests in `principal-agents.json`.
 
 ## Work mode

@@ -94,6 +94,8 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
     });
     const client = await (await fetch(handle.url)).text();
     assert.match(client, /id="ecosystem-settings"/);
+    assert.match(client, /id="harvest-mode"/);
+    assert.doesNotMatch(client, /classifier-shadow|classifierNeedsModel|classifier-recovery|classifier-mode"/);
     assert.match(client, /id="classifier-threshold"/);
     assert.match(client, /Test with a synthetic turn/);
     assert.match(client, /id="ecosystem-activity"/);
@@ -145,7 +147,8 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
     assert.match(renderTerminalPanel(s, "ok", 80, 3), /Bookie memory/);
     assert.match(renderTerminalPanel(s, "ok", 80, 4), /Scout brief/);
     assert.match(renderTerminalPanel(s, "ok", 80, 5), /fireworks\/qwen3\.8-max/);
-    const compact = renderTerminalPanel(s, "", 42, 5, 14);
+    const compact = renderTerminalPanel({ ...s, harvestMode: "off" }, "", 42, 5, 14);
+    assert.match(compact, /\[g\] Harvest mode +off/);
     assert.match(compact, /\[c\] Select model/);
     assert.ok(compact.split("\n").length <= 14);
     assert.ok(compact.split("\n").every((line) => [...line].length <= 42));
