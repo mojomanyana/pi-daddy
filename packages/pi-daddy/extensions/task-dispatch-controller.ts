@@ -182,14 +182,14 @@ export function createTaskDispatchController(
       };
     },
     /** Capture the current inline scope without enrolling a new execution or spending an attempt. */
-    captureDelivery(): { taskId?: string; assertMayContinue(): Promise<void> } {
+    captureDelivery(): { taskId?: string; assertMayContinue(delegation?: boolean): Promise<void> } {
       const host = current();
       try {
         const binding = select();
         return {
           taskId: binding?.scope.taskId,
-          async assertMayContinue() {
-            if (!host || current() !== host) throw Error("The delivery session changed.");
+          async assertMayContinue(delegation = false) {
+            if (closed || !host || current() !== host) throw Error("The delivery session changed.");
             const selected = select();
             if (
               selected?.scope.projectId !== binding?.scope.projectId ||
@@ -200,7 +200,9 @@ export function createTaskDispatchController(
               throw Error("The selected delivery task changed.");
             if (binding) {
               await binding.assertCurrent();
-              binding.store.assertOpen();
+              if (closed) throw Error("The delivery session changed.");
+              if (delegation) binding.store.assertAvailable("pi-daddy");
+              else binding.store.assertOpen();
             }
           },
         };
@@ -420,13 +422,29 @@ export function createTaskDispatchController(
       cwd?: unknown;
       sessionId?: unknown;
       accept?: (admit: unknown) => void;
+      preview?: (check: () => Promise<boolean>) => void;
     };
+    if (req?.version !== 1 || typeof req.cwd !== "string" || typeof req.sessionId !== "string") return;
+    // A Director preview can only withhold work. The actual delegate owns its admission.
+    if (req.owner === "pi-daddy") {
+      if (typeof req.preview !== "function") return;
+      const host = current();
+      const scope =
+        host?.cwd === req.cwd && host.sessionId === req.sessionId ? controller.captureDelivery() : undefined;
+      req.preview(async () => {
+        if (!scope) return false;
+        try {
+          await scope.assertMayContinue(true);
+          return !closed && current() === host;
+        } catch {
+          return false;
+        }
+      });
+      return;
+    }
     if (
-      !req ||
-      req.version !== 1 ||
-      !["scout", "harness", "jev"].includes(String(req.owner)) ||
-      typeof req.cwd !== "string" ||
-      typeof req.sessionId !== "string" ||
+      typeof req.owner !== "string" ||
+      !["scout", "harness", "jev"].includes(req.owner) ||
       typeof req.accept !== "function"
     )
       return;
