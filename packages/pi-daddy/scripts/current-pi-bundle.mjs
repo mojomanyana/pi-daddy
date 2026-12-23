@@ -141,7 +141,7 @@ try {
   const sample = saveHarvestedEval(signal);
   assert.equal(sample.saved, true);
   assert.equal(sample.reused, false);
-  assert.equal(sample.path, join(profile, "pi-daddy", "harvested-evals", "synthetic-v1", sample.scenarioId, "tests", "specification.yaml"));
+  assert.equal(sample.path, join(profile, "pi-daddy", "harvested-evals", "synthetic-v2", sample.scenarioId, "tests", "specification.yaml"));
   assert.equal(sample.via, "skill-harness");
   const spec = engine.parseSpec(readFileSync(sample.path, "utf8"), sample.path);
   assert.deepEqual(spec.scenarios.map((scenario) => scenario.id), [sample.scenarioId]);
