@@ -1,6 +1,5 @@
 /**
- * Shared harness for delegation suites — a fake `pi` driving the real extension. (It was the `delegate_chain`
- * suites' harness until that tool was removed in 2.0.0.)
+ * Shared delegation suites use a fake Pi host with the real extension.
  *
  * **Its tests belong in two tiers, and that split is the point.** A test that refuses or aborts before spawning is
  * pure and belongs in `test/`. A test that lets a child actually run spawns a real `pi` child, and a `pi` child
@@ -76,22 +75,10 @@ export async function definition(dir: string, name: string, allowedTools: string
   );
 }
 
-/**
- * How the fake operator answers the gate.
- *
- * `"decline"` keeps a test fast because nothing spawns — but a test that declines can only prove *that* a dialog
- * appeared, never what happens afterwards. **That distinction cost me a test.** The first version of "asks ONCE"
- * declined, so no step ever ran, and dropping `preApproved` entirely left it green: the count was 1 because the
- * chain aborted at the gate, not because the steps were satisfied. Found by mutation, which is the only way it
- * could have been.
- */
+/** A one-time answer covers one admission. Only a session answer is reusable. */
 export type GateAnswer =
   | "decline"
-  /** Every dialog approved for the session. Note this ALSO writes `sessionApprovals`, so it cannot isolate
-   *  `preApproved` — use `allow-once` for that. */
   | "allow-session"
-  /** Every dialog approved `once`. A `once` answer never enters `sessionApprovals`, so a later step can only be
-   *  satisfied by `preApproved` being threaded — which is what makes it the mode that pins the threading. */
   | "allow-once"
   /**
    * Approve the first dialog, then click **Deny**.

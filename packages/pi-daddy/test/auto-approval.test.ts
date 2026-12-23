@@ -325,46 +325,63 @@ test("Auto policy failure is a refusal, not a prompt or admission bypass", async
   }
 });
 
-test("Auto decisions and configuration survive real ledger write/read with closed schema validation", async () => {
-  const f = await fixture();
-  const manual = { capability: "tool:write", subject: "<delegate>", scope: "once" as const };
-  const result = await planWithApprovals(
+test("the removed chain inputs cannot satisfy a fresh gate", async () => {
+  const f = await fixture(false);
+  const input = { task: "inspect", tools: ["write"] };
+  const previous = [{ capability: "tool:write", subject: "<delegate>", scope: "once" }];
+  // The preview and a new dispatch without a UI must both leave the capability gated.
+  const decision = await Reflect.apply(planWithApprovals, undefined, [f.session, input, {}, null, undefined, previous]);
+  assert.equal(decision.plan.ok, false);
+  assert.deepEqual(decision.plan.result?.gatedBlocked, ["tool:write"]);
+  const dispatch = await Reflect.apply(planWithApprovals, undefined, [
     f.session,
-    { task: "inspect", tools: ["bash", "write"] },
+    input,
     {},
-    f.ctx,
+    { ...f.ctx, hasUI: false },
     undefined,
-    [manual],
-  );
-  assert.equal(result.plan.ok, true, result.plan.reason);
+    previous,
+  ]);
+  assert.equal(dispatch.plan.ok, false);
+  assert.equal(dispatch.approval?.gateOutcome, "no-ui");
+  for (const override of [{ approved: previous }, { gated: [] }, { ownGrant: ["tool:write"] }]) {
+    await assert.rejects(planWithApprovals(f.session, input, override, null), /Unsupported delegation planning option/);
+  }
+});
+
+test("Auto decisions and configuration survive real ledger write/read with closed schema validation", async () => {
+  const f = await fixture(false);
   const path = join(f.session.cwd, "grants.jsonl");
   f.session.ledgerPath = path;
-  await recordDelegationDecision({
-    session: f.session,
-    plan: result.plan,
-    approval: result.approval,
-    ids: {
-      executionId: "exec:00000000-0000-4000-8000-000000000001",
-      parentExecutionId: null,
-      parentId: "d0",
-      childId: "d0.1",
-    },
-    approvalFacts: {
-      approved: ["tool:write"],
-      sources: { "tool:write": "prompt" },
-      scopes: { "tool:write": "once" },
-      expiresAt: {},
-      uses: { "tool:write": { max: 1, remaining: 0 } },
-      humanDenied: false,
-    },
-  });
+  let prompts = 0;
+  f.ctx.ui.select = async () => {
+    prompts++;
+    return SCOPE_LABELS.once;
+  };
+  for (const [index, tool] of ["write", "bash"].entries()) {
+    f.auto.set(index === 1);
+    const result = await planWithApprovals(f.session, { task: "inspect", tools: [tool] }, {}, f.ctx);
+    assert.equal(result.plan.ok, true, result.plan.reason);
+    assert.equal(result.approval?.sources["tool:" + tool], index === 0 ? "prompt" : "auto");
+    const decision = {
+      session: f.session,
+      plan: result.plan,
+      approval: result.approval,
+      ids: {
+        executionId: "exec:00000000-0000-4000-8000-00000000000" + (index + 1),
+        parentExecutionId: null,
+        parentId: "d0",
+        childId: "d0." + (index + 1),
+      },
+      // A removed caller's fields must never claim another approval or change the source.
+      approvalFacts: { approved: ["tool:read"], sources: { "tool:read": "prompt" }, humanDenied: true },
+    };
+    await recordDelegationDecision(decision);
+  }
+  assert.equal(prompts, 1);
+  assert.equal(f.session.sessionApprovals.size, 0);
   const report = await verifyLedger(path);
   assert.equal(report.approvals.bySource.auto, 1);
-  assert.equal(
-    report.approvals.bySource.prompt,
-    1,
-    "the upfront manual once remains attributed beside fresh Auto permission",
-  );
+  assert.equal(report.approvals.bySource.prompt, 1);
   const event = buildAutoModeConfigEvent({
     episodeId: f.session.episodeId,
     enabled: true,

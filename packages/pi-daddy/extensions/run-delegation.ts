@@ -38,14 +38,13 @@ import {
   type ApprovalOutcome,
   type ApprovalUIContext,
 } from "./approvals.ts";
-import type { InheritableApproval } from "../src/kernel/approval.ts";
 import type { GrantsSession } from "./session.ts";
 import type { CorrelationMetadata } from "../src/kernel/correlation.ts";
 import { preflightModel, runtimePairUnavailable, type ModelCatalogue } from "../src/kernel/model-preflight.ts";
 import { GovernanceRefusal, refusal as structuredRefusal } from "../src/kernel/refusals.ts";
 import { executePlannedChild, type DelegationOutcome } from "./execute-child.ts";
 import { coldListingContext, type ParentToolHost } from "./parent-tool-host.ts";
-import { recordDelegationDecision, type ApprovalLedgerFacts } from "./delegation-ledger.ts";
+import { recordDelegationDecision } from "./delegation-ledger.ts";
 import type { ExecutionOccurrenceIds } from "./execution-occurrence.ts";
 import { resolveWithDefaultThinking } from "./definition-runtime.ts";
 import { recoverUnavailableRoleModel } from "./model-recovery.ts";
@@ -114,17 +113,28 @@ function forgetAutoApprovals(outcome: ApprovalOutcome, capabilities: string[]): 
     for (const capability of capabilities) delete outcome[field][capability];
 }
 
+// The host supplies routing details. Grants and approvals come only from the session and its gate.
+const routingKeys = new Set([
+  "fanoutBudget",
+  "spawnId",
+  "childSpawnId",
+  "childExecutionId",
+  "sessionFile",
+  "parentToolExtensionPath",
+  "parentTools",
+  "rootModel",
+  "focusReview",
+  "pinnedInspection",
+  "contextFiles",
+  "childExtensions",
+  "workMode",
+]);
+
 /**
  * Plan a delegation and satisfy its gate as far as approvals allow.
  *
- * **Spelled once, on purpose.** The enforcer and the `/grants` listing both come through here, so a preview
- * uses the same grant and approval policy (R-38, R-28). A listing may observe callable parent tools
- * before a provider request. Listings and non-interactive dispatch preflights never prompt.
- *
- * Deliberately NOT pre-filling `approved` on the first plan: pre-filling would satisfy an inherited-approval
- * gate silently, before `gatedBlocked` ever surfaced, so `obtainApprovals` would never run and the ledger
- * would lose the `approvalSource: "inherited"` record ADR-0010 relies on as inheritance's compensating
- * control. `approved ⊆ grant` holds regardless — this is about the audit trail, not privilege.
+ * Listing and dispatch use the same policy. First plan without approvals so the gate records
+ * which capabilities were granted, by whom and for how long. Listings never prompt.
  */
 export async function planWithApprovals(
   session: GrantsSession,
@@ -132,20 +142,9 @@ export async function planWithApprovals(
   extra: Record<string, unknown>,
   approvalContext: ApprovalUIContext | null | "listing",
   signal?: AbortSignal,
-  /**
-   * Approvals a caller has ALREADY obtained, so this plan does not ask again — ADR-0033's upfront gate.
-   *
-   * `delegate_chain` collected the union of its steps' gated capabilities and asked once, then handed the answer to
-   * every step (R-25's fatigue shape otherwise). It was removed in 2.0.0 (decision 2026-12-11); no caller in this
-   * package passes approvals now, and the parameter stays for a caller that gates upfront.
-   *
-   * It cannot widen anything: `planDelegation` intersects `approved` with the grant on every path, so a
-   * pre-approval for something the session does not hold is still refused. What it changes is who is asked.
-   */
-  preApproved?: InheritableApproval[],
 ): Promise<GatedPlan> {
-  // Spelled ONCE. It is asked for twice — when the human is prompted, and when the answer is fed back into
-  // the re-plan — and two spellings of one argument is the defect R-28 was.
+  for (const key of Object.keys(extra))
+    if (!routingKeys.has(key)) throw new Error("Unsupported delegation planning option");
   const ctx = approvalContext === "listing" ? null : approvalContext;
   const approvalSubject = request.agent ?? DELEGATE_SUBJECT;
 
@@ -161,7 +160,7 @@ export async function planWithApprovals(
         : undefined;
     return next;
   };
-  let plan = observedPlan({ ...(await session.delegationContext(preApproved)), ...extra });
+  let plan = observedPlan({ ...(await session.delegationContext()), ...extra });
   if (plan.ok || !shouldSeekApproval(plan.result)) return { plan, ...(definition ? { definition } : {}) };
 
   let approval: ApprovalOutcome | undefined;
@@ -187,7 +186,6 @@ export async function planWithApprovals(
         // `inheritApprovals` then keeps it from reaching the child. See ADR-0014. R-29 is what makes
         // this safe under fan-out: a `once` is consumed by exactly one concurrent caller.
         ...(await session.delegationContext([
-          ...(preApproved ?? []),
           ...republishable(session),
           ...outcome.approved.map((capability) => ({
             capability,
@@ -280,28 +278,15 @@ async function runOneDelegationImplementation(
   budget: number | undefined,
   ctx: DelegationToolContext,
   signal: AbortSignal | undefined,
-  /**
-   * Progress for the parent's status block (ADR-0032). Optional, so nothing here depends on being watched.
-   * Every field is display-only — the child's answer is still the returned outcome.
-   */
-  /**
-   * The optional tail, as ONE object rather than positional arguments.
-   *
-   * **R-28's lesson, applied before it cost anything.** Adding `preApproved` as a seventh positional parameter put
-   * it in front of `onProgress`, and two existing call sites silently passed a progress sink where approvals were
-   * expected. TypeScript caught it only because the types happen to differ — which is luck, not a control, and
-   * R-28 was precisely "a defect in an argument list that 226 pure tests could not see". An object makes the
-   * mistake unspellable.
-   */
   options: {
     /** Captured before the first await and reused unchanged by an automatic retry. */
     workMode?: WorkModeSelection;
     operationClaim?: OperationClaim;
     /** Trusted observation at the actual executor boundary, not a caller/tool parameter. */
     onExecutorEntry?: () => void;
-    /** Trusted reservation made before a chain's upfront gate. */
+    /** Already reserved for a replay-safe retry. */
     capacityReservation?: CapacityReservation;
-    /** Exact pair selected during the chain preflight; never reselect after its approval. */
+    /** Report the exact definition checked in the final plan. */
     onDefinition?: (definition: import("../src/kernel/definitions.ts").SkillDefinition | undefined) => void;
     standalone?: boolean;
     inspection?: ReturnType<typeof import("./inspection.ts").pinInspection>;
@@ -323,8 +308,6 @@ async function runOneDelegationImplementation(
       agentName?: string;
       state?: "starting" | "running" | "completed" | "failed";
     }) => void;
-    /** Approvals already obtained by the caller — see `planWithApprovals`. */
-    preApproved?: InheritableApproval[];
     /**
      * The definitionId `spec` carries and where it came from (2026-11-17). Trusted: bound by the calling tool from
      * its own arguments and this session's describe memory, never read from model input. Returned in the outcome's
@@ -332,26 +315,6 @@ async function runOneDelegationImplementation(
      * current selection either way.
      */
     definitionBinding?: import("./definition-describe.ts").DefinitionBinding;
-    /**
-     * The child whose output composed this child's task (ADR-0033).
-     *
-     * Recorded, never acted on: it exists so "who wrote this instruction?" is answerable from the trail, which is
-     * the question the chain's framed-rather-than-enforced handoff makes worth asking.
-     */
-    taskFrom?: string;
-    /** Unique occurrence whose output composed this task; separate from the logical taskFrom position. */
-    taskFromExecutionId?: string;
-    /**
-     * What the caller's own gate decided, for the LEDGER — not for the plan.
-     *
-     * **Required because pre-filling `approved` silences the record.** The doc comment on `planWithApprovals` above
-     * warns about exactly this: satisfying the gate on the first plan means `obtainApprovals` never runs, so
-     * `approval` is undefined and this record writes no `approved`, `approvalSources`, `approvalScopes` or
-     * `humanDenied`. Measured: a chain step that spent `tool:bash` on a human's click was indistinguishable from one
-     * where nothing was ever gated — `/grants ledger` counted it in neither `bySource` nor `unattributed`, so it did
-     * not even show up as a gap, and ADR-0010's compensating control was blind to every chain step.
-     */
-    approvalFacts?: ApprovalLedgerFacts;
     /** A replay-safe retry (2026-11-17): plan with nobody asked, so it runs only if an unprompted call would. */
     askNobody?: boolean;
     /** Epoch ms the child's wall-clock deadline may not pass: the first attempt's, for a retry. */
@@ -387,7 +350,7 @@ async function runOneDelegationImplementation(
     await session.ensureDefinitions?.();
     assertDefinitionIdentity(session, spec, options.definitionBinding?.source);
 
-    const { toolCallId, onProgress, preApproved, taskFrom, taskFromExecutionId, approvalFacts, askNobody } = options;
+    const { toolCallId, onProgress, askNobody } = options;
     // pi resolves a BARE model id to an unauthenticated provider and the child dies at startup — the id
     // alone is not enough, it must be qualified with its provider (`Model<Api>` carries both).
     const defaultModel = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
@@ -502,7 +465,7 @@ async function runOneDelegationImplementation(
       // Check non-liftable refusals before taking a lease, and take the lease before asking a human. This
       // preserves both anti-race rules: a doomed spawn cannot bank approval, and a conflicting writer starts
       // no child process.
-      const preview = await planWithApprovals(session, request, planContext, null, signal, preApproved);
+      const preview = await planWithApprovals(session, request, planContext, null, signal);
       plan = preview.plan;
       options.onDefinition?.(preview.definition);
       if (plan.ok || shouldSeekApproval(plan.result)) {
@@ -538,14 +501,7 @@ async function runOneDelegationImplementation(
             });
             request.correlation = preparedWorkspace.correlation;
           }
-          const gated = await planWithApprovals(
-            session,
-            request,
-            planContext,
-            askNobody ? null : ctx,
-            signal,
-            preApproved,
-          );
+          const gated = await planWithApprovals(session, request, planContext, askNobody ? null : ctx, signal);
           plan = gated.plan;
           options.onDefinition?.(gated.definition);
           approvalOutcome = gated.approval;
@@ -566,7 +522,6 @@ async function runOneDelegationImplementation(
         planContext,
         askNobody || executorRefusal || modelRefusal || capacityRefusal ? null : ctx,
         signal,
-        preApproved,
       );
       plan = gated.plan;
       options.onDefinition?.(gated.definition);
@@ -614,10 +569,7 @@ async function runOneDelegationImplementation(
         plan,
         ids,
         agent: spec.agent,
-        taskFrom,
-        taskFromExecutionId,
         approval: approvalOutcome,
-        approvalFacts,
       });
     } catch (error) {
       plan = {
@@ -659,11 +611,10 @@ async function runOneDelegationImplementation(
       };
     }
 
-    // Any answer a gate gave for this attempt is spent on it: prompt, store or Auto here, a chain's upfront dialog
-    // through `preApproved` (whose ledger attribution, `approvalFacts`, is derived from the same list).
+    // A retry cannot spend this attempt's approval again.
     options.onAttempt?.({
       runtime: resolvedRuntime,
-      approvalSpent: Boolean(approvalOutcome?.approved.length || preApproved?.length),
+      approvalSpent: Boolean(approvalOutcome?.approved.length),
     });
     if (!options.operationClaim)
       await options.taskObservation?.(ids.executionId, "delegation", "admitted", "Delegation admitted");
@@ -833,13 +784,7 @@ export async function runOneDelegation(
       result,
       { session, ids, budget, signal, operation, attempt },
       (retryIds, reservation, observe) => {
-        const {
-          operationClaim: _claim,
-          capacityReservation: _first,
-          preApproved: _spent,
-          approvalFacts: _facts,
-          ...kept
-        } = options;
+        const { operationClaim: _claim, capacityReservation: _first, ...kept } = options;
         return runOneDelegationImplementation(session, spec, retryIds, budget, ctx, signal, {
           ...kept,
           capacityReservation: reservation,
