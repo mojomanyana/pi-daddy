@@ -11,11 +11,12 @@ import { registerDelegationTools } from "../extensions/delegation.ts";
 import { claimDelegationOperation } from "../extensions/delegation-operations.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import { createAutoModeAuthority, connectAutoMode } from "../src/governance/auto-mode-policy.ts";
+const directory = await tempDir("dispatch-operations-");
 const input = {
   operationId: "build:one",
   requestDigest: "a".repeat(64),
   executionId: "exec:one",
-  cwd: "/tmp",
+  cwd: directory,
   workspaceId: null,
 };
 
@@ -33,11 +34,15 @@ test("concurrent tree clients elect exactly one owner; conflicts and terminal re
     const leader = claims.find((x) => !x.reused)!;
     assert.equal(claims[0].operation.executionId, claims[1].operation.executionId);
     await assert.rejects(b.operations!.claim({ ...input, requestDigest: "b".repeat(64) }), /identity conflict/);
-    await leader.started!("/tmp/routed", "pilot");
-    assert.equal((await a.operations!.read(input.operationId))?.cwd, "/tmp/routed");
+    await leader.started!(join(directory, "routed"), "pilot");
+    assert.equal((await a.operations!.read(input.operationId))?.cwd, join(directory, "routed"));
     await leader.finish!("settled", {
       work: "succeeded",
-      cleanup: { state: "settled", executionId: leader.operation.executionId, receiptPath: "/tmp/native-receipt" },
+      cleanup: {
+        state: "settled",
+        executionId: leader.operation.executionId,
+        receiptPath: join(directory, "native-receipt"),
+      },
     });
     const again = await b.operations!.claim(input);
     assert.equal(again.reused, true);
@@ -137,7 +142,7 @@ test("changing the dashboard caption reuses the original child while changing th
         session as unknown as GrantsSession,
         { operation_id: "caption:reuse", task, tools: ["read"], dashboardSummary },
         { executionId: "exec:caption", parentId: "d0", childId: "d0.0" } as never,
-        { cwd: "/tmp" } as never,
+        { cwd: directory } as never,
       );
     const original = await claim("Read the update");
     const replay = await claim("Read the update", "Check the update");
@@ -174,7 +179,7 @@ for (const ledger of ["absent", "broken"]) {
         };
         const params = tool === "delegate" ? routedSpec : { children: [routedSpec] };
         const dispatch = () =>
-          harness.tools.get(tool).execute("refused-call", params, undefined, undefined, { cwd: "/tmp" });
+          harness.tools.get(tool).execute("refused-call", params, undefined, undefined, { cwd: directory });
         await assert.rejects(dispatch(), refused);
         const original = await owner.operations!.read(routedSpec.operation_id);
         assert.equal(original?.state, "not-started");
@@ -199,12 +204,12 @@ test("ledger and owner failures remain independently visible without rewriting a
   const owner = await createAutoModeAuthority({ enabled: false, source: "default" });
   try {
     const original = await owner.operations!.claim({ ...input, operationId: routedSpec.operation_id });
-    await original.started!("/tmp", null);
+    await original.started!(directory, null);
     const before = await owner.operations!.read(routedSpec.operation_id);
     const { tools, reservations } = refusedWorkspaceHarness(owner, await failingLedgerPath());
     const check = async (operationError: RegExp) => {
       await assert.rejects(
-        tools.get("delegate").execute("combined-failure", routedSpec, undefined, undefined, { cwd: "/tmp" }),
+        tools.get("delegate").execute("combined-failure", routedSpec, undefined, undefined, { cwd: directory }),
         (error: any) => {
           assert.equal(error.code, "WORKSPACE_NOT_AUTHORIZED");
           assert.match(error.message, /ledger evidence unavailable.*grant ledger write failed/);
@@ -236,7 +241,7 @@ test("correcting a grant does not replay a refused ID; an explicit retry receive
         session as unknown as GrantsSession,
         spec,
         { executionId: "exec:retry", parentId: "d0", childId: "d0.0" } as never,
-        { cwd: "/tmp" } as never,
+        { cwd: directory } as never,
       );
     await assert.rejects(claim(routedSpec), { code: "WORKSPACE_NOT_AUTHORIZED" });
     const original = await owner.operations!.read(routedSpec.operation_id);
@@ -256,11 +261,11 @@ test("a conflicting denied request preserves existing running ownership and the 
   const owner = await createAutoModeAuthority({ enabled: false, source: "default" });
   try {
     const original = await owner.operations!.claim({ ...input, operationId: routedSpec.operation_id });
-    await original.started!("/tmp", null);
+    await original.started!(directory, null);
     const before = await owner.operations!.read(routedSpec.operation_id);
     const { tools, reservations } = refusedWorkspaceHarness(owner);
     await assert.rejects(
-      tools.get("delegate").execute("conflict", routedSpec, undefined, undefined, { cwd: "/tmp" }),
+      tools.get("delegate").execute("conflict", routedSpec, undefined, undefined, { cwd: directory }),
       (error: any) => {
         assert.equal(error.code, "WORKSPACE_NOT_AUTHORIZED");
         assert.match(error.message, /operation evidence unavailable.*identity conflict/);
@@ -280,7 +285,7 @@ test("unavailable operation recording remains a loud typed refusal, never a no-s
   const { tools, reservations } = refusedWorkspaceHarness(owner);
   await owner.close();
   await assert.rejects(
-    tools.get("delegate").execute("unavailable", routedSpec, undefined, undefined, { cwd: "/tmp" }),
+    tools.get("delegate").execute("unavailable", routedSpec, undefined, undefined, { cwd: directory }),
     (error: any) => {
       assert.equal(error.code, "WORKSPACE_NOT_AUTHORIZED");
       assert.match(error.message, /operation evidence unavailable/);
@@ -297,7 +302,7 @@ for (const bound of [false, true]) {
     try {
       const { session } = refusedWorkspaceHarness(owner);
       const definition = parseSkillDefinition(
-        "/skills/review/SKILL.md",
+        join(directory, "skills", "review", "SKILL.md"),
         "---\nname: review\ndescription: review\nallowed-tools: read, context:files\n---\nReview independently.",
       )!;
       definition.definitionId = "a".repeat(64);
@@ -316,7 +321,7 @@ for (const bound of [false, true]) {
           session as unknown as GrantsSession,
           value,
           { executionId: "exec:context", parentId: "d0", childId: "d0.0" } as never,
-          { cwd: "/tmp" } as never,
+          { cwd: directory } as never,
         );
       await assert.rejects(claim(spec), (error: any) => {
         assert.equal(error.code, "CONTEXT_REQUEST_INVALID");
@@ -367,7 +372,7 @@ test("context correction never claims saved no-start when owner or its finish re
         session as unknown as GrantsSession,
         spec,
         { executionId: "exec:invalid-context", parentId: "d0", childId: "d0.0" } as never,
-        { cwd: "/tmp" } as never,
+        { cwd: directory } as never,
       ),
       (error: any) => {
         assert.equal(error.code, "CONTEXT_REQUEST_INVALID");
@@ -420,7 +425,7 @@ test("prelaunch definition failure records not-started and releases its capacity
         { task: "never execute", tools: [] },
         { executionId: input.executionId } as never,
         0,
-        { cwd: "/tmp" } as never,
+        { cwd: directory } as never,
         undefined,
         { operationClaim: claim },
       ),
@@ -469,7 +474,7 @@ test("fanout reservation failure does not strand an admitting operation", async 
         },
         undefined,
         undefined,
-        { cwd: "/tmp" },
+        { cwd: directory },
       ),
       /reservation unavailable/,
     );

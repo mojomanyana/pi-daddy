@@ -298,6 +298,7 @@ export function currentTaskItem(options: DashboardScreenOptions): DashboardItem 
     ? [
         `Task dispatch · ${controls.state} · ${controls.outstanding} awaiting cleanup`,
         `${controls.admitted} total attempts · ${controls.limit === null ? "no shared cap" : "shared limit " + controls.limit}`,
+        ...(controls.reviewReserved ? ["One attempt reserved for final review of the parent task."] : []),
         ...(spend
           ? [
               `Task usage · ${spend.requests} settled · ` +
@@ -384,7 +385,8 @@ export function currentTaskItem(options: DashboardScreenOptions): DashboardItem 
       ...(controls && !controls.inherited
         ? [
             ":task pause stops new task operations. :task cancel also signals participating workers.",
-            ":task resume allows new work. :task budget [task|pi-daddy|scout|harness|jev] <attempts|off> sets an owner cap.",
+            ":task resume allows new work. :task budget [task|pi-daddy|scout|harness|jev] <attempts|off> sets a cap.",
+            ":task budget with-review <total> reserves one of those attempts for final review.",
           ]
         : []),
     ],

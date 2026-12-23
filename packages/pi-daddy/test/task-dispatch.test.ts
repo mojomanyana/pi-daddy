@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { mkdtempSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TaskDispatch } from "../src/governance/task-dispatch.ts";
+import { TaskDispatch, isDispatchEdit } from "../src/governance/task-dispatch.ts";
 import { claimTaskWriter } from "../extensions/task-worktree-writer.ts";
 import { createTaskDispatchController } from "../extensions/task-dispatch-controller.ts";
 import { taskControlRequest } from "../src/products/dashboard-task-controls.ts";
@@ -41,6 +41,78 @@ test("different native owners race across processes for one shared slot; reopeni
     /already reserved/,
   );
   assert.equal(store.snapshot(2).admitted, 1);
+});
+
+test("a shared allowance protects one parent review across owners, restarts and stale dashboard edits", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "daddy-review-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reopen = () => new TaskDispatch(root, "p", "t"),
+    store = reopen();
+  const target = {
+    taskDispatch: store.snapshot(3),
+    observation: { cwd: root, sessionId: "s", generation: "g" },
+  } as DashboardSessionSnapshot;
+  const ask = (text: string) => taskControlRequest(target, "task budget with-review " + text);
+  for (const text of ["0", "off", "-1", "1.2", "9007199254740993"]) assert.equal(typeof ask(text), "string");
+  const action = ask("2");
+  assert.ok(typeof action !== "string" && isDispatchEdit(action.edit));
+  assert.equal(action.edit.owner, "with-review");
+  for (const limit of [null, undefined, 0, -1, 1.5]) assert.ok(!isDispatchEdit({ ...action.edit, limit }));
+  assert.ok(!isDispatchEdit({ ...action.edit, finalReview: true }));
+  store.change("budget", action.edit.limit!, 0, action.edit.owner);
+  reopen().change("budget", 2, 0, "with-review");
+  const revision = store.snapshot(3).revision;
+  const id = { executionId: "one", taskId: "t", sessionId: "s", cwd: root };
+  store.admit({ ...id, owner: "scout", taskId: "child" });
+  const attempt = { ...id, owner: "pi-daddy" as const };
+  for (const owner of ["scout", "harness", "jev"] as const)
+    assert.throws(() => reopen().admit({ ...id, owner }, () => true), /reserved for final review/);
+  assert.throws(() => store.admit({ ...attempt, taskId: "child" }, () => true), /reserved/);
+  assert.throws(() => store.admit(attempt, () => false), /reserved/);
+  assert.throws(() => store.admit(attempt), /reserved/);
+  assert.equal(reopen().snapshot(3, "child").reviewReserved, true);
+  assert.throws(() => store.change("budget", 1, revision, "with-review"), /one shared/);
+  assert.throws(() => store.change("budget", 0, revision, "pi-daddy"), /one shared/);
+  reopen().admit(attempt, () => true);
+  assert.throws(() => store.change("budget", 2, revision, "with-review"), /policy changed/);
+  assert.throws(() => store.admit({ ...attempt, executionId: "again" }, () => true), /exhausted/);
+  store.settle("pi-daddy", "one", "not-started", "t");
+  store.settle("scout", "one", "settled", "child");
+  const final = reopen().snapshot(4);
+  assert.equal(final.limit, 2);
+  assert.equal(final.admitted, 2);
+  assert.equal(final.outstanding, 0);
+  assert.equal(final.reviewReserved, undefined);
+  assert.ok(
+    reopen()
+      .page(0, 10)
+      .events.some((e) => e.label === "Final review attempt admitted"),
+  );
+});
+
+test("review protects the owner cap, respects pause and can be released without extra attempts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "daddy-review-controls-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const s = new TaskDispatch(dir, "p", "t");
+  const rev = () => s.snapshot(0).revision;
+  s.change("budget", 0, rev(), "pi-daddy");
+  assert.throws(() => s.change("budget", 3, rev(), "with-review"), /one shared/);
+  s.change("budget", 1, rev(), "pi-daddy");
+  s.change("budget", 3, rev(), "with-review");
+  assert.throws(() => s.assertAvailable("pi-daddy"), /reserved/);
+  s.assertAvailable("scout");
+  const attempt = { owner: "pi-daddy" as const, taskId: "t", executionId: "e", cwd: dir, sessionId: "s" };
+  for (const mode of ["pause", "cancel"] as const) {
+    s.change(mode, null, rev());
+    assert.throws(() => s.admit(attempt, () => true), /stopped/);
+    s.change("resume", null, rev());
+    assert.throws(() => s.admit(attempt), /reserved/);
+  }
+  s.change("budget", 3, rev());
+  s.admit(attempt);
+  assert.throws(() => s.assertAvailable("pi-daddy", true), /exhausted/);
+  assert.equal(s.snapshot(1).admitted, 1);
+  assert.equal(s.snapshot(1).reviewReserved, undefined);
 });
 
 test("a paused or cancelled task retains pending work until its owner settles it, and stale edits cannot reopen it", (t) => {

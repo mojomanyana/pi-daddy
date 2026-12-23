@@ -68,13 +68,15 @@ test("selected task observations are scoped, explicitly partial, replaced on tas
           state: "open",
           admitted: 2,
           outstanding: 0,
-          limit: null,
+          limit: 3,
+          reviewReserved: true,
           usage: { requests: 2, wallMs: 1100, partial: 1, unpriced: 1, reportedTokens: 0, ...values },
         },
       },
       connected: true,
       now: new Date(now),
     } as never)!.details.join(" ");
+  assert.match(usage({}), /shared limit 3.*reserved for final review/);
   assert.match(usage({}), /tokens unknown.*Provider cost unknown/);
   assert.doesNotMatch(usage({}), /0 reported tokens|0 fresh|undefined/);
   assert.match(

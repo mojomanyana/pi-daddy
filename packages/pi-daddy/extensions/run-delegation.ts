@@ -1,5 +1,5 @@
 import { allowReviewFocus } from "./context-efficiency.ts";
-import { finalReviewAssignment, finalReviewTask, startIndependentReview } from "./final-review.ts";
+import { currentSignoff, finalReviewAssignment, finalReviewTask, startIndependentReview } from "./final-review.ts";
 import { reviewThinking } from "./review-deadline.ts";
 import {
   claimDelegationOperation,
@@ -383,7 +383,7 @@ async function runOneDelegationImplementation(
   let admitted: import("./task-dispatch-controller.ts").AdmittedAttempt | undefined;
   let outcome: DelegationOutcome | undefined;
   try {
-    await options.taskAdmission?.assertAvailable();
+    await options.taskAdmission?.assertAvailable(Boolean(options.finalAssignment));
     await session.ensureDefinitions?.();
     assertDefinitionIdentity(session, spec, options.definitionBinding?.source);
 
@@ -520,7 +520,7 @@ async function runOneDelegationImplementation(
               : ctx.cwd;
             releaseWriterTurn = await options.waitForWriter(folder);
             signal?.throwIfAborted();
-            await options.taskAdmission?.assertAvailable();
+            await options.taskAdmission?.assertAvailable(Boolean(options.finalAssignment));
             await session.ensureDefinitions?.();
             assertDefinitionIdentity(session, spec, options.definitionBinding?.source);
           }
@@ -593,7 +593,15 @@ async function runOneDelegationImplementation(
       try {
         const access = governedWorkspaceAccess(spec.workspace?.access ?? "read", plan.requested);
         const writerFolder = access === "write" ? (preparedWorkspace?.workspace.root ?? ctx.cwd) : undefined;
-        admitted = await options.taskAdmission(ids.executionId, writerFolder);
+        const { effective } = plan;
+        const review = options.finalAssignment;
+        admitted = await options.taskAdmission(
+          ids.executionId,
+          writerFolder,
+          review && spec.agent === "review" && !spec.workspace
+            ? () => !signal?.aborted && currentSignoff(session, review, effective)
+            : undefined,
+        );
       } catch (error) {
         const message = error instanceof Error ? error.message : "Task dispatch unavailable";
         plan = { ...plan, ok: false, reason: message, refusal: structuredRefusal("EXECUTOR_UNAVAILABLE", message) };

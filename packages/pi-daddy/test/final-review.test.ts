@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { taskControlRequest } from "../src/products/dashboard-task-controls.ts";
+import { createTaskDispatchController } from "../extensions/task-dispatch-controller.ts";
 import { exchange, nativeOutcome } from "./final-review-harness.ts";
 import { randomUUID } from "node:crypto";
 import { capturedFileReads, ChildFinalCapture } from "../src/executors/child-final.ts";
@@ -13,6 +15,7 @@ import { completelyReadFiles, finalReviewFiles } from "../extensions/final-revie
 import {
   beginReviewedRequest,
   claimSignoffReview,
+  currentSignoff,
   finalReviewAssignment,
   finalReviewHold,
   finalReviewTask,
@@ -46,6 +49,65 @@ async function checkout() {
   });
   return dir;
 }
+test("a parent review slot requires a current, unlaunched sign-off claim with read access", async (t) => {
+  const cwd = await checkout(),
+    session = owner(),
+    directory = await tempDir("review-task-");
+  const bus = new EventEmitter();
+  const host = { cwd, sessionId: "s" };
+  bus.on("pi.task-history.v1.scope", (req) =>
+    req.accept({ projectId: "p", taskId: "t", revision: 1, assertCurrent: async () => {} }),
+  );
+  const controller = createTaskDispatchController(
+    { emit: bus.emit.bind(bus) } as never,
+    () => host,
+    () => directory,
+  );
+  t.after(() => controller.close());
+  const command = taskControlRequest(
+    { taskDispatch: await controller.snapshot(), observation: { ...host, generation: "g" } } as never,
+    "task budget with-review 1",
+  );
+  assert.ok(typeof command !== "string");
+  await controller.change(command.edit, () => {});
+  beginReviewedRequest(session, cwd);
+  await writeFile(join(cwd, "app"), "changed");
+  noteReviewRequest(session, "review-perf", cwd);
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  const assignment = (id: string) => finalReviewAssignment(session, "review", cwd, id)!;
+  const admit = controller.capture()!;
+  await assert.rejects(admit.assertAvailable(), /reserved/);
+  await admit.assertAvailable(true);
+  await assert.rejects(
+    admit("ordinary", undefined, () => currentSignoff(session, assignment("absent"), ["tool:read"])),
+    /reserved/,
+  );
+  assert.equal(claimSignoffReview(session, cwd, "dropped"), "open");
+  const dropped = assignment("dropped");
+  releaseSignoffClaim(session, "dropped", "dismissed", true);
+  assert.ok(!currentSignoff(session, dropped, ["tool:read"]));
+  assert.equal(claimSignoffReview(session, cwd, "signed"), "open");
+  const review = assignment("signed");
+  assert.ok(!currentSignoff(session, review, ["tool:read", "tool:edit"]));
+  assert.ok(!currentSignoff(session, review, ["tool:ls"]));
+  assert.ok(!currentSignoff(owner(), review, ["tool:read"]));
+  const valid = () => currentSignoff(session, review, ["tool:read", "tool:find"]);
+  assert.ok(valid());
+  await assert.rejects(admit("writer", cwd, valid), /reserved/);
+  const approved = await admit("approved", undefined, valid);
+  assert.ok(!signoffPassed(session));
+  const running = startIndependentReview(session, "review", cwd, ["tool:read"], "approved", review)!;
+  running.launched();
+  assert.ok(!valid());
+  running.finish(await nativeOutcome(cwd, ["app"]));
+  approved.finish("settled");
+  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+  const settled = (await controller.snapshot())!;
+  assert.equal(settled.admitted, 1);
+  assert.equal(settled.outstanding, 0);
+  assert.equal(settled.reviewReserved, undefined);
+});
+
 test("only a fully observed dedicated reviewer binds a pass, and later edits or a sibling's outcome revoke it", async () => {
   const cwd = await checkout(),
     session = owner();
@@ -298,7 +360,12 @@ test("sign-off gates only a delivery: an unchanged checkout settles normally, ev
     ["edited", (cwd) => writeFile(join(cwd, "app"), "after")],
     ["new", (cwd) => writeFile(join(cwd, "added"), "x")],
     ["deleted", (cwd) => git(cwd, "rm", "-q", "app")],
-    ["re-moded", (cwd) => chmod(join(cwd, "app"), 0o755)],
+    // Native Windows files have no Unix execute bit. Set the same Git mode in the index there.
+    [
+      "re-moded",
+      (cwd) =>
+        process.platform === "win32" ? git(cwd, "update-index", "--chmod=+x", "app") : chmod(join(cwd, "app"), 0o755),
+    ],
     ["empty commit", (cwd) => git(cwd, "commit", "-q", "--allow-empty", "-m", "empty")],
     ["edit committed", async (cwd) => (await writeFile(join(cwd, "app"), "after"), git(cwd, "commit", "-qam", "edit"))],
   ];

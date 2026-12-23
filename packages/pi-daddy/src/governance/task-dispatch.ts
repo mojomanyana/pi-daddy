@@ -14,6 +14,7 @@ export interface DispatchCounts {
 }
 const isOwner = (value: unknown): value is DispatchOwner => dispatchOwners.includes(value as DispatchOwner);
 const attemptKey = (owner: DispatchOwner, executionId: string) => JSON.stringify([owner, executionId]);
+export type BudgetTarget = DispatchOwner | "task" | "with-review";
 export type DispatchCommand = "pause" | "cancel" | "resume" | "budget";
 export interface DispatchView {
   projectId: string;
@@ -24,6 +25,7 @@ export interface DispatchView {
   observedAt?: string;
   usage?: TaskTotals;
   usageUnavailable?: true;
+  reviewReserved?: true;
   revision: number;
   state: "open" | "pausing" | "paused" | "cancelling" | "cancelled";
   counts: Record<DispatchOwner, DispatchCounts>;
@@ -34,7 +36,7 @@ export interface DispatchView {
 export interface DispatchEdit {
   action: DispatchCommand;
   limit?: number | null;
-  owner?: DispatchOwner | "task";
+  owner?: BudgetTarget;
   expected: Pick<DispatchView, "projectId" | "taskId" | "selectionRevision" | "revision">;
 }
 
@@ -56,7 +58,7 @@ export function isDispatchEdit(value: unknown): value is DispatchEdit {
       ["action", "expected", ...(edit.action === "budget" ? ["limit", "owner"] : [])].includes(k),
     ) &&
     (edit.action === "budget"
-      ? validTaskLimit(edit.limit) && (edit.owner === undefined || edit.owner === "task" || isOwner(edit.owner))
+      ? validBudget(edit.owner === undefined ? "task" : edit.owner, edit.limit)
       : ["pause", "cancel", "resume"].includes(edit.action ?? ""))
   );
 }
@@ -70,14 +72,21 @@ type Attempt = {
   cwd: string;
 };
 type Control =
-  | { action: "admit"; attempt: Attempt }
+  | { action: "admit"; attempt: Attempt; finalReview?: true }
   | { action: "settle"; taskId?: string; owner: DispatchOwner; executionId: string; cleanup: "settled" | "not-started" }
   | { action: "pause" | "cancel" | "resume" }
-  | { action: "budget"; owner: DispatchOwner | "task"; limit: number | null };
+  | { action: "budget"; owner: BudgetTarget; limit: number | null };
 const validText = (v: unknown, max: number): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
 export const validTaskLimit = (v: unknown): v is number | null =>
   v === null || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0);
+
+function validBudget(owner: unknown, limit: unknown) {
+  return (
+    validTaskLimit(limit) &&
+    (owner === "with-review" ? limit !== null && limit > 0 : owner === "task" || isOwner(owner))
+  );
+}
 
 export class TaskDispatch extends TaskJournal<Control> {
   private readonly exclusive: boolean;
@@ -88,6 +97,7 @@ export class TaskDispatch extends TaskJournal<Control> {
   private policyRevision = 0;
   private previousPolicy?: { revision: number; event: Control };
   private taskLimit: number | null = null;
+  private reviewReserved = false;
   private mode: "open" | "pause" | "cancel" = "open";
   private readonly counts = Object.fromEntries(
     dispatchOwners.map((owner) => [owner, { admitted: 0, outstanding: 0, limit: null }]),
@@ -134,15 +144,11 @@ export class TaskDispatch extends TaskJournal<Control> {
       admitted: this.admitted.size,
       counts: structuredClone(this.counts),
       limit: this.taskLimit,
+      ...(this.reviewReserved ? { reviewReserved: true as const } : {}),
     };
   }
 
-  change(
-    action: DispatchCommand,
-    limit: number | null,
-    expectedRevision: number,
-    owner: DispatchOwner | "task" = "task",
-  ) {
+  change(action: DispatchCommand, limit: number | null, expectedRevision: number, owner: BudgetTarget = "task") {
     const event: Control = action === "budget" ? { action, owner, limit } : { action };
     this.append(event, () => {
       if (this.policyRevision !== expectedRevision) {
@@ -157,30 +163,52 @@ export class TaskDispatch extends TaskJournal<Control> {
         throw Error("Cancellation is still settling.");
       if (action === "resume" && this.mode === "cancel" && this.pending.size)
         throw Error("Cancellation is still settling. Outstanding executions must be reconciled first.");
-      if (
-        action === "budget" &&
-        (!validTaskLimit(limit) ||
-          (limit !== null && limit < (owner === "task" ? this.admitted.size : this.counts[owner].admitted)))
-      )
-        throw Error("The allowance must cover all previously admitted attempts.");
+      if (action === "budget") this.checkBudget(owner, limit);
     });
+  }
+
+  private checkBudget(owner: BudgetTarget, limit: number | null) {
+    if (!validBudget(owner, limit)) throw Error("Invalid task dispatch allowance");
+    const bucket = this.counts["pi-daddy"];
+    const used = isOwner(owner) ? this.counts[owner].admitted : this.admitted.size;
+    if (limit !== null && limit < used) throw Error("The allowance must cover all previously admitted attempts.");
+    if (
+      (owner === "with-review" && (limit === used || bucket.limit === bucket.admitted)) ||
+      (owner === "pi-daddy" && this.reviewReserved && limit === used)
+    )
+      throw Error("Leave one shared and one Pi Daddy attempt available for final review.");
   }
 
   assertOpen() {
     this.catchUp();
+    this.requireOpen();
+  }
+
+  private requireOpen() {
     if (this.mode !== "open") throw Error("Task dispatch is stopped. Inspect task controls before resuming.");
   }
 
-  assertAvailable(owner: DispatchOwner) {
-    this.assertOpen();
+  assertAvailable(owner: DispatchOwner, finalReview = false) {
+    this.catchUp();
+    this.checkSlot(owner, finalReview);
+  }
+
+  private checkSlot(owner: DispatchOwner, finalReview: boolean) {
+    this.requireOpen();
     if (this.taskLimit !== null && this.admitted.size >= this.taskLimit)
       throw Error("This task's shared attempt allowance is exhausted.");
     const bucket = this.counts[owner];
     if (bucket.limit !== null && bucket.admitted >= bucket.limit)
       throw Error(owner + " task attempt allowance is exhausted.");
+    if (
+      this.reviewReserved &&
+      !(owner === "pi-daddy" && finalReview) &&
+      (this.taskLimit === this.admitted.size + 1 || (owner === "pi-daddy" && bucket.limit === bucket.admitted + 1))
+    )
+      throw Error("One attempt is reserved for final review of the parent task. Check task controls.");
   }
 
-  admit(attempt: Attempt) {
+  admit(attempt: Attempt, liveReview?: () => boolean) {
     if (
       (attempt.taskId !== undefined && !validText(attempt.taskId, 160)) ||
       !validText(attempt.executionId, 256) ||
@@ -188,8 +216,18 @@ export class TaskDispatch extends TaskJournal<Control> {
       !validText(attempt.cwd, 4096)
     )
       throw Error("Invalid task dispatch identity");
-    this.append({ action: "admit", attempt }, () => {
-      this.assertAvailable(attempt.owner);
+    const entry: Control = { action: "admit", attempt };
+    this.append(entry, () => {
+      // Resolve late, including on a competing writer's retry. A role name never spends this slot.
+      delete entry.finalReview;
+      if (
+        this.reviewReserved &&
+        attempt.owner === "pi-daddy" &&
+        attempt.taskId === this.taskId &&
+        liveReview?.() === true
+      )
+        entry.finalReview = true;
+      this.checkSlot(attempt.owner, entry.finalReview === true);
       if (this.exclusive && this.pending.size)
         throw Error(
           "A writer already owns this working copy. Reuse its result or select a separate registered worktree.",
@@ -262,7 +300,9 @@ export class TaskDispatch extends TaskJournal<Control> {
           state = event.action === "admit" ? "admitted" : event.cleanup;
           label =
             event.action === "admit"
-              ? owner + " attempt admitted"
+              ? event.finalReview
+                ? "Final review attempt admitted"
+                : owner + " attempt admitted"
               : event.cleanup === "settled"
                 ? owner + " cleanup confirmed"
                 : owner + " attempt confirmed unstarted";
@@ -272,16 +312,14 @@ export class TaskDispatch extends TaskJournal<Control> {
         case "pause":
         case "cancel":
         case "resume":
-          if (
-            event.action === "budget" &&
-            ((!isOwner(event.owner) && event.owner !== "task") || !validTaskLimit(event.limit))
-          )
-            throw Error("Invalid task budget");
+          if (event.action === "budget" && !validBudget(event.owner, event.limit)) throw Error("Invalid task budget");
           identity = "policy-" + seq;
           state = event.action;
           label =
             event.action === "budget"
-              ? event.owner + " attempt cap " + (event.limit === null ? "removed" : "set to " + event.limit)
+              ? event.owner === "with-review"
+                ? "Task cap " + event.limit + " including one final review"
+                : event.owner + " attempt cap " + (event.limit === null ? "removed" : "set to " + event.limit)
               : event.action === "pause"
                 ? "Pause requested"
                 : event.action === "cancel"
@@ -319,6 +357,17 @@ export class TaskDispatch extends TaskJournal<Control> {
           this.admitted.has(attemptKey(a.owner, a.executionId))
         )
           throw Error("Invalid task dispatch reservation");
+        if (
+          event.finalReview !== undefined &&
+          (event.finalReview !== true || !this.reviewReserved || a.owner !== "pi-daddy" || a.taskId !== this.taskId)
+        )
+          throw Error("Invalid final review reservation");
+        this.checkSlot(a.owner, event.finalReview === true);
+        if (event.finalReview) {
+          this.reviewReserved = false;
+          this.previousPolicy = undefined;
+          this.policyRevision = this.revision + 1;
+        }
         this.admitted.add(attemptKey(a.owner, a.executionId));
         this.pending.set(attemptKey(a.owner, a.executionId), a);
         this.counts[a.owner].admitted++;
@@ -337,10 +386,12 @@ export class TaskDispatch extends TaskJournal<Control> {
         this.counts[event.owner].outstanding--;
         break;
       case "budget":
-        if ((event.owner !== "task" && !isOwner(event.owner)) || !validTaskLimit(event.limit))
-          throw Error("Invalid task dispatch allowance");
-        if (event.owner === "task") this.taskLimit = event.limit;
-        else this.counts[event.owner].limit = event.limit;
+        this.checkBudget(event.owner, event.limit);
+        if (isOwner(event.owner)) this.counts[event.owner].limit = event.limit;
+        else {
+          this.taskLimit = event.limit;
+          this.reviewReserved = event.owner === "with-review";
+        }
         break;
       case "pause":
       case "cancel":

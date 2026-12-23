@@ -20,6 +20,7 @@ import { Type } from "typebox";
 import type { GrantsSession } from "../../extensions/session.ts";
 import { closeSessionAutoMode, initializeSessionAutoMode } from "../../extensions/session-auto-mode.ts";
 import {
+  currentSignoff,
   finalReviewAssignment,
   finalReviewTask,
   noteReviewRequest,
@@ -109,10 +110,16 @@ async function standard(
             ran.push(id);
             const agent = args.agent ?? args.children?.[0]?.agent ?? "review";
             noteReviewRequest(owner, agent, ctx.cwd);
-            const assignment = name === "delegate" ? finalReviewAssignment(owner, agent, ctx.cwd) : undefined;
+            const assignment = name === "delegate" ? finalReviewAssignment(owner, agent, ctx.cwd, id) : undefined;
             const attempt = startIndependentReview(owner, agent, ctx.cwd, ["tool:read"], id, assignment);
             const verdict = verdicts.shift() ?? "VERDICT: PASS";
             if (assignment) {
+              assert.ok(
+                currentSignoff(owner, assignment, ["tool:read"]),
+                "Pi must bind a fresh parent claim to the review call",
+              );
+              attempt!.launched();
+              assert.ok(!currentSignoff(owner, assignment, ["tool:read"]));
               assigned.push(finalReviewTask(assignment));
               const files = JSON.parse(assignment.files!.material).readInFull as string[];
               attempt!.finish(await nativeOutcome(ctx.cwd, files, verdict));

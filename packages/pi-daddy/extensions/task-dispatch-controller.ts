@@ -30,8 +30,8 @@ export type AdmittedAttempt = {
   finish(cleanup: "settled" | "not-started" | "unknown"): void;
 };
 export type TaskDispatchAdmission = {
-  (executionId: string, writerFolder?: string): Promise<AdmittedAttempt>;
-  assertAvailable(): Promise<void>;
+  (executionId: string, writerFolder?: string, liveReview?: () => boolean): Promise<AdmittedAttempt>;
+  assertAvailable(finalReview?: boolean): Promise<void>;
   reconcile(executionId: string, cleanup: "settled" | "not-started"): Promise<void>;
 };
 export function createTaskDispatchController(
@@ -234,7 +234,11 @@ export function createTaskDispatchController(
         (expectedHost && (binding.host.cwd !== expectedHost.cwd || binding.host.sessionId !== expectedHost.sessionId))
       )
         return;
-      const admit = async (executionId: string, writerFolder?: string): Promise<AdmittedAttempt> => {
+      const admit = async (
+        executionId: string,
+        writerFolder?: string,
+        liveReview?: () => boolean,
+      ): Promise<AdmittedAttempt> => {
         const { host, scope, store } = binding;
         await binding.assertCurrent();
         const native = owner === "pi-daddy" ? nativeOwner?.() : undefined;
@@ -248,14 +252,17 @@ export function createTaskDispatchController(
         let reserved = false;
         try {
           await binding.assertCurrent();
-          store.admit({
-            owner,
-            executionId,
-            taskId: scope.taskId,
-            cwd: host.cwd,
-            sessionId: host.sessionId,
-            ...(beforeLaunch ? { beforeLaunch } : {}),
-          });
+          store.admit(
+            {
+              owner,
+              executionId,
+              taskId: scope.taskId,
+              cwd: host.cwd,
+              sessionId: host.sessionId,
+              ...(beforeLaunch ? { beforeLaunch } : {}),
+            },
+            writerFolder === undefined ? liveReview : undefined,
+          );
           reserved = true;
           await binding.assertCurrent();
         } catch (error) {
@@ -300,10 +307,10 @@ export function createTaskDispatchController(
         };
       };
       return Object.assign(admit, {
-        assertAvailable: async () => {
+        assertAvailable: async (finalReview = false) => {
           await binding.assertCurrent();
           await reconcilePredecessor(binding);
-          binding.store.assertAvailable(owner);
+          binding.store.assertAvailable(owner, finalReview && binding.scope.taskId === binding.store.taskId);
         },
         reconcile: async (executionId: string, cleanup: "settled" | "not-started") => {
           if (cleanup !== "settled" && cleanup !== "not-started") throw Error("A native terminal receipt is required");
