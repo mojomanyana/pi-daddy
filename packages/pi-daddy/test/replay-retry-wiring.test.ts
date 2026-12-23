@@ -13,8 +13,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import grantsExtension from "../extensions/grants.ts";
@@ -39,7 +39,7 @@ import {
   ENV_WORKSPACE_REGISTRY,
 } from "../src/kernel/env-names.ts";
 import { evidenceFromProvider } from "./execution-evidence-fixture.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 import { assertReleasedHarnessLedger } from "./released-harness-fixture.ts";
@@ -131,8 +131,7 @@ async function harness(
   const fixtures = await tempDir("replay-retry-launches-");
   const bin = join(fixtures, "bin");
   await mkdir(bin);
-  await writeFile(join(bin, "pi"), piFixtureScript(CHILD));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, CHILD);
   for (const [name, tools] of Object.entries(options.definitions ?? {})) {
     await mkdir(join(dir, ".pi", "skills", name), { recursive: true });
     await writeFile(
@@ -143,7 +142,7 @@ async function harness(
   for (const k of KEYS) if (!saved.has(k)) saved.set(k, process.env[k]);
   for (const k of KEYS) if (k !== "PATH") delete process.env[k];
   Object.assign(process.env, {
-    PATH: `${bin}:${saved.get("PATH") ?? ""}`,
+    PATH: `${bin}${delimiter}${saved.get("PATH") ?? ""}`,
     REPLAY_FIXTURE_DIR: fixtures,
     ...(options.durable ? { PI_CODING_AGENT_DIR: dir } : {}),
     ...env,
@@ -638,7 +637,7 @@ test("a failed model request with exit 0 is retried as a provider failure", asyn
   assert.equal((await launches()).length, 2);
 });
 
-test("public capture names the retry as the execution that answered, and keeps the first attempt complete", async () => {
+test("retry identities survive an unavailable export and match the full capture on Linux", async () => {
   const { call, launches } = await harness({
     [ENV_GRANT]: GRANT,
     [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("replay-retry-capture-"),
@@ -646,6 +645,15 @@ test("public capture names the retry as the execution that answered, and keeps t
   const result = await call("delegate", { task: "fail-once inspect", tools: ["read"] });
   const [first, retry] = (await launches()).map((run) => run.execution);
   const status = JSON.parse(result.content.at(-1).text.slice("Public evidence capture: ".length));
+  assert.ok(first && retry && first !== retry);
+  assert.equal(result.details.retry.executionId, retry);
+  assert.equal(result.details.retry.first.cleanup.identity.executionId, first);
+  if (process.platform !== "linux") {
+    assert.equal(status.status, "failed");
+    assert.match(status.reason, /Linux directory/);
+    assert.equal(status.ref, undefined);
+    return;
+  }
   assert.equal(status.status, "captured");
   const manifest = JSON.parse(await readFile(status.ref.path, "utf8"));
   assert.equal(manifest.requested[0].executionId, retry);

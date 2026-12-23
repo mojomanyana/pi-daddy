@@ -23,8 +23,8 @@
  *    in describe, the startup summary or `/grants` (stacked with the automatic retry, 2026-11-17).
  */
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import grantsExtension from "../extensions/grants.ts";
@@ -34,7 +34,7 @@ import { callParentTool } from "../src/governance/parent-tool-calls.ts";
 import { ENV_PARENT_TOOLS, ENV_WORKSPACE_REGISTRY } from "../src/kernel/env-names.ts";
 import { PARENT_TOOL_REFUSALS } from "../src/kernel/parent-tools.ts";
 import { GRANT_ENV_KEYS } from "../src/kernel/propagation.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
@@ -116,8 +116,7 @@ note({ args, key: process.env.PI_DADDY_PROXIED_TOOLS_KEY ?? null, ref: process.e
   if (process.env.FIXTURE_EXIT_CODE) process.exitCode = Number(process.env.FIXTURE_EXIT_CODE);
 })();
 `;
-  await writeFile(join(bin, "pi"), piFixtureScript(source));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, source);
   return record;
 }
 
@@ -154,7 +153,7 @@ async function harness(
     );
   }
   const record = await installChild(dir);
-  process.env.PATH = `${join(dir, "bin")}:${saved.get("PATH")}`;
+  process.env.PATH = `${join(dir, "bin")}${delimiter}${saved.get("PATH")}`;
   delete process.env.PI_CODING_AGENT_DIR;
   Object.assign(process.env, { ...(options.durable ? { PI_CODING_AGENT_DIR: dir } : {}), ...env });
 

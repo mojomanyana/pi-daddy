@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { readOperationHistory } from "../src/governance/operation-artifacts.ts";
+import { join } from "node:path";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { claimWithArtifact } from "../extensions/delegation-artifacts.ts";
 import {
@@ -62,54 +65,82 @@ test("restart cannot dispatch a retained uncertain attempt or rewrite its change
     prior === undefined ? delete process.env.PI_CODING_AGENT_DIR : (process.env.PI_CODING_AGENT_DIR = prior);
   }
 });
-test("live status carries a durable ref; history remains explicit after owner loss and Pi receives only the ref", async () => {
-  const root = await tempDir("durable-bridge-"),
-    prior = process.env.PI_CODING_AGENT_DIR;
+test("saved results survive owner loss without granting unsupported runtime authority", async () => {
+  const root = await realpath(await tempDir("file-owner-"));
+  const previous = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = root;
-  const auto = await createAutoModeAuthority({ enabled: false, source: "default" });
-  const listeners = new Map<string, (value: any) => void>(),
-    entries: any[] = [];
-  const pi = {
-    events: {
-      on: (name: string, fn: any) => {
-        listeners.set(name, fn);
-        return () => listeners.delete(name);
-      },
-    },
-    appendEntry: (kind: string, value: any) => entries.push({ kind, value }),
-  };
-  const session = {
-    autoMode: auto,
-    ownerBound: true,
-    reloadLifecycle: { root: {} },
-    executor: { kind: "process" },
-    capacity: { reserved: 0 },
-  } as unknown as GrantsSession;
-  const query = (event: string, sessionId = "parent") =>
-    new Promise<any>((reply) =>
-      listeners.get(event)!({
-        version: 1,
-        requestId: "lookup",
-        sessionId,
-        cwd: root,
-        operationId: "generic:one",
-        includeFinal: true,
-        reply,
-      }),
-    );
+  const mode = await createAutoModeAuthority({ enabled: false, source: "default" });
   try {
+    const calls = new Map<string, (value: any) => void>();
+    const entries: any[] = [];
+    const pi = {
+      events: {
+        emit(name: string, req: any) {
+          if (name === "pi.task-history.v1.scope" && req.sessionId === owner.sessionId && req.cwd === root)
+            req.accept({ projectId: "project", taskId: "task", revision: 1, assertCurrent: async () => {} });
+          if (name === "principal:observation-check:v1") req.allow();
+        },
+        on: (name: string, fn: any) => {
+          calls.set(name, fn);
+          return () => calls.delete(name);
+        },
+      },
+      appendEntry: (key: string, ref: any) => entries.push({ key, ref }),
+    };
+    const owner = { sessionId: "original", cwd: root };
+    const session = {
+      autoMode: mode,
+      ownerBound: true,
+      depth: 0,
+      reloadLifecycle: { root: {} },
+      executor: { kind: "process" },
+      capacity: { reserved: 0 },
+    } as unknown as GrantsSession;
+    const request = requestFor(root);
+    const query = (event: string, sessionId = owner.sessionId) =>
+      new Promise<any>((reply) =>
+        calls.get(event)!({
+          version: 1,
+          requestId: "check",
+          sessionId,
+          cwd: root,
+          operationId: request.operationId,
+          includeFinal: true,
+          reply,
+        }),
+      );
     await registerRuntimeSnapshot(pi as never, session).bind({
       cwd: root,
-      sessionManager: { getSessionId: () => "parent" },
+      sessionManager: { getSessionId: () => owner.sessionId },
     } as never);
-    const request = requestFor(root),
-      claim = await claimWithArtifact(
-        session,
-        request,
-        () => auto.operations!.claim(request),
-        session.reloadLifecycle.operationFinals,
-        { agent: "review", summary: "Check the customer update" },
-      );
+    const task = session.taskDispatch!;
+    await task.captureUsage()!({
+      wallMs: 5,
+      reportedTokens: 11,
+      tokens: { input: 6, output: 3, cacheRead: 2, cacheWrite: 0, unclassified: 0 },
+      costUsd: 0,
+      costIncomplete: true,
+    });
+    const ticket = await task.capture()!("live", root);
+    const runtime = session.reloadLifecycle.runtimeSettlement;
+    const wrong = runtime ? undefined : ({} as NonNullable<typeof runtime>);
+    assert.throws(() => ticket.beforeRuntimeBegin!(wrong), /owner changed/);
+    ticket.beforeRuntimeBegin!(runtime);
+    assert.equal((await task.snapshot())?.outstanding, 1);
+    assert.equal((await task.snapshot())?.usage?.reportedTokens, 11);
+    session.depth = 1;
+    assert.throws(() => ticket.beforeRuntimeBegin!(runtime), /owner changed/);
+    assert.equal(task.captureUsage(), undefined);
+    session.depth = 0;
+    ticket.finish("settled");
+    assert.equal((await task.snapshot())?.outstanding, 0);
+    const claim = await claimWithArtifact(
+      session,
+      request,
+      () => mode.operations!.claim(request),
+      session.reloadLifecycle.operationFinals,
+      { agent: "review", summary: "Check the customer update" },
+    );
     const text = "The useful authored result. ".repeat(200);
     const final = {
       state: "complete",
@@ -127,35 +158,63 @@ test("live status carries a durable ref; history remains explicit after owner lo
         text,
         final,
         cwd: root,
-        cleanup: { state: "settled", identity: { executionId: request.executionId, receiptPath: "/tmp/receipt" } },
+        cleanup: {
+          state: "settled",
+          identity: { executionId: request.executionId, receiptPath: join(root, "receipt") },
+        },
       } as never,
       session,
       operationFinalScope(session),
     );
-    const live = await query(OPERATION_STATUS_EVENT);
-    assert.equal(live.qualified, true);
-    assert.equal(live.final.text, text);
-    assert.equal(live.operation.artifact.producer, "pi-daddy");
     assert.equal(entries.length, 1);
-    assert.equal(entries[0].kind, "pi-daddy:operation-artifact:v1");
+    assert.equal(entries[0].key, "pi-daddy:operation-artifact:v1");
+    assert.equal(entries[0].ref.producer, "pi-daddy");
     assert.equal(session.dashboardArtifacts?.[0]?.description?.summary, "Check the customer update");
     assert.equal(session.dashboardArtifacts?.[0]?.description?.content, "answer");
     assert.equal(session.dashboardArtifacts?.[0]?.executionId, request.executionId);
-    assert.equal(JSON.stringify(entries).includes("Check the customer update"), false);
     assert.ok(JSON.stringify(entries).length < 2000);
-    assert.equal(JSON.stringify(entries).includes(text), false);
-    const history = await query(OPERATION_HISTORY_EVENT);
-    assert.equal(history.history, true);
-    assert.equal(history.qualified, undefined);
-    assert.equal(history.final.text, text);
-    assert.equal(history.operation.artifact.manifest.sha256, live.operation.artifact.manifest.sha256);
-    assert.equal((await query(OPERATION_HISTORY_EVENT, "foreign")).operation, null);
-    await auto.close();
-    assert.equal((await query(OPERATION_STATUS_EVENT)).qualified, false);
-    assert.equal((await query(OPERATION_HISTORY_EVENT)).final.text, text);
+    assert.doesNotMatch(JSON.stringify(entries), /authored result|Check the customer update/);
+    if (process.platform === "win32") {
+      assert.equal(session.reloadLifecycle.runtimeSettlement, undefined);
+      const read = () => readOperationHistory(root, owner, request.operationId, true);
+      const check = async () => {
+        const status = await query(OPERATION_STATUS_EVENT);
+        assert.equal(status.qualified, false);
+        assert.equal(status.operation, null);
+        assert.equal(status.final, undefined);
+        for (const id of [owner.sessionId, "foreign"]) {
+          const history = await query(OPERATION_HISTORY_EVENT, id);
+          assert.equal(history.history, true);
+          assert.equal(history.operation, null);
+          assert.equal(history.final, undefined);
+        }
+        assert.equal(read()?.artifact?.manifest.sha256, entries[0].ref.manifest.sha256);
+        assert.equal(read()?.final?.text, text);
+        assert.equal(readOperationHistory(root, { ...owner, sessionId: "foreign" }, request.operationId), null);
+      };
+      await check();
+      await mode.close();
+      await check();
+    } else {
+      const live = await query(OPERATION_STATUS_EVENT);
+      assert.equal(live.qualified, true);
+      assert.equal(live.final.text, text);
+      assert.equal(live.operation.artifact.producer, "pi-daddy");
+      assert.equal(live.operation.artifact.manifest.sha256, entries[0].ref.manifest.sha256);
+      const history = await query(OPERATION_HISTORY_EVENT);
+      assert.equal(history.history, true);
+      assert.equal(history.qualified, undefined);
+      assert.equal(history.final.text, text);
+      assert.equal(history.operation.artifact.manifest.sha256, live.operation.artifact.manifest.sha256);
+      assert.equal((await query(OPERATION_HISTORY_EVENT, "foreign")).operation, null);
+      await mode.close();
+      assert.equal((await query(OPERATION_STATUS_EVENT)).qualified, false);
+      assert.equal((await query(OPERATION_HISTORY_EVENT)).final.text, text);
+    }
   } finally {
-    await auto.close();
-    prior === undefined ? delete process.env.PI_CODING_AGENT_DIR : (process.env.PI_CODING_AGENT_DIR = prior);
+    await mode.close();
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
   }
 });
 
