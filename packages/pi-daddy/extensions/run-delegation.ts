@@ -304,7 +304,7 @@ async function runOneDelegationImplementation(
     /** Exact pair selected during the chain preflight; never reselect after its approval. */
     onDefinition?: (definition: import("../src/kernel/definitions.ts").SkillDefinition | undefined) => void;
     standalone?: boolean;
-    inspection?: readonly string[];
+    inspection?: ReturnType<typeof import("./inspection.ts").pinInspection>;
     finalAssignment?: ReturnType<typeof finalReviewAssignment>;
     onReviewAttempt?: (attempt: ReturnType<typeof startIndependentReview>) => void;
     resolvedRuntime?: import("./definition-runtime.ts").ResolvedDefinitionRuntime;
@@ -426,7 +426,7 @@ async function runOneDelegationImplementation(
       preflightModel(configured.model, ctx.modelRegistry, session.modelResolutionCache, session.allowUnresolvedModels);
     // Outage recovery: if an explicitly selected role model fails preflight, offer "Use session model once"
     // or "Choose a new default" from compatible configured models, then continue only the interrupted step.
-    if (modelRefusal && configured.model && configured.model !== defaultModel && !askNobody) {
+    if (modelRefusal && !options.inspection && configured.model && configured.model !== defaultModel && !askNobody) {
       const recovered = await recoverUnavailableRoleModel({
         role: spec.agent ?? "specialist",
         failedModel: configured.model,
@@ -672,11 +672,12 @@ async function runOneDelegationImplementation(
     );
     options.onReviewAttempt?.(review);
     outcome = await executePlannedChild({
-      inspection: options.inspection,
+      inspection: options.inspection?.scope,
       beforeRuntimeBegin: admitted?.beforeRuntimeBegin,
       capacityReservation: capacity,
       operationClaim: options.operationClaim,
       onExecutorEntry: () => {
+        options.inspection?.check(resolvedRuntime);
         executorEntered = true;
         // The point from which a pending sign-off review call counts as a sign-off attempt (2026-12-03).
         review?.launched();

@@ -140,7 +140,7 @@ export interface ChildProgressUpdate {
  * blaming "ledger" (R-99). The failure is reported alongside the outcome instead of replacing it.
  */
 export interface ChildExecutionInput {
-  inspection?: readonly string[];
+  inspection?: import("./inspection.ts").InspectionScope;
   beforeRuntimeBegin?: (
     runtime: import("../src/governance/runtime-settlement.ts").RuntimeSettlement | undefined,
   ) => void;
@@ -339,7 +339,7 @@ async function executePreparedChild(
     started = true,
   ): Promise<import("../src/executors/activity-session.ts").ChildUsageObservation> {
     try {
-      const usage = await activitySession.usage(input.inspection, captured);
+      const usage = await activitySession.usage(input.inspection?.files, captured);
       if (started) observe(usage);
       return usage;
     } catch (error) {
