@@ -37,7 +37,11 @@ const priced = (total: number, totalFromProvider = false) => ({
   cost: { total, totalFromProvider },
 });
 const assistant = (usage?: unknown) => ({ type: "message", message: { role: "assistant", content: [], usage } });
-const result = (toolName: string, text: string, options: { isError?: boolean; usage?: unknown } = {}) => ({
+const result = (
+  toolName: string,
+  text: string,
+  options: { isError?: boolean; usage?: unknown; toolCallId?: string } = {},
+) => ({
   type: "message",
   message: { role: "toolResult", toolName, content: [{ type: "text", text }], ...options },
 });
@@ -51,11 +55,11 @@ test("a request's line counts its calls, cost, delegations and reviews from the 
     [
       { type: "message", message: { role: "user", content: [{ type: "text", text: "do it" }] } },
       assistant(priced(0.002)),
-      result("delegate", "VERDICT: PASS", { usage: priced(0.01) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "started", call: "c1", purpose: "harvest-classifier" }),
-      custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c1", purpose: "harvest-classifier", usage: priced(0.001) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c2", purpose: "x", toolCallId: "t1", usage: priced(5) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "tool", toolCallId: "t1", toolName: "delegate", calls: 1 }),
+      result("delegate", "VERDICT: PASS", { usage: priced(0.01), toolCallId: "t1" }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "started", call: "c1", purpose: "classifier-test" }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "call", call: "c1", purpose: "classifier-test", usage: priced(0.001) }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "call", call: "c2", purpose: "x", toolCallId: "t1", usage: priced(5) }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "tool", toolCallId: "t1", toolName: "delegate", calls: 1 }),
       custom(FINAL_REVIEW_PASSED_ENTRY, { candidate: "x" }),
       assistant(priced(0.003)),
     ],
@@ -153,7 +157,16 @@ test("a zero without the provider's own figure is no price: the line says unknow
   assert.equal(partly.costIncomplete, true, "a delegation result without usage spent what nothing recorded");
   assert.match(healthLine(partly), / · at least \$0\.5000 · /);
   const daddy = requestHealth(
-    [assistant(priced(0.5)), custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c", usageUnavailable: "none" })],
+    [
+      assistant(priced(0.5)),
+      custom(MODEL_USAGE_ENTRY, {
+        v: 1,
+        kind: "call",
+        call: "c",
+        purpose: "classifier-test",
+        usageUnavailable: "none",
+      }),
+    ],
     0,
   );
   assert.equal(daddy.costIncomplete, true);

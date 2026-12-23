@@ -1,7 +1,7 @@
 /**
  * Child usage of a delegation call that throws after its children ran (review of 2026-11-17).
  *
- * A returned `delegate`, `delegate_all` or `delegate_chain` result carries its children's usage itself. A call that
+ * A returned `delegate` or `delegate_all` result carries its children's usage itself. A call that
  * throws does not: Pi turns it into a bare error result, so a critical-assurance veto, an executor failure in
  * `delegate` or a chain step, or a fan-out whose every child failed used to drop the usage of every child that had
  * already run, including a vetoed child's siblings and a chain's earlier steps. Pi still runs `tool_result` handlers

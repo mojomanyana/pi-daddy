@@ -255,3 +255,72 @@ test("inspection credit requires the literal assigned bytes and the final's exac
     }
   }
 });
+
+test("a replayed priced tool result cannot add its usage twice in one turn", async () => {
+  const manager = SessionManager.inMemory();
+  const tool = {
+    role: "toolResult",
+    toolCallId: "t",
+    toolName: "quick_review",
+    usage: answer(4, 0.2).usage,
+    content: [{ type: "text", text: "ok" }],
+    isError: false,
+    timestamp: 3,
+  };
+  const session = await fixture();
+  const wrapper = { ...tool, toolCallId: "wrap", nestedCalls: { calls: [{ id: "t", name: "quick_review" }] } };
+  for (const reports of [[tool], [tool, tool], [tool, wrapper], [wrapper, tool]]) {
+    manager.appendMessage(user());
+    manager.appendMessage(answer(1, 0.1) as never);
+    for (const report of reports) manager.appendMessage(report as never);
+    await writeFile(session.path, bytes(manager));
+    const counted = await session.usage();
+    if (reports.length === 1) assert.equal(counted.usage?.input, 5);
+    else {
+      assert.equal(counted.usage, undefined);
+      assert.ok(counted.unavailable);
+    }
+  }
+});
+test("extension usage stays unconfirmed after a replay, a crossed receipt or a lost tool result", async () => {
+  const manager = SessionManager.inMemory();
+  manager.appendMessage(user());
+  manager.appendMessage(answer(1, 0.5) as never);
+  const session = await fixture(bytes(manager));
+  const started = { v: 1, kind: "started", call: "same", purpose: "quick-review" };
+  const completed = { ...started, kind: "call", usage: answer(12, 0.75).usage };
+  for (const rows of [
+    [started, completed, completed],
+    [started, started, completed],
+    [started, { ...completed, purpose: "classifier-test" }],
+    [{ ...started, toolCallId: "tool" }, completed],
+    [
+      { ...started, toolCallId: "tool" },
+      { ...completed, toolCallId: "tool" },
+    ],
+  ]) {
+    manager.appendMessage(user());
+    manager.appendMessage(answer(1, 0.5) as never);
+    for (const data of rows) manager.appendCustomEntry("pi-daddy:model-usage:v1", data);
+    await writeFile(session.path, bytes(manager));
+    const result = await session.usage();
+    assert.equal(result.usage, undefined);
+    assert.ok(result.unavailable);
+  }
+  manager.appendMessage(user());
+  manager.appendMessage(answer(1, 0.5) as never);
+  manager.appendCustomEntry("pi-daddy:model-usage:v1", { ...started, toolCallId: "tool" });
+  manager.appendCustomEntry("pi-daddy:model-usage:v1", { ...completed, toolCallId: "tool" });
+  manager.appendMessage({
+    role: "toolResult",
+    toolCallId: "parent",
+    toolName: "director_work",
+    nestedCalls: { calls: [{ id: "tool", name: "quick_review" }] },
+    usage: answer(12, 0.75).usage,
+    content: [{ type: "text", text: "ok" }],
+    isError: false,
+    timestamp: 3,
+  } as never);
+  await writeFile(session.path, bytes(manager));
+  assert.equal((await session.usage()).usage?.input, 13);
+});

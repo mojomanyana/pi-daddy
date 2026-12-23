@@ -1,7 +1,7 @@
 /**
  * Child model usage reaches the delegating Pi session once (owner decision 2026-11-17).
  *
- * `delegate` and `delegate_all` (and `delegate_chain` until 2.0.0) report their children's observed usage in Pi's
+ * `delegate` and `delegate_all` report their children's observed usage in Pi's
  * tool-result `usage` field, which Pi adds to that session's totals. The reader keeps a child's own calls (the ledger's figure)
  * apart from what its own delegation results reported, so a two-level tree reaches the root once. Children run as
  * inert `pi` scripts writing a real session file (`pi-fixture.ts`); no model and no network.
@@ -135,6 +135,27 @@ test("a child's own calls are read apart from what its delegation results report
   assert.deepEqual(observedChildUsage(observed), { usage: plus(C1, C2, G), measured: 3, unmeasured: 1 });
 });
 
+test("a replayed delegation cannot charge its descendants twice or claim complete coverage", async () => {
+  const manager = SessionManager.inMemory();
+  const result = toolResult("delegate", "g", G, {
+    childUsage: { reported: true, measured: 1, unmeasured: 0, coverage: "complete" },
+  });
+  manager.appendMessage(user());
+  manager.appendMessage(assistant(C1, "g"));
+  manager.appendMessage(result);
+  manager.appendMessage(result);
+  const seen = observedChildUsage(await observe(manager));
+  assert.equal(seen.usage?.cost.total, G.cost.total);
+  assert.equal(seen.unmeasured, 1);
+  const row = { type: "message", message: result };
+  assert.equal(childUsageInSession([row, row]), undefined);
+  assert.deepEqual(childUsageInSession([row, { type: "message", message: user() }, row]), {
+    results: 2,
+    recorded: 2,
+    cost: 2 * G.cost.total,
+  });
+});
+
 test("a delegation result without a record, or whose usage the host dropped, counts its children as unmeasured", async () => {
   const manager = SessionManager.inMemory();
   manager.appendMessage(user());
@@ -147,7 +168,7 @@ test("a delegation result without a record, or whose usage the host dropped, cou
   );
   // A reused operation: nothing ran, nothing to count.
   manager.appendMessage(
-    toolResult("delegate_chain", "call-3", undefined, { childUsage: { reported: false, measured: 0, unmeasured: 0 } }),
+    toolResult("delegate_all", "call-3", undefined, { childUsage: { reported: false, measured: 0, unmeasured: 0 } }),
   );
   manager.appendMessage(assistant(C2));
   const observed = await observe(manager);
@@ -406,7 +427,7 @@ test("the owning session's dashboard snapshot reads its own record; an unreadabl
   let entries: () => unknown[] = () => [
     { type: "message", message: assistant(R1, "c") },
     { type: "message", message: toolResult("delegate", "c", C1, record) },
-    { type: "message", message: toolResult("delegate_chain", "d", undefined, record) },
+    { type: "message", message: toolResult("delegate_all", "d", undefined, record) },
   ];
   const session = {
     episodeId: newEpisodeId(),
@@ -456,7 +477,7 @@ test("only this turn's delegation calls left without a result count, each call o
   manager.appendMessage(assistant(R1, "earlier-turn")); // A previous turn's call is not this turn's work.
   manager.appendMessage(user());
   manager.appendMessage(
-    calling(C1, ["delegate_all", "a"], ["delegate_chain", "b"], ["read", "c"], ["delegate", "d"], ["delegate", "d"]),
+    calling(C1, ["delegate_all", "a"], ["delegate_all", "b"], ["read", "c"], ["delegate", "d"], ["delegate", "d"]),
   );
   manager.appendMessage(
     toolResult("delegate_all", "a", G, { childUsage: { reported: true, measured: 1, unmeasured: 0 } }),

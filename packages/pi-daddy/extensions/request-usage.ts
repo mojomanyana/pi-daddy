@@ -1,6 +1,6 @@
 import type { RequestUsage } from "../src/governance/task-usage.ts";
 /** One pass over the owning request. Counters are observations, never spending permission. */
-import { USAGE_CEILINGS, childUsageRecord } from "../src/executors/child-usage.ts";
+import { USAGE_CEILINGS, childUsageRecord, claimToolUsage, modelReceipts } from "../src/executors/child-usage.ts";
 
 export type TokenReport = {
   totalTokens?: number;
@@ -23,10 +23,8 @@ export const priced = (value: unknown) => !!price(value);
 
 export function requestUsage(h: RequestUsage) {
   let measured = false;
-  const started = new Map<string, unknown>(),
-    completed = new Set<string>();
-  const tools = new Set<string>(),
-    included = new Set<string>();
+  const receipts = modelReceipts();
+  const tools = new Map<string, boolean>();
   const unbound: { id: string; usage: unknown }[] = [];
   const gap = () => {
     h.usageIncomplete = true;
@@ -69,27 +67,17 @@ export function requestUsage(h: RequestUsage) {
   }
 
   function own(data: Record<string, unknown>) {
-    if (data.kind === "tool") return false;
-    const id = typeof data.call === "string" ? data.call : "";
-    if (data.kind === "started") {
-      if (id) started.set(id, data.toolCallId);
+    const kind = receipts.observe(data);
+    if (!kind) return false;
+    if (kind === "invalid") {
+      gap();
       return false;
     }
-    if (data.kind !== "call") return false;
-    const paired = !!id && started.get(id) === data.toolCallId;
-    if (id) {
-      if (completed.has(id)) {
-        gap();
-        return false;
-      }
-      completed.add(id);
-      started.delete(id);
-    }
-    if (data.usageUnavailable) gap();
-    // Pi includes a metered tool's own calls in the enclosing tool result.
-    if (data.toolCallId !== undefined) {
-      if (paired && typeof data.toolCallId === "string" && data.toolCallId && data.usage)
-        unbound.push({ id: data.toolCallId, usage: data.usage });
+    if (data.usageUnavailable !== undefined || !data.usage) gap();
+    // The enclosing tool normally supplies this usage. Only an independently paired
+    // receipt can supply a lower bound when its tool result is missing.
+    if (kind !== "direct") {
+      unbound.push({ id: data.toolCallId as string, usage: kind === "paired" ? data.usage : undefined });
       return false;
     }
     charge(data.usage);
@@ -102,26 +90,21 @@ export function requestUsage(h: RequestUsage) {
     const row = childUsageRecord(raw);
     if (!row || row.unmeasured || (!row.reported && row.measured)) gap();
   }
-  function result(id: string | undefined, aggregate: boolean) {
-    if (!id) return true;
-    if (tools.has(id)) {
-      gap();
-      return false;
-    }
-    tools.add(id);
-    if (aggregate) included.add(id);
-    return true;
+  function result(id: string | undefined, aggregate: boolean, nested?: unknown) {
+    const fresh = claimToolUsage(tools, id, aggregate, nested);
+    if (!fresh) gap();
+    return fresh;
   }
   function finish() {
-    if (started.size) gap();
+    if (receipts.pending()) gap();
     for (const call of unbound)
-      if (!included.has(call.id)) {
-        charge(call.usage);
+      if (!tools.get(call.id)) {
+        if (call.usage) charge(call.usage);
         gap();
       }
     if (!measured) h.costIncomplete = true;
   }
-  return { charge, own, child, gap, tokens, finish, result, cover: (id: string) => included.add(id) };
+  return { charge, own, child, gap, tokens, finish, result };
 }
 
 export function tokenLine(h: RequestUsage) {

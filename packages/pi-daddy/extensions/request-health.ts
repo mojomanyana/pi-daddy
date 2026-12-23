@@ -155,7 +155,7 @@ export function requestHealth(
       meter.charge(message.usage);
       health.modelCalls++;
     } else if (entry?.type === "message" && message?.role === "toolResult") {
-      if (!meter.result(message.toolCallId, message.usage !== undefined)) continue;
+      if (!meter.result(message.toolCallId, message.usage !== undefined, message.nestedCalls?.calls)) continue;
       const delegation = DELEGATION_TOOLS.has(String(message.toolName));
       if (delegation) meter.child(message.details);
       if (message.toolName === "scout_research") {
@@ -168,7 +168,6 @@ export function requestHealth(
         const nested = message.nestedCalls?.calls;
         if (Array.isArray(nested))
           for (const call of nested) {
-            if (call?.id && message.usage !== undefined) meter.cover(call.id);
             if (call?.name !== "scout_research" || !call.id || included.has(call.id)) continue;
             included.add(call.id);
             const measured = pending.get(call.id);

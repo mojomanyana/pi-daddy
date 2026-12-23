@@ -13,7 +13,11 @@ const usage = (n: number) => ({
 });
 const message = (value: unknown) => ({ type: "message", message: value });
 const assistant = (n: number) => message({ role: "assistant", usage: usage(n), content: "PRIVATE" });
-const entry = (data: unknown) => ({ type: "custom", customType: MODEL_USAGE_ENTRY, data });
+const entry = (data: Record<string, unknown>) => ({
+  type: "custom",
+  customType: MODEL_USAGE_ENTRY,
+  data: { v: 1, purpose: "quick-review", ...data },
+});
 const receipt = {
   scoutUsage: {
     source: "host-provider-responses",
@@ -182,6 +186,13 @@ test("a completed tool call survives a missing result once, even across a partia
   const h = requestHealth([assistant(1), ...worker, parent], 10);
   assert.equal(h.reportedTokens, 60);
   assert.ok(!h.usageIncomplete && !h.costIncomplete);
+  const inner = message({ role: "toolResult", toolName: "quick_review", toolCallId: "worker", usage: usage(3) });
+  const replayed = requestHealth([assistant(1), ...worker, parent, inner], 10);
+  assert.equal(replayed.reportedTokens, 60);
+  assert.ok(replayed.usageIncomplete);
+  const reverse = requestHealth([assistant(1), ...worker, inner, parent], 10);
+  assert.equal(reverse.reportedTokens, 40);
+  assert.ok(reverse.usageIncomplete);
   const repeated = requestHealth([assistant(1), ...worker, parent, parent], 10);
   assert.equal(repeated.reportedTokens, 60);
   assert.ok(repeated.usageIncomplete);
@@ -197,4 +208,26 @@ test("Scout cannot overflow either the direct or nested counters", () => {
     assert.equal(h.scout?.tokens, 1e13);
     assert.ok(h.usageIncomplete);
   }
+});
+
+test("mismatched helper identities cannot turn a tool total into a second charge", () => {
+  const begin = { v: 1, kind: "started", call: "private-call", purpose: "quick-review" };
+  const end = { ...begin, kind: "call", usage: usage(2) };
+  const tool = message({ role: "toolResult", toolName: "quick_review", toolCallId: "t", usage: usage(2) });
+  for (const rows of [
+    [entry({ ...begin, toolCallId: "t" }), entry(end), tool],
+    [entry(begin), entry({ ...end, purpose: "classifier-test" }), tool],
+    [entry({ ...begin, toolCallId: "t" }), entry({ ...end, toolCallId: "other" }), tool],
+    [entry({ ...end, call: "" }), tool],
+    [entry({ ...end, v: 2 }), tool],
+  ]) {
+    const record = requestHealth([assistant(1), ...rows], 1);
+    assert.equal(record.reportedTokens, 30);
+    assert.ok(record.usageIncomplete && record.costIncomplete);
+    assert.equal(record.daddyCalls, 0);
+    assert.doesNotMatch(JSON.stringify(record), /private-call/);
+  }
+  const twice = requestHealth([entry(begin), entry(begin), entry(end)], 1);
+  assert.ok(twice.usageIncomplete && twice.costIncomplete);
+  assert.equal(twice.reportedTokens, 20);
 });
