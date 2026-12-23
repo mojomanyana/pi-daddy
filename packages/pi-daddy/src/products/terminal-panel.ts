@@ -119,6 +119,27 @@ export async function editTerminalPreferences(request: ClassifierRequest, ask: (
   if (!/^\d+$/.test(reply) || !field) throw Error("Choose a listed setting number.");
   const [key, title, help] = field;
   if (key === "autoSyncReviews" && !c.bookieSyncReady) throw Error("Load the Bookie review sync update first.");
+  if (key.startsWith("scoutMax")) {
+    if (!c.scoutLimitsReady) throw Error("Load Scout with research limit settings first.");
+    const text = (
+      await ask(
+        [
+          title + " [" + c.values[key] + "]",
+          help,
+          "Applies to the next investigation. Enter a whole number or reset to use the environment or default. Enter alone cancels.",
+        ].join("\n"),
+      )
+    ).trim();
+    if (!text) return "Cancelled.";
+    if (text === "reset") {
+      await request({ action: "save", key, value: "reset" });
+      return title + " reset for the next investigation.";
+    }
+    if (!/^(0|[1-9][0-9]*)$/.test(text) || !Number.isSafeInteger(Number(text)))
+      throw Error("Enter a nonnegative whole number.");
+    await request({ action: "save", key, value: Number(text) });
+    return title + " saved for the next investigation (" + text + ").";
+  }
   if (key.startsWith("scout") && !c.scoutReady) throw Error("Load the Scout settings update first.");
   const choices: Array<string | boolean | number> =
     key === "scoutModel"
@@ -214,7 +235,7 @@ export function renderTerminalPanel(
   } else {
     body.push(
       heading("Ecosystem settings"),
-      "[p] Scout model & thinking, Bookie memory and dashboard",
+      "[p] Scout model, limits, Bookie memory and dashboard",
       "",
       heading("Private Harvest"),
       "[c] Select model, threshold or test",

@@ -83,7 +83,14 @@ export interface EcosystemConfig {
   /** The automatic strong-model escalation's switch. Removed in 2.0.0 (decision 2026-12-11): accepted, not used. */
   escalation?: { auto?: boolean };
   harvest?: EcosystemHarvestConfig;
-  scout?: { directUrls?: boolean; model?: string; thinking?: string };
+  scout?: {
+    directUrls?: boolean;
+    model?: string;
+    thinking?: string;
+    maxSearches?: number;
+    maxCalls?: number;
+    maxTokens?: number;
+  };
   bookie?: {
     workspaceMemory?: boolean;
     autoRecall?: boolean;
