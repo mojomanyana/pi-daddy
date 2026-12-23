@@ -9,16 +9,20 @@ export const OPERATION_ARTIFACT_READY_EVENT = "pi-daddy:operation-artifact-ready
 export interface ArtifactBridgeOwner {
   owner: OperationArtifactOwner;
   agentDirectory: string;
+  producerInstance?: string;
 }
 export function registerArtifactBridge(pi: ExtensionAPI, current: () => ArtifactBridgeOwner | undefined) {
+  let closed = false;
   let scan: ReturnType<typeof openOperationArtifactScan> | undefined,
     cursor: string | undefined,
-    scanOwner: ArtifactBridgeOwner | undefined;
+    scanOwner: ArtifactBridgeOwner | undefined,
+    scanInstance: string | undefined;
   const reset = () => {
     scan?.close();
     scan = undefined;
     cursor = undefined;
     scanOwner = undefined;
+    scanInstance = undefined;
   };
   const unsubscribe = pi.events?.on?.(OPERATION_ARTIFACTS_EVENT, (input: unknown) => {
     const r = input as {
@@ -31,7 +35,7 @@ export function registerArtifactBridge(pi: ExtensionAPI, current: () => Artifact
       limit?: number;
       reference?: OperationArtifactRef;
       producerInstance?: string;
-      authorize?: () => Promise<void>;
+      authorize?: () => Promise<void | boolean>;
       reply?: (v: unknown) => void;
     };
     if (
@@ -48,6 +52,7 @@ export function registerArtifactBridge(pi: ExtensionAPI, current: () => Artifact
       let failure: "owner-unavailable" | "authority" | "source-changed" | "not-found" | "unavailable" = "unavailable";
       const check = () => {
         if (
+          closed ||
           !selected ||
           current() !== selected ||
           r.sessionId !== selected.owner.sessionId ||
@@ -60,17 +65,35 @@ export function registerArtifactBridge(pi: ExtensionAPI, current: () => Artifact
       try {
         check();
         const producerInstance = operationArtifactInstance(selected!.agentDirectory);
+        if (selected!.producerInstance !== undefined && selected!.producerInstance !== producerInstance) {
+          failure = "source-changed";
+          reset();
+          throw Error("The selected producer was replaced");
+        }
+        const checkSource = () => {
+          check();
+          if (operationArtifactInstance(selected!.agentDirectory) !== producerInstance) {
+            failure = "source-changed";
+            throw Error("Producer directory changed");
+          }
+        };
         if (r.action === "list") {
           if (r.cursor) {
             if (r.cursor !== cursor || scanOwner !== selected) throw Error("cursor unavailable");
+            if (scanInstance !== producerInstance) {
+              reset();
+              failure = "source-changed";
+              throw Error("Source changed between pages");
+            }
           } else {
             reset();
             scan = openOperationArtifactScan(selected!.agentDirectory, selected!.owner);
             cursor = randomUUID();
             scanOwner = selected;
+            scanInstance = producerInstance;
           }
           const page = scan!.next(r.limit);
-          check();
+          checkSource();
           const next = page.complete ? undefined : cursor;
           if (page.complete) reset();
           r.reply!({ ...envelope, ok: true, producerInstance, ...page, ...(next ? { cursor: next } : {}) });
@@ -81,27 +104,28 @@ export function registerArtifactBridge(pi: ExtensionAPI, current: () => Artifact
           failure = "source-changed";
           throw Error("source instance changed");
         }
+        // Pin both the requested reference and the grant across asynchronous checks.
+        const reference = structuredClone(r.reference),
+          grant = r.authorize;
         const historical =
-          r.reference.owner.sessionId !== selected!.owner.sessionId || r.reference.owner.cwd !== selected!.owner.cwd;
-        if (historical && typeof r.authorize !== "function") {
+          reference.owner.sessionId !== selected!.owner.sessionId || reference.owner.cwd !== selected!.owner.cwd;
+        if (historical && typeof grant !== "function") {
           failure = "authority";
           throw Error("historical authority absent");
         }
-        try {
-          await r.authorize?.();
-        } catch {
-          failure = "authority";
-          throw Error("authority changed");
-        }
-        check();
-        const value = readOperationArtifact(r.reference, { agentDirectory: selected!.agentDirectory });
-        try {
-          await r.authorize?.();
-        } catch {
-          failure = "authority";
-          throw Error("authority changed");
-        }
-        check();
+        const authorize = async () => {
+          try {
+            if ((await grant?.()) === false) throw Error("permission withdrawn");
+          } catch {
+            failure = "authority";
+            throw Error("authority changed");
+          }
+        };
+        await authorize();
+        checkSource();
+        const value = readOperationArtifact(reference, { agentDirectory: selected!.agentDirectory });
+        await authorize();
+        checkSource();
         r.reply!({ ...envelope, ok: true, producerInstance, ...value });
       } catch (error) {
         if (failure === "unavailable" && (error as NodeJS.ErrnoException).code === "ENOENT") failure = "not-found";
@@ -123,6 +147,7 @@ export function registerArtifactBridge(pi: ExtensionAPI, current: () => Artifact
   return {
     reset,
     close() {
+      closed = true;
       reset();
       unsubscribe?.();
     },

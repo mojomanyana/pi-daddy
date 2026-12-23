@@ -24,10 +24,16 @@ export function registerWorkerContext(pi: ExtensionAPI, session: object = {}) {
   pi.on("before_agent_start", (event) => {
     if (!meter || silenceContinuation(session) !== "resuming") {
       reset();
-      meter = beginEfficiency(session);
+      meter = beginEfficiency(session, true);
       if (!meter) return;
       beginWorkers(session);
-      counts = { calls: 0, reads: 0, searches: 0, repeatReads: 0, omittedTokens: 0 };
+      counts = {
+        calls: 0,
+        reads: 0,
+        searches: 0,
+        repeatReads: 0,
+        omittedTokens: 0,
+      };
     }
     const options = event?.systemPromptOptions;
     if (meter.auto && options && options.forceSystemPrompt === undefined) {
@@ -60,7 +66,10 @@ export function registerWorkerContext(pi: ExtensionAPI, session: object = {}) {
     const current = messages.slice(start);
     if (marker) current.unshift(marker);
     const projected = meter.project(current, ctx?.model?.contextWindow ?? 0);
-    if (projected) return { messages: messages.slice(0, start).concat(projected.slice(marker ? 1 : 0)) };
+    if (projected)
+      return {
+        messages: messages.slice(0, start).concat(projected.slice(marker ? 1 : 0)),
+      };
   });
   pi.on("agent_settled", (event) => {
     if (!meter || (event?.aborted && silenceContinuation(session))) return;

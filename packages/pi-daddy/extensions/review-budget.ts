@@ -66,6 +66,12 @@ export function createReviewBudget(session: GrantsSession) {
       rounds = 0;
       requested = false;
     },
+    availability() {
+      return {
+        used: rounds,
+        remaining: signoffPassed(session) ? 0 : Math.max(0, reviewRoundLimit(size, requested) - rounds),
+      };
+    },
     noteText(text: string) {
       size = statedTaskSize(text) ?? size;
     },

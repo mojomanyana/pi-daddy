@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pairedRun, summarize, cases, corpusHash } from "./benchmark.mjs";
-import { hasHarvestSignal, harvestClassifierDigest } from "../../packages/pi-daddy/src/products/session-harvest.ts";
+import { hasHarvestSignal, harvestClassifierDigest } from "./historical-classifier.ts";
 
 test("paired control scores production chat decisions and typed probabilities on the same blinded turns", async () => {
   assert.equal(corpusHash, "b736a2dc817d693840f81233a04708ca365f1eed466d15e561ae9d862897642d");

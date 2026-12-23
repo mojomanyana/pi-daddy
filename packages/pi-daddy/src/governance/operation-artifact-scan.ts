@@ -7,8 +7,7 @@ import {
   type OperationArtifactOwner,
   type OperationArtifactRef,
 } from "../kernel/operation-artifact.ts";
-import { readBoundedTextSync } from "../kernel/bounded-read-sync.ts";
-import { artifactHash, privateArtifactDirectory } from "./operation-artifact-io.ts";
+import { artifactHash, readArtifactText, privateArtifactDirectory } from "./operation-artifact-io.ts";
 import { openOperationArtifacts } from "./operation-artifacts.ts";
 export function operationArtifactInstance(agentDirectory: string): string {
   const canonical = realpathSync(agentDirectory),
@@ -57,7 +56,7 @@ export function openOperationArtifactScan(agentDirectory: string, owner: Operati
           const path = join(root, entry.name);
           privateArtifactDirectory(path);
           const admission = JSON.parse(
-            readBoundedTextSync(join(path, "admission.json"), {
+            readArtifactText(join(path, "admission.json"), {
               maxBytes: MAX_OPERATION_MANIFEST_BYTES,
               confinedRoot: path,
             }).text,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { open, writeFile } from "node:fs/promises";
@@ -194,4 +195,63 @@ test("a child's own usage counts its extension calls once, and an extension call
   const failed = await session.usage();
   assert.equal(failed.unavailable, "usage-missing", "a failed call is unknown, not zero");
   assert.equal(failed.usage, undefined);
+});
+
+test("inspection credit requires the literal assigned bytes and the final's exact session snapshot", async () => {
+  // Breaks if metadata alone, a different branch, or a coerced tool result ID is trusted.
+  const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+  const path = "a.ts";
+  const data = "export const count = 1;\r\n";
+  const receipt = hash(JSON.stringify(path)) + ":" + hash(data);
+  const text = "=== FILE: " + path + " ===\n" + data;
+  for (const [index, change] of [
+    {},
+    { content: [{ type: "text", text: text.trimEnd() }] },
+    { content: [{ type: "text", text: "fake" }] },
+    { toolCallId: 1 },
+    {
+      content: [
+        { type: "text", text },
+        { type: "text", text: "extra" },
+      ],
+    },
+    { content: [{ type: "text", text: text.replace("a.ts", "b.ts") }] },
+    { isError: true },
+  ].entries()) {
+    const manager = SessionManager.inMemory();
+    manager.appendMessage(user());
+    manager.appendMessage({
+      ...answer(1, 0),
+      stopReason: "toolUse",
+      content: [{ type: "toolCall", id: "1", name: "read", arguments: { path } }],
+    } as never);
+    manager.appendMessage({
+      role: "toolResult",
+      toolName: "read",
+      toolCallId: "1",
+      isError: false,
+      details: { inspectionRead: receipt },
+      content: [{ type: "text", text }],
+      timestamp: 3,
+      ...change,
+    } as never);
+    const leafId = manager.appendMessage(answer(3, 0) as never);
+    const source = bytes(manager);
+    const session = await fixture(source);
+    const captured = { path: session.path, sha256: hash(source), sessionId: manager.getSessionId(), leafId };
+    const outcome = await session.usage([receipt], captured);
+    assert.equal(outcome.inspection?.complete, index === 0);
+    assert.equal(outcome.usage?.input, 4);
+    if (index === 0) {
+      assert.equal((await session.usage([receipt])).inspection, undefined);
+      assert.equal(
+        (await session.usage([receipt], { ...captured, path: captured.path + ".old" })).inspection,
+        undefined,
+      );
+      await writeFile(session.path, source.replace("PRIVATE TASK", "ANOTHER TASK"));
+      const changed = await session.usage([receipt], captured);
+      assert.equal(changed.inspection, undefined);
+      assert.equal(changed.usage?.input, 4);
+    }
+  }
 });

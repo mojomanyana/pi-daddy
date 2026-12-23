@@ -164,6 +164,8 @@ export interface DelegationContext {
   skillPaths?: Record<string, string>;
   /** Let the child load `AGENTS.md` / `CLAUDE.md`. Default false — see `planSpawn`. */
   contextFiles?: boolean;
+  /** A scoped inspection may never inherit ambient files, extensions or MCP endpoints. */
+  pinnedInspection?: boolean;
   /** Known `SKILL.md` definitions by name, for `DelegationRequest.agent` (ADR-0016). */
   definitions?: Map<string, SkillDefinition>;
   /**

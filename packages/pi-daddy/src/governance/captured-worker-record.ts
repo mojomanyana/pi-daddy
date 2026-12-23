@@ -1,5 +1,6 @@
 /** Independent ownership evidence; unreadable/mismatched receipts never establish settlement. */
 import { constants } from "node:fs";
+import { inspectWindowsWorkerEntry } from "./operation-artifact-windows.ts";
 import { open, realpath, stat, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CapturedWorkerIdentity, CapturedWorkerReceipt } from "../kernel/captured-worker-contract.ts";
@@ -44,13 +45,28 @@ export function isCapturedWorkerIdentity(value: unknown): value is CapturedWorke
   );
 }
 export async function readWorkerRecord(path: string): Promise<unknown> {
+  const pinned = process.platform === "win32" ? inspectWindowsWorkerEntry(path) : undefined;
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile() || info.size > 16384) throw new Error("worker record must be a bounded ordinary file");
+    if (pinned) {
+      const fd = await file.stat({ bigint: true });
+      if (fd.dev !== pinned.dev || fd.ino !== pinned.ino) throw Error("Windows worker record changed");
+    }
     const buffer = Buffer.alloc(16385);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     if (bytesRead > 16384) throw new Error("worker record grew beyond its bound");
+    if (pinned) {
+      const current = inspectWindowsWorkerEntry(path);
+      if (
+        current.dev !== pinned.dev ||
+        current.ino !== pinned.ino ||
+        current.ctimeNs !== pinned.ctimeNs ||
+        current.size !== BigInt(bytesRead)
+      )
+        throw Error("Windows worker record replaced");
+    }
     return JSON.parse(buffer.subarray(0, bytesRead).toString("utf8"));
   } finally {
     await file.close();

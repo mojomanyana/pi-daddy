@@ -63,6 +63,9 @@ export const ENV_COMMAND_TIMEOUT = "PI_DADDY_COMMAND_TIMEOUT";
 export const ENV_MODEL_SILENCE = "PI_DADDY_MODEL_SILENCE";
 /** Owner-only context policy. Defaults to auto. Observe measures only and off disables it. */
 export const ENV_CONTEXT = "PI_DADDY_CONTEXT";
+/** Worker metrics are display only unless the operator explicitly opts in. */
+export const ENV_WORKER_CONTEXT = "PI_DADDY_WORKER_CONTEXT";
+export const ENV_REVIEW_FOCUS = "PI_DADDY_REVIEW_FOCUS";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";

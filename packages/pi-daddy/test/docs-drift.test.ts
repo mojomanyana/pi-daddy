@@ -8,6 +8,8 @@ import { REFUSAL_CODES } from "../src/kernel/refusals.ts";
 import {
   ENV_COMMAND_TIMEOUT,
   ENV_CONTEXT,
+  ENV_WORKER_CONTEXT,
+  ENV_REVIEW_FOCUS,
   ENV_MODEL_SILENCE,
   ENV_FEATURES,
   ENV_OFFER_TOOLS,
@@ -172,6 +174,8 @@ test("every environment variable the documents name is a current one, and no leg
     ENV_MODEL_SILENCE,
     // The owning request context policy (2026-12-17). Read locally, never propagated.
     ENV_CONTEXT,
+    ENV_WORKER_CONTEXT,
+    ENV_REVIEW_FOCUS,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];

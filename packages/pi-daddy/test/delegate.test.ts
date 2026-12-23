@@ -710,3 +710,29 @@ test("2026-11-30: a tools list inside the ceiling, or empty, is refused too rath
     assert.doesNotMatch(plan.reason!, /does not include/);
   }
 });
+
+test("pinned read excludes trusted project material and ambient extensions even when ordinary workers inherit them", () => {
+  // Breaks if the trusted project flag wins or Pi can discover independent prompt files or servers.
+  const shared = ctx({ contextFiles: true, observerExtensionPath: "/observer.ts", childExtensions: ["/extra.ts"] });
+  const input = { task: "read", tools: ["read"] };
+  const scoped = planDelegation(input, { ...shared, pinnedInspection: true });
+  const ordinary = planDelegation(input, shared);
+  assert.ok(scoped.ok && ordinary.ok);
+  assert.deepEqual(scoped.effective, ["tool:read"]);
+  for (const flag of [
+    "--no-context-files",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-skills",
+    "--no-prompt-templates",
+    "/observer.ts",
+  ])
+    assert.ok(scoped.args.includes(flag), flag);
+  for (const flag of ["--system-prompt", "--append-system-prompt"]) {
+    assert.ok(scoped.args.includes(flag));
+    assert.equal(scoped.args[scoped.args.indexOf(flag) + 1], "");
+  }
+  assert.ok(!scoped.args.includes("/extra.ts"));
+  assert.ok(ordinary.args.includes("/extra.ts"));
+  assert.ok(!ordinary.args.includes("--no-context-files"));
+});

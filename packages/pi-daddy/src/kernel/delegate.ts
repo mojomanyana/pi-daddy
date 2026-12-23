@@ -480,6 +480,7 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
     thinking: request.thinking,
     skillPaths: ctx.skillPaths,
     contextFiles: ctx.contextFiles,
+    pinnedInspection: ctx.pinnedInspection,
     systemPrompt,
     ...(workMode ? { workMode } : {}),
     selectedResourcePrompt: selectedResourcePrompt(spawned?.selectedResources),
@@ -532,7 +533,7 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   }
   const observer = canSubDelegate ? ctx.extensionPath : ctx.observerExtensionPath;
   if (observer) args.splice(args.length - 1, 0, "-e", observer);
-  for (const extraExt of ctx.childExtensions ?? []) {
+  for (const extraExt of ctx.pinnedInspection ? [] : (ctx.childExtensions ?? [])) {
     if (extraExt && !args.includes(extraExt)) args.splice(args.length - 1, 0, "-e", extraExt);
   }
 
@@ -579,10 +580,10 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
   // spelled once in `childEnv` and not here is a rule that does not hold on the path a delegated child
   // actually takes. Without this a routed grandchild inherits no pin and can route nowhere — fail-closed,
   // but wrong, and silently so.
+  // Narrow the MCP pin through the same builder as childEnv to just the servers in this child's grant.
   Object.assign(
     env,
     workspacePinEnv(ctx.workspacePin, inheritable),
-    // The MCP pin through the builder `childEnv` uses, narrowed to the servers this child's grant names.
     mcpPinEnv(ctx.childMcp?.pin, inheritable),
     autoModeEnv(ctx.autoModeRef),
   );

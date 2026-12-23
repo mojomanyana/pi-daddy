@@ -11,7 +11,6 @@ import {
   harvestProbability,
   thresholdFor,
 } from "../src/products/decision-classifier.ts";
-import { harvestClassifierDigest } from "../src/products/session-harvest.ts";
 
 export function createClassifierSettings(
   getContext: () => ExtensionContext | undefined,
@@ -73,17 +72,7 @@ export function createClassifierSettings(
         throw Error("Threshold must be a number from 0 to 1.");
       if (input.action === "test") {
         if (!model) throw Error("Choose a decision classifier to test.");
-        const digest = harvestClassifierDigest({
-          prompt: "Verify the installed package.",
-          failureSummary: "The source checkout passed but the installed command has no entry point.",
-          editedFiles: ["package.json"],
-          verifyCommands: ["test installed-package"],
-          thrashDetected: false,
-          escalated: false,
-          reviewBlockers: 1,
-          userSteered: false,
-          toolFailedAndEdited: false,
-        });
+        const digest = "A fictional check failed to run. Would a verification regression test help?";
         const start = performance.now();
         // A test is a real model call; it is recorded in the session file like any other (decision 2026-12-01).
         const registry = usageMeter(recorder).registry(ctx.modelRegistry, "classifier-test");
@@ -97,7 +86,7 @@ export function createClassifierSettings(
         typeof input.shadow !== "boolean"
       )
         throw Error("Invalid classifier settings.");
-      if (input.shadow && !model) throw Error("Select a decision classifier for routing comparisons.");
+      if (input.shadow) throw Error("Background comparisons are disabled.");
       const next: EcosystemHarvestConfig = { ...harvest, mode };
       if (model) {
         next.classifier = model;
@@ -107,7 +96,7 @@ export function createClassifierSettings(
         next.minConfidence = threshold;
       }
       saveEcosystemConfig({ ...config, harvest: next });
-      shadowModel = input.shadow ? model : undefined;
+      shadowModel = undefined;
       return { saved: true };
     },
   };

@@ -47,7 +47,7 @@ function consistent(rows: WorkerRow[], below: NonNullable<ChildUsageObservation[
   });
 }
 
-export function observeWorker(session: object, agent?: string) {
+export function observeWorker(session: object, agent?: string, scoped?: boolean) {
   const report = reports.get(session);
   let observed = false;
   return (observation: ChildUsageObservation) => {
@@ -57,6 +57,9 @@ export function observeWorker(session: object, agent?: string) {
     const counters = observation.worker?.counters;
     push(report, {
       role: workerRole(agent),
+      ...(scoped
+        ? { inspection: observation.inspection?.complete === true ? ("read" as const) : ("blocked" as const) }
+        : {}),
       depth: 0,
       ...(usage
         ? { tokens: { fresh: usage.input + usage.cacheWrite, cached: usage.cacheRead, output: usage.output } }
@@ -67,7 +70,9 @@ export function observeWorker(session: object, agent?: string) {
     const total = below ? below.measured + below.unmeasured : 0;
     const claimed = observation.worker?.children?.rows ?? [];
     const children = below && consistent(claimed, below) ? claimed : [];
-    for (const child of children) push(report, { ...child, depth: Math.min(64, child.depth + 1) });
+    // Aggregate counts do not attest to a descendant's individual file reads.
+    for (const { inspection: _unverified, ...child } of children)
+      push(report, { ...child, depth: Math.min(64, child.depth + 1) });
     report.more += Math.max(0, total - children.length);
   };
 }
@@ -100,8 +105,14 @@ export function workerLines(value: unknown): string[] | undefined {
             " searches"
         : "  Read counts unavailable",
     );
+    if (row.inspection)
+      lines.push(
+        row.inspection === "read"
+          ? "  Assigned files read · outcome unverified"
+          : "  Inspection blocked · incomplete file coverage",
+      );
     if (c?.omittedTokens) lines.push("  Est. omitted " + c.omittedTokens + " tokens");
   }
-  if (report.more) lines.push(report.more + " more workers without individual rows");
+  if (report.more) lines.push(report.more + " additional delegation entries without confirmed individual rows");
   return lines;
 }

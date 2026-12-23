@@ -1,8 +1,7 @@
 export const classifierPanel = `<div class="card" id="classifiers">
-  <h2>Decision classifiers</h2>
-  <p>Pi finishes your coding turn first. When a turn shows a problem, the classifier scores whether to keep it as a regression example.
-  A score at or above the threshold qualifies. Suggest lets you review it, Auto saves it, and Off skips automatic classification.
-  After an outage, saving a working classifier retries the latest affected turn in this session.</p>
+  <h2>Private Harvest</h2>
+  <p>Harvest can only propose invented exercises from general event types. Suggest waits for Save exercise, Auto stores a local exercise and Off skips both.
+  No skill is activated. The optional classifier test below uses a fictional example and makes a model call only when requested. Its model and threshold do not control Harvest here.</p>
   <p role="status" hidden id="classifier-recovery">A turn is waiting for a working classifier. Select a model and save to score that turn.</p>
   <button id="load-classifiers" onclick="loadClassifiers()">Open classifier settings</button>
   <div id="classifier-fields" hidden>
@@ -10,9 +9,7 @@ export const classifierPanel = `<div class="card" id="classifiers">
       <label>Model <select id="classifier-model"></select></label></div>
     <div class="bar"><label>Save threshold <input type="number" id="classifier-threshold" min="0" max="1" step="any" required /></label>
       <label>Harvest mode <select id="classifier-mode"><option>suggest</option><option>auto</option><option>off</option></select></label></div>
-    <label class="chk"><input type="checkbox" id="classifier-shadow" /> Compare routing in the background for this session</label>
-    <p>Routing comparisons send a redacted request and candidate names and descriptions to the selected classifier.
-    The local comparison log records the actual and suggested choices and tool completion status.</p>
+    <input hidden disabled type="checkbox" id="classifier-shadow" />
     <div class="bar"><button class="primary" onclick="classifierAction('save')">Save settings</button>
       <button id="classifier-test" onclick="classifierAction('test')">Test with a synthetic turn</button></div>
   </div><div class="msg" role="status" id="classifier-message"></div></div>`;
@@ -32,7 +29,7 @@ function selectClassifier() {
   const m = cf('model').value;
   cf('threshold').value = m ? classifierConfig.thresholds[m] : classifierConfig.legacyThreshold;
   cf('test').disabled = !classifierConfig.models.includes(m);
-  cf('shadow').disabled = !m;
+  cf('shadow').disabled = true;
   if (!m) cf('shadow').checked = false;
   if (m && m !== classifierConfig.selected) cf('mode').value = 'suggest';
 }

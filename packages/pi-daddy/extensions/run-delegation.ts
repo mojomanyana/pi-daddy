@@ -1,4 +1,4 @@
-import { efficiencyMode } from "./context-efficiency.ts";
+import { allowReviewFocus } from "./context-efficiency.ts";
 import { finalReviewAssignment, finalReviewTask, startIndependentReview } from "./final-review.ts";
 import { reviewThinking } from "./review-deadline.ts";
 import {
@@ -304,6 +304,7 @@ async function runOneDelegationImplementation(
     /** Exact pair selected during the chain preflight; never reselect after its approval. */
     onDefinition?: (definition: import("../src/kernel/definitions.ts").SkillDefinition | undefined) => void;
     standalone?: boolean;
+    inspection?: readonly string[];
     finalAssignment?: ReturnType<typeof finalReviewAssignment>;
     onReviewAttempt?: (attempt: ReturnType<typeof startIndependentReview>) => void;
     resolvedRuntime?: import("./definition-runtime.ts").ResolvedDefinitionRuntime;
@@ -482,10 +483,14 @@ async function runOneDelegationImplementation(
     const attachedBriefSha256 = extractAttachedBriefSha256(spec);
     // Parent-run tools are decided by THIS delegation's live tool context: it is what will run them.
     const planContext = {
-      focusReview: spec.agent === "review" && !options.finalAssignment && efficiencyMode() === "auto",
       ...extra,
       ...session.parentToolContext?.(ctx),
-      ...(childExtensions.length ? { childExtensions } : {}),
+      focusReview: allowReviewFocus(spec.agent, Boolean(options.finalAssignment)),
+      ...(options.inspection
+        ? { pinnedInspection: true, contextFiles: false, childExtensions: [] }
+        : childExtensions.length
+          ? { childExtensions }
+          : {}),
       ...(options.workMode ? { workMode: options.workMode } : {}),
     };
     let preparedWorkspace: PreparedWorkspace | undefined;
@@ -667,6 +672,7 @@ async function runOneDelegationImplementation(
     );
     options.onReviewAttempt?.(review);
     outcome = await executePlannedChild({
+      inspection: options.inspection,
       beforeRuntimeBegin: admitted?.beforeRuntimeBegin,
       capacityReservation: capacity,
       operationClaim: options.operationClaim,

@@ -51,6 +51,8 @@ export interface SpawnPlanInput {
    * note in `planSpawn`.
    */
   contextFiles?: boolean;
+  /** A scoped inspection may never inherit ambient files, extensions or MCP endpoints. */
+  pinnedInspection?: boolean;
   /**
    * Instructions appended to the child's system prompt — a definition's `SKILL.md` body (ADR-0016).
    *
@@ -134,7 +136,12 @@ export function planSpawn(input: SpawnPlanInput): SpawnPlan {
   // child is the injection vector. Off by default therefore, but deliberately still expressible:
   // inheriting a project's conventions is often exactly what an operator wants, and that should be a
   // decision they make rather than one this package makes silently in either direction.
-  if (!input.contextFiles) args.push("--no-context-files");
+  if (!input.contextFiles || input.pinnedInspection) args.push("--no-context-files");
+  if (input.pinnedInspection) {
+    // Pi discovers SYSTEM.md and APPEND_SYSTEM.md independently from context files.
+    // Explicit empty sources suppress both lookups and leave the standard Pi prompt.
+    args.push("--no-mcp", "--system-prompt", "", "--append-system-prompt", "");
+  }
 
   // Prompt templates are the third resource class that `--no-extensions` does not cover — found in the
   // banner of the very run that verified the two above. Lower risk than skills (a template is expanded

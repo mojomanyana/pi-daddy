@@ -87,6 +87,7 @@ export default function (pi: ExtensionAPI) {
           level + "-checks.json",
           JSON.stringify({
             once: sent.split("UNIQUE_ORIGINAL").length === 2,
+            originals: sent.split("UNIQUE_ORIGINAL").length - 1,
             receipt: sent.includes("Read verified unchanged"),
             fresh: sent.includes(level + " changed externally"),
             isolated: !sent.includes((level === "leaf" ? "child" : "leaf") + " changed externally"),

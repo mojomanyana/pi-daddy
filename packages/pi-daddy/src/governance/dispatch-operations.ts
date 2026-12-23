@@ -1,4 +1,5 @@
 /** Atomic leader election at the tree owner. No task text, execution permission or cached output. */
+import { localOperationPath } from "./operation-local-path.ts";
 import { randomBytes } from "node:crypto";
 import type { OperationReference, OperationRequest } from "../kernel/dispatch-operation.ts";
 import { validOperationId } from "../kernel/dispatch-operation.ts";
@@ -22,7 +23,7 @@ export function createDispatchOperations() {
         !request.executionId.startsWith("exec:") ||
         request.executionId.length > 128 ||
         typeof request.cwd !== "string" ||
-        !request.cwd.startsWith("/") ||
+        !localOperationPath(request.cwd) ||
         request.cwd.length > 4096 ||
         !(request.workspaceId === null || typeof request.workspaceId === "string")
       )
@@ -59,7 +60,7 @@ export function createDispatchOperations() {
       if (row.value.state !== "admitting") throw Error("Operation is no longer admitting");
       if (
         typeof cwd !== "string" ||
-        !cwd.startsWith("/") ||
+        !localOperationPath(cwd) ||
         cwd.length > 4096 ||
         !(workspaceId === null || typeof workspaceId === "string")
       )

@@ -26,6 +26,7 @@ import {
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { validWindow, inspectionToken } from "./inspection.ts";
 import { maySpawnDefinition } from "../src/kernel/delegate.ts";
 import { ceilingForDefinition } from "../src/kernel/definitions.ts";
 import { OPTIONAL_RUNTIME_TOOLS, childToolDeliveryRefusal, type ChildToolSource } from "../src/kernel/child-tools.ts";
@@ -294,6 +295,13 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
   });
 
   const delegateParams = Type.Object({
+    inspection: Type.Optional(
+      Type.Array(Type.String({ pattern: inspectionToken }), {
+        minItems: 1,
+        maxItems: 4,
+        description: "Reserved for a Director read-only scope. Omit in ordinary delegations.",
+      }),
+    ),
     operation_id: operationIdShape(),
     definitionId: Type.Optional(Type.String({ description: definitionIdDescription })),
     dashboardSummary: Type.Optional(Type.String({ maxLength: 160, description: dashboardSummaryDescription })),
@@ -343,6 +351,22 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       const usageReport = childUsageReport(session, _toolCallId);
       assertDelegationAuthority(session);
       await session.ensureDefinitions?.();
+      if (
+        params.inspection !== undefined &&
+        (!validWindow(params.inspection) ||
+          params.agent ||
+          params.definitionId ||
+          params.workspace ||
+          params.model ||
+          params.thinking ||
+          params.attachedBriefs ||
+          params.context?.mode !== "none" ||
+          !params.operation_id ||
+          params.tools?.length !== 1 ||
+          params.tools[0] !== "read" ||
+          !session.observerExtensionPath)
+      )
+        throw new Error("Only isolated read-only assignments support pinned inspection.");
       const bound = bindDescribedDefinitions(session, [params]);
       const [spec] = bound.specs;
       if (!spec.workspace) noteReviewRequest(session, spec.agent, ctx.cwd);
@@ -400,6 +424,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
           definitionBinding,
           onProgress: progress.sink(0),
           standalone: true,
+          inspection: params.inspection,
           toolCallId: _toolCallId,
           onDefinition: (definition) => capture.selected(0, definition),
         },
@@ -415,7 +440,10 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
         throw new Error(message);
       }
       // Pi 1.0.4 preserves returned isError. Keep every outcome dimension and useful output together.
-      const failed = !outcome.operation?.reused && (!outcome.ok || outcome.control === "failed");
+      const coverageMissing = params.inspection !== undefined && outcome.inspection?.complete !== true;
+      const failureReason =
+        outcome.reason ?? (coverageMissing ? "incomplete inspection, no verified coverage" : "required control failed");
+      const failed = coverageMissing || (!outcome.operation?.reused && (!outcome.ok || outcome.control === "failed"));
       // Pi adds `usage` to this session's totals; `details.childUsage` says what it covers (2026-11-17).
       const { usage, childUsage } = delegationUsage([outcome]);
       const recoveryNote = outcome.recovery
@@ -429,7 +457,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
             {
               type: "text",
               text: failed
-                ? `delegation failed: ${outcome.reason ?? "required control failed"}${outcome.text ? `\n\n${outcome.text}` : ""}${recoveryNote}`
+                ? `delegation failed: ${failureReason}${outcome.text ? `\n\n${outcome.text}` : ""}${recoveryNote}`
                 : `${outcome.text || "(no output)"}${outcome.recovery ? `\n\n[Recovery: ${outcome.recovery.label}]` : ""}`,
             },
             executionEvidenceContent("delegate", [outcome], 1),
@@ -465,7 +493,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       `it holds only what you grant, never more than you hold. At most ${MAX_CHILDREN_PER_CALL} per call; shared ` +
       "capacity bounds active descendants across the subtree. Children cannot see each other. Use for " +
       "independent tasks, such as several reviewers over one diff, and read every outcome. Writers sharing a " +
-      "governed working copy take turns. Each child takes `delegate`'s fields, explained there.",
+      "governed working copy take turns. Each child takes `delegate`'s fields, explained there, except inspection.",
     parameters: delegateAllParams,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const taskAdmission = session.taskDispatch?.capture();
@@ -473,6 +501,10 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       const usageReport = childUsageReport(session, _toolCallId);
       assertDelegationAuthority(session);
       const children = params.children ?? [];
+      // Dropping a supplied restriction would silently run an ordinary read instead.
+      if ("inspection" in params || children.some((child) => child && "inspection" in child)) {
+        throw new Error("Pinned inspection requires a single delegate call.");
+      }
       // Correctable definition inputs must not consume earlier siblings' operation IDs.
       await session.ensureDefinitions?.();
       const bound = bindDescribedDefinitions(session, children);

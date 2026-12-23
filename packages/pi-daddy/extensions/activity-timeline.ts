@@ -334,7 +334,9 @@ export function registerActivityTimeline(pi: ExtensionAPI, session?: ActivitySes
 }
 
 /** A no-tool observer used for governed leaves that intentionally do not load grants.ts. */
+import { inspectionReader } from "./inspection.ts";
 export default function activityObserver(pi: ExtensionAPI): void {
+  inspectionReader(pi);
   registerActivityTimeline(pi, undefined, false);
   registerWorkerContext(pi);
 }

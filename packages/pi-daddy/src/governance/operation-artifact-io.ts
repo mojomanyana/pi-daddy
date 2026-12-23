@@ -14,11 +14,20 @@ import {
   lstatSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
+import {
+  windowsArtifactDirectory,
+  checkWindowsArtifact,
+  publishWindowsArtifact,
+} from "./operation-artifact-windows.ts";
 import { readBoundedTextSync } from "../kernel/bounded-read-sync.ts";
 import type { OperationArtifactContent } from "../kernel/operation-artifact.ts";
 export const artifactHash = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 export const artifactJson = (value: unknown) => JSON.stringify(value) + "\n";
 export function privateArtifactDirectory(path: string, create = false): string {
+  if (process.platform === "win32") {
+    windowsArtifactDirectory(path, create);
+    return path;
+  }
   if (create) {
     const first = mkdirSync(path, { recursive: true, mode: 0o700 });
     if (first) {
@@ -41,6 +50,21 @@ export function privateArtifactDirectory(path: string, create = false): string {
     throw Error("operation artifact directory must be private and owned by this uid");
   return path;
 }
+export function readArtifactText(path: string, options: { maxBytes: number; confinedRoot: string }) {
+  if (process.platform !== "win32") return readBoundedTextSync(path, options);
+  const before = checkWindowsArtifact(path, options.confinedRoot);
+  const content = readBoundedTextSync(path, options);
+  const after = checkWindowsArtifact(path, options.confinedRoot);
+  if (
+    before.ino !== after.ino ||
+    before.dev !== after.dev ||
+    before.size !== after.size ||
+    before.mtimeNs !== after.mtimeNs ||
+    before.ctimeNs !== after.ctimeNs
+  )
+    throw Error("Operation artifact changed during read");
+  return content;
+}
 export function readArtifactBytes(reference: OperationArtifactContent, root: string, maxBytes: number): string {
   if (
     !reference ||
@@ -51,13 +75,21 @@ export function readArtifactBytes(reference: OperationArtifactContent, root: str
     reference.bytes > maxBytes
   )
     throw Error("invalid or oversized operation artifact reference");
-  const text = readBoundedTextSync(reference.path, { maxBytes, confinedRoot: root }).text;
+  const text = readArtifactText(reference.path, { maxBytes, confinedRoot: root }).text;
   if (Buffer.byteLength(text) !== reference.bytes || artifactHash(text) !== reference.sha256)
     throw Error("operation artifact content identity mismatch");
   return text;
 }
 /** Publish without overwrite. A losing writer may reuse only byte-identical content. */
 export function publishArtifact(path: string, name: string, text: string, reuse = true): OperationArtifactContent {
+  if (process.platform === "win32") {
+    const reference = { path: join(path, name), sha256: artifactHash(text), bytes: Buffer.byteLength(text) };
+    if (!publishWindowsArtifact(path, name, text)) {
+      if (!reuse) throw Object.assign(Error("Operation file exists"), { code: "EEXIST" });
+      readArtifactBytes(reference, path, reference.bytes);
+    }
+    return reference;
+  }
   privateArtifactDirectory(path);
   const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   const held = `/proc/self/fd/${fd}`;

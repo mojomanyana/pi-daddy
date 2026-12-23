@@ -14,6 +14,7 @@ import { realpath } from "node:fs/promises";
 import { openRuntimeSettlement, settlementHash } from "../src/governance/runtime-settlement.ts";
 import { reconcileDelegationCapacity } from "./session-capacity.ts";
 import { agentDir } from "../src/kernel/project-paths.ts";
+import { operationArtifactInstance } from "../src/governance/operation-artifact-scan.ts";
 import type { GrantsSession } from "./session.ts";
 import { bindOperationFinals, operationFinal } from "./delegation-operations.ts";
 export const OPERATION_HISTORY_EVENT = "pi-daddy:operation-history:v1";
@@ -31,7 +32,16 @@ export function registerRuntimeSnapshot(
   const generation = {};
   let bindSequence = 0;
   let ending = false;
-  let artifactOwner: ArtifactBridgeOwner | undefined;
+  // Reading producer results is not evidence of process settlement. The live Pi
+  // session and generation must still own every publication and every read.
+  let artifactOwner: (ArtifactBridgeOwner & { lifecycle: object }) | undefined;
+  const currentArtifactOwner = () =>
+    !ending &&
+    artifactOwner &&
+    artifactOwner.lifecycle === session.reloadLifecycle &&
+    session.reloadLifecycle.runtimeSnapshotGeneration === generation
+      ? artifactOwner
+      : undefined;
   const currentOwner = () =>
     bound?.lifecycle === session.reloadLifecycle && session.reloadLifecycle.runtimeSnapshotGeneration === generation
       ? bound
@@ -76,13 +86,7 @@ export function registerRuntimeSnapshot(
     session.dashboardPrompt = prompts.snapshot;
     session.dashboardArtifacts = [];
 
-    const artifactBridge = registerArtifactBridge(pi, () =>
-      artifactOwner &&
-      bound?.lifecycle === session.reloadLifecycle &&
-      session.reloadLifecycle.runtimeSnapshotGeneration === generation
-        ? artifactOwner
-        : undefined,
-    );
+    const artifactBridge = registerArtifactBridge(pi, currentArtifactOwner);
     const recoveryBridge = registerOperationRecoveryBridge(pi, () =>
       artifactOwner &&
       bound?.lifecycle === session.reloadLifecycle &&
@@ -337,23 +341,37 @@ export function registerRuntimeSnapshot(
         lifecycle.runtimeSnapshotGeneration = generation;
         if (!sessionId) throw Error("Missing Pi session identity");
         observationOwner = { sessionId, cwd: ctx.cwd, lifecycle };
-        lifecycle.runtimeSettlements ??= new Map();
-        const key = JSON.stringify([sessionId, cwd]);
-        let runtime = lifecycle.runtimeSettlements.get(key);
-        if (!runtime) {
-          runtime = await openRuntimeSettlement(agentDir(), sessionId, cwd);
-          lifecycle.runtimeSettlements.set(key, runtime);
+        const filesOnly = process.platform === "win32" && process.arch === "x64";
+        if (filesOnly) {
+          // Keep recovery, initiative dispatch and runtime attestations unavailable.
+          problem = "runtime settlement requires Linux x64";
+          if (lifecycle.operationFinals?.owner !== JSON.stringify([sessionId, cwd]))
+            lifecycle.operationFinals = undefined;
+        } else {
+          lifecycle.runtimeSettlements ??= new Map();
+          const key = JSON.stringify([sessionId, cwd]);
+          let runtime = lifecycle.runtimeSettlements.get(key);
+          if (!runtime) {
+            runtime = await openRuntimeSettlement(agentDir(), sessionId, cwd);
+            lifecycle.runtimeSettlements.set(key, runtime);
+          }
+          if (sequence !== bindSequence || session.reloadLifecycle !== lifecycle) return;
+          lifecycle.runtimeSettlement = runtime;
         }
-        if (sequence !== bindSequence || session.reloadLifecycle !== lifecycle) return;
-        lifecycle.runtimeSettlement = runtime;
+        const agentDirectory = agentDir();
+        const selected = {
+          owner: { sessionId, cwd },
+          agentDirectory,
+          lifecycle,
+          ...(filesOnly ? { producerInstance: operationArtifactInstance(agentDirectory) } : {}),
+        };
         bindOperationFinals(session, sessionId, cwd, (reference, description) => {
           if (
-            bound?.sessionId === sessionId &&
-            bound.cwd === cwd &&
-            bound.lifecycle === lifecycle &&
-            lifecycle.runtimeSnapshotGeneration === generation
+            currentArtifactOwner() === selected &&
+            reference.owner.sessionId === sessionId &&
+            reference.owner.cwd === cwd
           ) {
-            session.refreshInitiative?.();
+            if (!filesOnly) session.refreshInitiative?.();
             session.dashboardArtifacts ??= [];
             if (
               !session.dashboardArtifacts.some(
@@ -380,10 +398,13 @@ export function registerRuntimeSnapshot(
           }
         });
         session.dashboardArtifacts = [];
-        bound = { sessionId, cwd, lifecycle: session.reloadLifecycle };
-        artifactOwner = { owner: { sessionId, cwd }, agentDirectory: agentDir() };
+        if (!filesOnly) bound = { sessionId, cwd, lifecycle: session.reloadLifecycle };
+        artifactOwner = selected;
       } catch (error) {
-        if (sequence === bindSequence && session.reloadLifecycle === lifecycle) problem = String(error);
+        if (sequence === bindSequence && session.reloadLifecycle === lifecycle) {
+          if (process.platform === "win32") lifecycle.operationFinals = undefined;
+          problem = String(error);
+        }
       }
     },
   };

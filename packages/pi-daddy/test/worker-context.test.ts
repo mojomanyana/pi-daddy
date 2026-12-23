@@ -10,7 +10,23 @@ import { beginWorkers, clearWorkers, currentWorkers, observeWorker, workerLines 
 import { healthItem } from "../extensions/request-health.ts";
 import { WORKER_ENTRY, MAX_WORKERS_SHOWN, workerNote, workerReport } from "../src/executors/worker-metrics.ts";
 
-const note = { calls: 3, opening: 10, reads: 2, searches: 1, repeatReads: 1, omittedTokens: 139 };
+// Retain the original behavior tests with the explicit trial switch set.
+const workerTrial = process.env.PI_DADDY_WORKER_CONTEXT;
+test.before(() => {
+  process.env.PI_DADDY_WORKER_CONTEXT = "auto";
+});
+test.after(() => {
+  if (workerTrial === undefined) delete process.env.PI_DADDY_WORKER_CONTEXT;
+  else process.env.PI_DADDY_WORKER_CONTEXT = workerTrial;
+});
+const note = {
+  calls: 3,
+  opening: 10,
+  reads: 2,
+  searches: 1,
+  repeatReads: 1,
+  omittedTokens: 139,
+};
 const text = "first result ".repeat(90);
 function pair(id: string, value = text) {
   return [
@@ -19,7 +35,13 @@ function pair(id: string, value = text) {
       usage: { input: 1 },
       content: [{ type: "toolCall", id, name: "read", arguments: { path: "notes" } }],
     },
-    { role: "toolResult", toolName: "read", toolCallId: id, isError: false, content: [{ type: "text", text: value }] },
+    {
+      role: "toolResult",
+      toolName: "read",
+      toolCallId: id,
+      isError: false,
+      content: [{ type: "text", text: value }],
+    },
   ];
 }
 function fixture() {
@@ -62,7 +84,11 @@ test("retained turns cannot trigger pressure or suppress fresh guidance after co
   assert.equal(run("context_with_system", { messages: lost }), undefined);
 });
 test("nested observations cannot claim more than the independent usage totals", () => {
-  const row = { role: "review", depth: 0, tokens: { fresh: 5000, cached: 0, output: 1 } };
+  const row = {
+    role: "review",
+    depth: 0,
+    tokens: { fresh: 5000, cached: 0, output: 1 },
+  };
   const worker = { counters: note, children: { rows: [row], more: 0 } };
   const usage = {
     input: 100,
@@ -83,6 +109,20 @@ test("nested observations cannot claim more than the independent usage totals", 
     assert.equal(report.more, 1);
     assert.doesNotMatch(JSON.stringify(report), /5000/);
   }
+  // Matching totals establish token counts, never independent evidence for nested file claims.
+  const session = {};
+  const report = beginWorkers(session);
+  const nested = { ...row, inspection: "read" as const, tokens: { ...row.tokens, fresh: 100 } };
+  observeWorker(
+    session,
+    "review",
+  )({
+    worker: { counters: note, children: { rows: [nested], more: 0 } },
+    delegated: { measured: 1, unmeasured: 0, usage },
+  });
+  assert.equal(report.rows.length, 2);
+  assert.equal(report.rows[1].tokens?.fresh, 100);
+  assert.equal(report.rows[1].inspection, undefined);
 });
 test("a fork sees only its own matches; observe measures silently and off records nothing", (t) => {
   const saved = process.env.PI_DADDY_CONTEXT;
@@ -93,7 +133,9 @@ test("a fork sees only its own matches; observe measures silently and off record
   for (const mode of ["auto", "observe", "off"]) {
     process.env.PI_DADDY_CONTEXT = mode;
     const { entries, run } = fixture();
-    const prompt = { systemPromptOptions: { sections: {} as Record<string, string> } };
+    const prompt = {
+      systemPromptOptions: { sections: {} as Record<string, string> },
+    };
     run("before_agent_start", prompt);
     assert.equal(Boolean(prompt.systemPromptOptions.sections["pi-daddy-reads"]), mode === "auto");
     const messages = [user, ...pair("parent"), user, ...pair("worker")];
@@ -160,7 +202,10 @@ test("restoring worker observations strips text, bounds records and never guesse
     counters: { ...note, foo: "private tool" },
     tokens: { fresh: -10, cached: 1, output: 9 },
   };
-  const restored = workerNote({ counters: { ...note, extra: "private note" }, children: { rows: [invalid], more: 0 } });
+  const restored = workerNote({
+    counters: { ...note, extra: "private note" },
+    children: { rows: [invalid], more: 0 },
+  });
   assert.ok(restored);
   assert.doesNotMatch(JSON.stringify(restored), /private|tokens/);
   assert.equal(workerReport({ rows: Array(MAX_WORKERS_SHOWN + 1).fill(invalid), more: 0 }), undefined);

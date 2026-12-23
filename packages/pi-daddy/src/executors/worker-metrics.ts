@@ -19,6 +19,7 @@ export interface WorkerCounters {
   omittedTokens: number;
 }
 export interface WorkerRow {
+  inspection?: "blocked" | "read";
   role: string;
   depth: number;
   tokens?: { fresh: number; cached: number; output: number };
@@ -60,6 +61,7 @@ export function workerReport(value: unknown): WorkerReport | undefined {
     const counters = workerCounters(row.counters);
     rows.push({
       role: workerRole(row.role),
+      ...(row.inspection === "blocked" || row.inspection === "read" ? { inspection: row.inspection } : {}),
       depth: row.depth,
       ...(tokens && [tokens.fresh, tokens.cached, tokens.output].every(count)
         ? { tokens: { fresh: tokens.fresh, cached: tokens.cached, output: tokens.output } }

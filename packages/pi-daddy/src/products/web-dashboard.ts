@@ -199,7 +199,7 @@ function renderHtml(token: string): string {
     <div class="bar">
       <button class="primary" onclick="sendSteer('steer')">Steer Now</button>
       <button onclick="sendSteer('followUp')">Queue Follow-up</button>
-      <button onclick="harvestEval()">Harvest Eval</button>
+      <button onclick="harvestEval()">Save exercise</button>
       <span id="steer-msg" class="msg"></span>
     </div>
   </div>
@@ -219,7 +219,7 @@ function renderHtml(token: string): string {
     </div>
     <div class="card">
       <h2>Runtime Configuration</h2>
-      <p>Thinking applies to the coding agent. FAST, WORK and STRONG are chat model tiers. The harvest decision model is selected below.</p>
+      <p>Thinking applies to the coding agent. FAST, WORK and STRONG are chat model tiers. Harvest uses only synthetic exercises.</p>
       <div class="row">Model: <strong id="model">-</strong> · <span id="platform">-</span></div>
       <div class="bar">
         <span>Thinking:</span>
@@ -343,7 +343,7 @@ async function sendSteer(deliverAs) {
 }
 async function harvestEval() {
   const r = await post('/api/harvest', { reason: 'web-panel' });
-  document.getElementById('steer-msg').textContent = r.ok ? ('Harvested: ' + (r.data.scenarioId || 'saved')) : (r.data.error || 'Failed');
+  document.getElementById('steer-msg').textContent = r.ok ? ('Exercise saved: ' + (r.data.scenarioId || 'saved')) : (r.data.error || 'Failed');
 }
 async function applyMode(mode) {
   const r = await post('/api/work-mode', { mode, emphases: [], scope: 'session' });

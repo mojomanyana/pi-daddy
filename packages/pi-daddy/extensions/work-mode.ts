@@ -269,6 +269,28 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let requestStart: { index: number; at: number; research: Map<string, ScoutCounters> } | undefined;
   // Per-request review budget, by the size the model or prompt stated (review-budget.ts).
   const budget = createReviewBudget(session);
+  pi.events?.on?.("pi-daddy:review-availability-v1", (request: unknown) => {
+    const req = request as {
+      version?: number;
+      sessionId?: string;
+      cwd?: string;
+      reply?: (x: { used: number; remaining: number }) => void;
+    };
+    if (
+      !requestStart ||
+      current(session)?.inherited ||
+      session.depth !== 0 ||
+      session.ownExecutionId ||
+      !session.ownerBound ||
+      !req?.sessionId ||
+      req.sessionId !== session.reloadLifecycle?.autoMode?.nativeSessionId ||
+      req.version !== 1 ||
+      req.cwd !== session.cwd ||
+      typeof req.reply !== "function"
+    )
+      return;
+    req.reply(budget.availability());
+  });
   const skillHarnessGate = createSkillHarnessGate();
 
   pi.events?.on?.("skill-harness:eval-result:v1", (payload: unknown) => {
@@ -378,7 +400,56 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     const state = current(session);
     if (!state || state.inherited || delegationUnits(call.toolName, call.input) === undefined) return;
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
-    return budget.toolCall(call.toolName, call.input, cwd, call.toolCallId);
+    let scopeRefused = false;
+    const ask = call.input as { role?: unknown; files?: unknown } | undefined;
+    if (
+      call.toolName === "quick_review" &&
+      ask?.role === "review" &&
+      call.toolCallId &&
+      cwd &&
+      Array.isArray(ask.files) &&
+      ask.files.length
+    ) {
+      try {
+        pi.events?.emit?.("principal:check-review-scope-v1", {
+          version: 1,
+          ctx,
+          files: ask.files,
+          toolCallId: call.toolCallId,
+          refuse: () => {
+            scopeRefused = true;
+          },
+        });
+      } catch {
+        /* Existing permission checks still run. */
+      }
+    }
+    const refusal = scopeRefused
+      ? {
+          block: true as const,
+          reason:
+            "Review did not run. Choose at most 12 distinct local text files, each at most 32 KiB and 64 KiB total, without links. Check the recorded scope first. No review round was spent.",
+        }
+      : budget.toolCall(call.toolName, call.input, cwd, call.toolCallId);
+    if (
+      refusal?.block &&
+      call.toolCallId &&
+      cwd &&
+      (call.toolName === "delegate" || call.toolName === "quick_review")
+    ) {
+      try {
+        pi.events?.emit?.("pi-daddy:review-refused-v1", {
+          version: 1,
+          cwd,
+          sessionId: ctx.sessionManager.getSessionId(),
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+        });
+      } catch {
+        /* A missing observer cannot waive a refusal. */
+      }
+    }
+    return refusal;
   });
   // A sign-off review call that ended before a review child was launched gives its claim back (2026-12-03).
   pi.on("tool_execution_end", (event) => {
@@ -471,7 +542,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     // A verify review that reported blockers is a signal for session harvesting (web-dashboard.ts).
     const details = entry?.type === "custom_message" ? (entry.details as { reason?: unknown } | undefined) : undefined;
     if (entry?.customType === FINAL_REVIEW_REQUIRED_MESSAGE && details?.reason === SIGNOFF_REASONS.blockers)
-      pi.events?.emit?.("pi-daddy:review-blocker:v1", { feedback: String(entry.content).slice(0, 400) });
+      pi.events?.emit?.("pi-daddy:review-blocker:v1", {});
     // Pi plain print emits only the last assistant message. Its CLI preserves a nonzero application exit status.
     if (
       ctx?.mode === "print" &&

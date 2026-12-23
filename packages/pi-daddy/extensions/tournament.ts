@@ -291,9 +291,24 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       const meter = usageMeter(pi, toolCallId);
       const registry = meter.registry(found, "quick-review");
       try {
+        // A review that is already admitted may carry verified open checks.
+        // This cannot request another review, authorize reads or change the budget.
+        let focus = "";
+        if (params.role === "review" && params.files?.length) {
+          const proposals: string[] = [];
+          pi.events?.emit?.("principal:verification-context:v1", {
+            version: 1,
+            ctx,
+            toolCallId,
+            reply: (text: unknown) => {
+              if (typeof text === "string" && text.length <= 2000) proposals.push(text);
+            },
+          });
+          if (proposals.length === 1 && params.question.length + proposals[0]!.length < 6000) focus = proposals[0]!;
+        }
         const res = await runInProcessReadOnly({
           role: params.role,
-          question: params.question,
+          question: params.question + focus,
           cwd: ctx.cwd,
           files: params.files,
           extraContext: params.extraContext,
@@ -308,6 +323,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             modelUsed: res.modelUsed,
             filesRead: res.filesRead,
             skippedFiles: res.skippedFiles,
+            ...(res.role === "review" ? { reviewedDigests: res.reviewedDigests, followUp: !!focus } : {}),
           },
           ...(meter.usage ? { usage: meter.usage } : {}),
         };

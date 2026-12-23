@@ -1,9 +1,8 @@
 /** Optional private owner evidence. Older runtimes and ledger readers need not know this file exists. */
 import { join } from "node:path";
-import { readBoundedTextSync } from "../kernel/bounded-read-sync.ts";
 import type { AutomaticRetryEligibility, OperationReference, OperationRequest } from "../kernel/dispatch-operation.ts";
 import type { OperationArtifactOwner } from "../kernel/operation-artifact.ts";
-import { artifactJson, publishArtifact } from "./operation-artifact-io.ts";
+import { artifactJson, readArtifactText, publishArtifact } from "./operation-artifact-io.ts";
 
 function eligible(proof: AutomaticRetryEligibility, request: OperationRequest, operation: OperationReference): boolean {
   const runtime = operation.runtime;
@@ -53,7 +52,7 @@ export function readAutomaticRetryEligibility(
 ): AutomaticRetryEligibility | undefined {
   try {
     const record = JSON.parse(
-      readBoundedTextSync(join(path, "automatic-retry.json"), { maxBytes: 4096, confinedRoot: path }).text,
+      readArtifactText(join(path, "automatic-retry.json"), { maxBytes: 4096, confinedRoot: path }).text,
     );
     if (
       record.version !== 1 ||

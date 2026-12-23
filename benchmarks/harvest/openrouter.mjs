@@ -12,7 +12,7 @@ import {
   scoreDecision,
   summarize,
 } from "./benchmark.mjs";
-import { hasHarvestSignal } from "../../packages/pi-daddy/src/products/session-harvest.ts";
+import { hasHarvestSignal } from "./historical-classifier.ts";
 
 const endpoint = "https://openrouter.ai/api/alpha/decisions";
 
