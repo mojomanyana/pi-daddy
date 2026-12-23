@@ -315,6 +315,7 @@ export async function readRuntimeExecutionSettlement(
   executionId: string,
   beforeLaunch?: PrelaunchOwner,
 ) {
+  if (process.platform !== "linux" || process.arch !== "x64") return "unknown" as const;
   const root = join(realpathSync(directory), "pi-daddy", "runtime-settlement");
   if (realpathSync(root) !== root) throw Error("runtime settlement root changed");
   const info = lstatSync(root);

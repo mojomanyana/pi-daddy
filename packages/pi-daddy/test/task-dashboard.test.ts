@@ -58,6 +58,29 @@ test("selected task observations are scoped, explicitly partial, replaced on tas
     currentTaskItem({ session: { observation: sources.snapshot() }, connected: true, now: new Date(now) } as never);
   assert.equal(selection()?.label, "Ticket");
   assert.match(selection()!.details.join(" "), /coverage is partial/);
+  const usage = (values: object) =>
+    currentTaskItem({
+      session: {
+        observation: sources.snapshot(),
+        taskDispatch: {
+          taskId: "ticket",
+          counts: {},
+          state: "open",
+          admitted: 2,
+          outstanding: 0,
+          limit: null,
+          usage: { requests: 2, wallMs: 1100, partial: 1, unpriced: 1, reportedTokens: 0, ...values },
+        },
+      },
+      connected: true,
+      now: new Date(now),
+    } as never)!.details.join(" ");
+  assert.match(usage({}), /tokens unknown.*Provider cost unknown/);
+  assert.doesNotMatch(usage({}), /0 reported tokens|0 fresh|undefined/);
+  assert.match(
+    usage({ reportedTokens: 19, unclassified: 19, providerUsd: 0.05, billedReports: 1 }),
+    /at least 19 reported tokens.*19 unsplit.*0.0500 across 1 of 2 requests/,
+  );
   assert.equal(current.publish({ ...update, sequence: 2, taskHistory: { ...record, secret: "extra" } }), false);
   assert.equal(selection()?.label, "Ticket");
   assert.equal(current.publish({ sequence: 2, items: [] }), true);

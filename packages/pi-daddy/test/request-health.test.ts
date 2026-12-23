@@ -72,7 +72,7 @@ test("a request's line counts its calls, cost, delegations and reviews from the 
   assert.deepEqual(health.flags, []);
   assert.equal(
     healthLine(health),
-    "2 model calls (+1 by Daddy) · 4.2 s · $0.0160 · 1 delegation · reviews: 1 verify review · signed off",
+    "2 model calls (+1 by Daddy) · tokens unknown · 4.2 s · $0.0160 · 1 delegation · reviews: 1 verify review · signed off",
   );
   assert.equal(healthFlagContent(health), undefined, "nothing off: nothing in the chat");
 });
@@ -105,7 +105,7 @@ test("what went wrong is flagged: a refusal loop, a plan sent on, reminders, err
   ]);
   assert.match(
     healthFlagContent(health)!,
-    /^Request health: 1 model call · 1 s · \$0\.0010 · reviews: 2 refused · BLOCKED\nCheck: the delivery settled BLOCKED/,
+    /^Request health: 1 model call · tokens unknown · 1 s · \$0\.0010 · reviews: 2 refused · BLOCKED\nCheck: the delivery settled BLOCKED/,
   );
 
   const one = requestHealth(
@@ -181,7 +181,10 @@ test("recording: the entry and the event always, the chat and stderr only when s
     calls.map((c) => c.kind),
     ["entry:" + REQUEST_HEALTH_ENTRY, "event:" + REQUEST_HEALTH_EVENT],
   );
-  assert.equal((calls[0]!.value as { line: string }).line, "1 model call · 0.5 s · $0.0010 · reviews: none");
+  assert.equal(
+    (calls[0]!.value as { line: string }).line,
+    "1 model call · tokens unknown · 0.5 s · $0.0010 · reviews: none",
+  );
   assert.deepEqual(written, []);
 
   calls.length = 0;
@@ -346,4 +349,18 @@ test("the verify reviews on the line are the ones the gate counted, read before 
   } finally {
     await closeSessionAutoMode(session);
   }
+});
+
+test("dashboard resume stops as soon as its bounded page is full", () => {
+  const older = {
+    get type() {
+      throw Error("old history read");
+    },
+  };
+  const record = (line: string) => ({ type: "custom", customType: REQUEST_HEALTH_ENTRY, data: { line, flags: [] } });
+  assert.deepEqual(
+    healthHistory([older, record("a"), assistant(), record("b")], 2).map((h) => h.line),
+    ["a", "b"],
+  );
+  assert.deepEqual(healthHistory([older], 0), []);
 });

@@ -292,10 +292,44 @@ export function currentTaskItem(options: DashboardScreenOptions): DashboardItem 
     : [];
   const policy = options.session?.taskDispatch;
   const controls = policy?.taskId === history.taskId && policy.counts ? policy : undefined;
+  const spend = controls?.usage;
+  const unknownTokens = spend?.partial && !spend.reportedTokens;
   const dispatch = controls
     ? [
         `Task dispatch · ${controls.state} · ${controls.outstanding} awaiting cleanup`,
         `${controls.admitted} total attempts · ${controls.limit === null ? "no shared cap" : "shared limit " + controls.limit}`,
+        ...(spend
+          ? [
+              `Task usage · ${spend.requests} settled · ` +
+                (unknownTokens
+                  ? "tokens unknown"
+                  : (spend.partial ? "at least " : "") + spend.reportedTokens + " reported tokens") +
+                ` · ${spend.partial} incomplete`,
+              ...(unknownTokens
+                ? []
+                : [
+                    spend.unclassified && spend.unclassified === spend.reportedTokens
+                      ? spend.unclassified + " unsplit"
+                      : `${spend.input} fresh · ${spend.cacheRead} cached · ${spend.cacheWrite} written · ${spend.output} output` +
+                        (spend.unclassified ? " · " + spend.unclassified + " unsplit" : ""),
+                  ]),
+              (spend.billedReports
+                ? "Provider reported $" +
+                  spend.providerUsd.toFixed(4) +
+                  " across " +
+                  spend.billedReports +
+                  " of " +
+                  spend.requests +
+                  " requests"
+                : "Provider cost unknown") +
+                (spend.unpriced ? " · " + spend.unpriced + " missing prices" : "") +
+                " · " +
+                Math.round(spend.wallMs / 1000) +
+                " s summed request time",
+            ]
+          : controls.usageUnavailable
+            ? ["Task usage unavailable"]
+            : []),
         ...Object.entries(controls.counts)
           .filter(([owner, c]) => owner === "pi-daddy" || c.admitted || c.limit !== null)
           .map(

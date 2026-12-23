@@ -13,8 +13,8 @@
  * stop saying the usage is already included.
  */
 import assert from "node:assert/strict";
-import { chmod, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import grantsExtension from "../extensions/grants.ts";
@@ -44,7 +44,7 @@ import { ENV_REPLAY_RETRY } from "../src/kernel/env-names.ts";
 import { renderDashboard } from "../src/products/dashboard-render.ts";
 import { renderEpisodeReport, reportEpisodes } from "../src/products/episode-report.ts";
 import { evidenceFromProvider, providerToolOutput } from "./execution-evidence-fixture.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 
@@ -282,10 +282,9 @@ test("a fan-out child that ran and then threw keeps its observed usage, also ins
 
 test("a child whose execution throws after it ran keeps its observed usage on the error", async () => {
   const dir = await tempDir("child-usage-throw-");
-  await writeFile(join(dir, "pi"), piFixtureScript(`__piFixture.usage = ${JSON.stringify(C1)}; console.log("ran");`));
-  await chmod(join(dir, "pi"), 0o755);
+  await installPiFixture(dir, `__piFixture.usage = ${JSON.stringify(C1)}; console.log("ran");`);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${dir}:${oldPath}`;
+  process.env.PATH = `${dir}${delimiter}${oldPath}`;
   try {
     const executionId = "exec:00000000-0000-4000-8000-0000000000d1";
     let caught: unknown;
@@ -640,8 +639,7 @@ type Tool = {
 /** The extension as Pi loads it, with `pi` on PATH replaced by an inert script. */
 async function harness(script: string, env: Record<string, string> = {}) {
   const dir = await tempDir("child-usage-wiring-");
-  await writeFile(join(dir, "pi"), piFixtureScript(script));
-  await chmod(join(dir, "pi"), 0o755);
+  await installPiFixture(dir, script);
   for (const key of [...KEYS, "PATH", "PI_CODING_AGENT_DIR", ENV_CHILD_IDLE_TIMEOUT])
     if (!saved.has(key)) saved.set(key, process.env[key]);
   for (const key of KEYS) delete process.env[key];
@@ -651,7 +649,7 @@ async function harness(script: string, env: Record<string, string> = {}) {
     [ENV_FANOUT]: "4",
     [ENV_LEDGER]: ledger,
     PI_CODING_AGENT_DIR: dir,
-    PATH: `${dir}:${process.env.PATH}`,
+    PATH: `${dir}${delimiter}${process.env.PATH}`,
     ...env,
   });
   const tools = new Map<string, Tool>(),

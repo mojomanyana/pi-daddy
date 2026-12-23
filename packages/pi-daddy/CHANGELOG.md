@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+The selected parent task shows reported tokens, cache use, provider charges and summed request time. Missing reports remain visible. Nested tools already included in a parent total count once. Recent request history stops after five valid rows.
+
+Windows now checks task limits and writer ownership using the same private folder protections as completed results. If a worker disappears without a receipt, the reservation stays open.
+
 Open Context use on either dashboard to compare repeated Bookie or Scout requests with identical visible replies. Only numeric totals are retained. Existing context settings and worker behavior stay in effect.
 
 ## 2.4.0 - 2026-12-23

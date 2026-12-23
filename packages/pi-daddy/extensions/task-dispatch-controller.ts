@@ -6,6 +6,7 @@ import {
   type DispatchOwner,
   isDispatchEdit,
 } from "../src/governance/task-dispatch.ts";
+import type { SettledUsage } from "../src/governance/task-usage.ts";
 import { claimTaskWriter } from "./task-worktree-writer.ts";
 import { agentDir } from "../src/kernel/project-paths.ts";
 import {
@@ -51,7 +52,7 @@ export function createTaskDispatchController(
     return previous;
   };
 
-  function select(purpose: "dispatch" | "replay" = "dispatch") {
+  function select(purpose: "dispatch" | "replay" | "usage" = "dispatch") {
     const host = current();
     if (!host) return;
     const response: { scope?: TaskScope; unavailable?: boolean } = {};
@@ -88,11 +89,11 @@ export function createTaskDispatchController(
       accepting = false;
     }
     if (response.unavailable || (!response.scope && lastBoundHost === host)) {
-      if (purpose === "replay") return;
+      if (purpose !== "dispatch") return;
       throw Error("Task scope is temporarily unavailable. Reopen its history before dispatch.");
     }
     if (!response.scope) return;
-    lastBoundHost = host;
+    if (purpose !== "usage") lastBoundHost = host;
     const chosen = response.scope;
     const assertCurrent = async () => {
       if (current() !== host) throw Error("Task session changed");
@@ -123,7 +124,52 @@ export function createTaskDispatchController(
     }
   }
 
+  // Count only a participating root. Missing, conflicting or private listeners opt out.
+  let closed = false;
+  function observing() {
+    if (
+      closed ||
+      process.env.PRINCIPAL_SESSION_PRIVATE ||
+      process.env.PRINCIPAL_DIRECTOR_OFF ||
+      process.env.PRINCIPAL_TODAY_OFF
+    )
+      return false;
+    let count = 0;
+    try {
+      bus?.emit?.("principal:observation-check:v1", {
+        allow() {
+          count++;
+        },
+      });
+    } catch {
+      return false;
+    }
+    return count === 1;
+  }
   const controller = {
+    captureUsage() {
+      if (!observing()) return;
+      const binding = select("usage");
+      if (!binding) return;
+      let used = false;
+      return async (health: SettledUsage) => {
+        if (used) return;
+        used = true;
+        if (!observing()) return;
+        await binding.assertCurrent();
+        const live = select("usage");
+        if (
+          !observing() ||
+          live?.host !== binding.host ||
+          live.store !== binding.store ||
+          live.scope.taskId !== binding.scope.taskId ||
+          live.scope.revision !== binding.scope.revision
+        )
+          return;
+        binding.store.usage.record(health);
+        lastDisplay = undefined;
+      };
+    },
     /** Capture the current inline scope without enrolling a new execution or spending an attempt. */
     captureDelivery(): { taskId?: string; assertMayContinue(): Promise<void> } {
       const host = current();
@@ -233,10 +279,10 @@ export function createTaskDispatchController(
         timer.unref();
         return {
           signal: controller.signal,
-          ...(native
+          ...(owner === "pi-daddy"
             ? {
                 beforeRuntimeBegin(runtime: RuntimeSettlement | undefined) {
-                  if (runtime !== native || runtime !== nativeOwner?.() || current() !== host)
+                  if (runtime !== native || runtime !== nativeOwner?.() || closed || current() !== host)
                     throw Error("Task reservation's native owner changed before executor entry");
                 },
               }
@@ -283,11 +329,22 @@ export function createTaskDispatchController(
         lastDisplay.revision === scope.revision &&
         Date.now() >= lastDisplay.checked &&
         Date.now() - lastDisplay.checked < 1000
-      )
-        return lastDisplay.view;
+      ) {
+        const cached = lastDisplay.view;
+        if (!cached.usage && !cached.usageUnavailable) return cached;
+        if (!observing()) return { ...cached, usage: undefined, usageUnavailable: undefined };
+      }
       await binding.assertCurrent();
       const checked = Date.now(),
         view = store.snapshot(scope.revision, scope.taskId);
+      if (!view.inherited && observing()) {
+        try {
+          const usage = store.usage.snapshot();
+          if (usage) view.usage = usage;
+        } catch {
+          view.usageUnavailable = true;
+        }
+      }
       view.observedAt = new Date(checked).toISOString();
       lastDisplay = {
         host,
@@ -410,6 +467,7 @@ export function createTaskDispatchController(
   });
   return Object.assign(controller, {
     close: () => {
+      closed = true;
       unsubscribe?.();
       stopReplay?.();
     },

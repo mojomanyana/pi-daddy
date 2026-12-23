@@ -48,6 +48,7 @@ export function registerRuntimeSnapshot(
       : undefined;
   const initiative = registerInitiativeRuntime(pi, session, currentOwner, true);
   const isRoot = () => session.depth === 0;
+  const filesOnly = process.platform === "win32" && process.arch === "x64";
   // Display observations need a bound Pi session even on hosts without a settlement journal.
   const currentObservation = () =>
     observationOwner?.lifecycle === session.reloadLifecycle &&
@@ -60,16 +61,19 @@ export function registerRuntimeSnapshot(
   const ensureBridges = () => {
     if (bridges) return bridges;
     initiative.start();
+    // Task limits constrain a live owner. They cannot issue a runtime attestation or an initiative grant.
+    const taskOwner = () =>
+      !ending && isRoot() ? (filesOnly ? currentArtifactOwner()?.owner : currentOwner()) : undefined;
     const taskDispatch = createTaskDispatchController(
       pi.events,
-      () => (isRoot() ? currentOwner() : undefined),
+      taskOwner,
       agentDir,
-      () => session.reloadLifecycle.runtimeSettlement,
+      filesOnly ? undefined : () => session.reloadLifecycle.runtimeSettlement,
     );
     session.taskDispatch = taskDispatch;
     session.bindTaskObservation = () => {
-      const owner = currentOwner();
-      if (!owner || session.depth !== 0) return;
+      const owner = taskOwner();
+      if (!owner) return;
       return bindTaskHistory(pi.events, "pi-daddy", {
         cwd: owner.cwd,
         sessionManager: { getSessionId: () => owner.sessionId },
@@ -341,7 +345,6 @@ export function registerRuntimeSnapshot(
         lifecycle.runtimeSnapshotGeneration = generation;
         if (!sessionId) throw Error("Missing Pi session identity");
         observationOwner = { sessionId, cwd: ctx.cwd, lifecycle };
-        const filesOnly = process.platform === "win32" && process.arch === "x64";
         if (filesOnly) {
           // Keep recovery, initiative dispatch and runtime attestations unavailable.
           problem = "runtime settlement requires Linux x64";

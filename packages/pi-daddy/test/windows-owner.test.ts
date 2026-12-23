@@ -30,6 +30,11 @@ test(
       const entries: any[] = [];
       const pi = {
         events: {
+          emit(name: string, req: any) {
+            if (name === "pi.task-history.v1.scope" && req.sessionId === owner.sessionId && req.cwd === root)
+              req.accept({ projectId: "project", taskId: "task", revision: 1, assertCurrent: async () => {} });
+            if (name === "principal:observation-check:v1") req.allow();
+          },
           on: (name: string, fn: any) => {
             calls.set(name, fn);
             return () => calls.delete(name);
@@ -41,6 +46,7 @@ test(
       const session = {
         autoMode: mode,
         ownerBound: true,
+        depth: 0,
         reloadLifecycle: { root: {} },
         executor: { kind: "process" },
         capacity: { reserved: 0 },
@@ -68,6 +74,24 @@ test(
         cwd: root,
         sessionManager: { getSessionId: () => owner.sessionId },
       } as never);
+      const task = session.taskDispatch!;
+      await task.captureUsage()!({
+        wallMs: 5,
+        reportedTokens: 11,
+        tokens: { input: 6, output: 3, cacheRead: 2, cacheWrite: 0, unclassified: 0 },
+        costUsd: 0,
+        costIncomplete: true,
+      });
+      const ticket = await task.capture()!("live", root);
+      ticket.beforeRuntimeBegin!(undefined);
+      assert.equal((await task.snapshot())?.outstanding, 1);
+      assert.equal((await task.snapshot())?.usage?.reportedTokens, 11);
+      session.depth = 1;
+      assert.throws(() => ticket.beforeRuntimeBegin!(undefined), /owner changed/);
+      assert.equal(task.captureUsage(), undefined);
+      session.depth = 0;
+      ticket.finish("settled");
+      assert.equal((await task.snapshot())?.outstanding, 0);
       const claim = await claimWithArtifact(
         session,
         request,

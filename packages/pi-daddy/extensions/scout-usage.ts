@@ -1,9 +1,11 @@
 /** Usage only. No prompts, source text, prices from worker-controlled payloads or permissions. */
+import { tokenCount, type TokenReport } from "./request-usage.ts";
+import { USAGE_CEILINGS } from "../src/executors/child-usage.ts";
 type Counters = { started?: number; measured?: number };
 type Receipt = {
   source?: string;
   calls?: Counters;
-  tokens?: { totalTokens?: number };
+  tokens?: TokenReport;
   unpricedCalls?: number;
 };
 type Detail = {
@@ -25,11 +27,32 @@ export interface ScoutUsage {
 
 const count = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
+export function mergeScout(
+  health: { scout?: ScoutUsage; costIncomplete: boolean; usageIncomplete?: true },
+  s: ScoutUsage,
+) {
+  const total = (health.scout ??= { calls: 0, tokens: 0, unmeasured: 0, partial: 0, stopped: 0 });
+  if (
+    !tokenCount(total.tokens + s.tokens) ||
+    !count(total.calls + s.calls) ||
+    total.calls + s.calls > USAGE_CEILINGS.executions
+  ) {
+    health.costIncomplete = true;
+    health.usageIncomplete = true;
+    return;
+  }
+  total.calls += s.calls;
+  total.tokens += s.tokens;
+  total.unmeasured += s.unmeasured;
+  total.partial += s.partial;
+  total.stopped += s.stopped;
+}
+
 /** The host receipt and worker result describe the same provider responses. Never add both. */
 export function countScout(
   health: { scout?: ScoutUsage; costIncomplete: boolean },
   details: unknown,
-  toolTokens: unknown,
+  toolUsage: TokenReport | undefined,
   priced: boolean,
 ) {
   const d = details as Detail | undefined;
@@ -42,17 +65,21 @@ export function countScout(
     !count(calls) ||
     !count(measured) ||
     measured > calls ||
-    !count(tokens)
+    calls > USAGE_CEILINGS.executions ||
+    !tokenCount(tokens) ||
+    (measured === 0 && tokens > 0)
   ) {
     if (receipt || d?.mode === "direct-urls") health.costIncomplete = true;
-    return count(toolTokens) ? toolTokens : 0;
+    return toolUsage;
   }
-  const stats = (health.scout ??= { calls: 0, tokens: 0, unmeasured: 0, partial: 0, stopped: 0 });
   if (calls > 0 && (!priced || receipt.unpricedCalls !== 0)) health.costIncomplete = true;
-  stats.calls += calls;
-  stats.tokens += tokens;
-  stats.unmeasured += calls - measured;
-  if (d?.researchStatus === "incomplete") stats.partial++;
-  if (d?.stopped && ["tokens", "calls", "searches"].includes(d.stopped)) stats.stopped++;
-  return tokens;
+  mergeScout(health, {
+    calls,
+    tokens,
+    unmeasured: calls - measured,
+    partial: d?.researchStatus === "incomplete" ? 1 : 0,
+    stopped: d?.stopped && ["tokens", "calls", "searches"].includes(d.stopped) ? 1 : 0,
+  });
+  if (toolUsage?.totalTokens === tokens) return toolUsage;
+  return receipt.tokens;
 }

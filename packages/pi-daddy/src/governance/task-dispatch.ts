@@ -1,8 +1,9 @@
 /** Owner journal for parent Pi dispatch. A history replay never launches or cancels a child. */
 import { join } from "node:path";
 import { realpathSync } from "node:fs";
-import { readBoundedTextSync } from "../kernel/bounded-read-sync.ts";
-import { artifactHash, privateArtifactDirectory, publishArtifact } from "./operation-artifact-io.ts";
+import { TaskUsage, type TaskTotals } from "./task-usage.ts";
+import { TaskJournal } from "./task-journal.ts";
+import { artifactHash } from "./operation-artifact-io.ts";
 
 export const dispatchOwners = ["pi-daddy", "scout", "harness", "jev"] as const;
 export type DispatchOwner = (typeof dispatchOwners)[number];
@@ -21,6 +22,8 @@ export interface DispatchView {
   /** Only the selected root may change controls shared by its declared child tasks. */
   inherited?: true;
   observedAt?: string;
+  usage?: TaskTotals;
+  usageUnavailable?: true;
   revision: number;
   state: "open" | "pausing" | "paused" | "cancelling" | "cancelled";
   counts: Record<DispatchOwner, DispatchCounts>;
@@ -71,18 +74,17 @@ type Control =
   | { action: "settle"; taskId?: string; owner: DispatchOwner; executionId: string; cleanup: "settled" | "not-started" }
   | { action: "pause" | "cancel" | "resume" }
   | { action: "budget"; owner: DispatchOwner | "task"; limit: number | null };
-const errno = (e: unknown, code: string) => (e as NodeJS.ErrnoException)?.code === code;
 const validText = (v: unknown, max: number): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
 export const validTaskLimit = (v: unknown): v is number | null =>
   v === null || (typeof v === "number" && Number.isSafeInteger(v) && v >= 0);
 
-export class TaskDispatch {
-  readonly projectId: string;
-  readonly taskId: string;
-  private readonly root: string;
+export class TaskDispatch extends TaskJournal<Control> {
   private readonly exclusive: boolean;
-  private revision = 0;
+  private usageJournal?: TaskUsage;
+  get usage() {
+    return (this.usageJournal ??= new TaskUsage(this.root, this.projectId, this.taskId));
+  }
   private policyRevision = 0;
   private previousPolicy?: { revision: number; event: Control };
   private taskLimit: number | null = null;
@@ -94,16 +96,18 @@ export class TaskDispatch {
   private readonly pending = new Map<string, Attempt>();
 
   constructor(directory: string, projectId: string, taskId: string, exclusiveWriter = false) {
-    this.exclusive = exclusiveWriter;
     if (!validText(projectId, 512) || !validText(taskId, 160)) throw Error("Invalid task identity");
-    this.projectId = projectId;
-    this.taskId = taskId;
-    this.root = join(
-      realpathSync(directory),
-      "pi-daddy",
-      exclusiveWriter ? "task-writers" : "task-dispatch",
-      artifactHash(JSON.stringify([projectId, taskId])),
+    super(
+      join(
+        realpathSync(directory),
+        "pi-daddy",
+        exclusiveWriter ? "task-writers" : "task-dispatch",
+        artifactHash(JSON.stringify([projectId, taskId])),
+      ),
+      projectId,
+      taskId,
     );
+    this.exclusive = exclusiveWriter;
   }
 
   snapshot(selectionRevision: number, selectedTaskId = this.taskId): DispatchView {
@@ -210,49 +214,6 @@ export class TaskDispatch {
     return [...this.pending.values()];
   }
 
-  private recordAt(seq: number): { at: string; event: Control } | undefined {
-    let text: string;
-    try {
-      text = readBoundedTextSync(join(this.root, seq + ".json"), { maxBytes: 16_384, confinedRoot: this.root }).text;
-    } catch (error) {
-      if (errno(error, "ENOENT")) return;
-      throw error;
-    }
-    const record = JSON.parse(text);
-    if (
-      record?.version !== 1 ||
-      record.seq !== seq ||
-      record.taskId !== this.taskId ||
-      record.projectId !== this.projectId ||
-      typeof record.at !== "string" ||
-      !Number.isFinite(Date.parse(record.at)) ||
-      new Date(record.at).toISOString() !== record.at ||
-      !record.event
-    )
-      throw Error("Task dispatch history is unavailable or incompatible");
-    return { at: record.at, event: record.event as Control };
-  }
-
-  private readable(): boolean {
-    try {
-      privateArtifactDirectory(this.root);
-      return true;
-    } catch (error) {
-      if (errno(error, "ENOENT") && this.revision === 0) return false;
-      throw error;
-    }
-  }
-
-  private catchUp() {
-    if (!this.readable()) return;
-    for (;;) {
-      const event = this.recordAt(this.revision + 1)?.event;
-      if (!event) return;
-      this.apply(event);
-      this.revision++;
-    }
-  }
-
   /** Return bounded, metadata-only observations of the journal. There is no dispatch path in replay. */
   page(after: number, limit: number, selectedTaskId = this.taskId) {
     if (
@@ -344,7 +305,7 @@ export class TaskDispatch {
     return { after, next, more: present && Boolean(this.recordAt(next + 1)), events, provenance };
   }
 
-  private apply(event: Control) {
+  protected apply(event: Control) {
     switch (event?.action) {
       case "admit": {
         const a = event.attempt;
@@ -394,34 +355,6 @@ export class TaskDispatch {
     if (["budget", "pause", "cancel", "resume"].includes(event?.action)) {
       this.previousPolicy = { revision: this.policyRevision, event };
       this.policyRevision = this.revision + 1;
-    }
-  }
-
-  private append(event: Control, admit: () => void | boolean) {
-    privateArtifactDirectory(this.root, true);
-    for (;;) {
-      this.catchUp();
-      if (admit() === false) return;
-      const seq = this.revision + 1;
-      const entry = {
-        version: 1,
-        seq,
-        projectId: this.projectId,
-        taskId: this.taskId,
-        at: new Date().toISOString(),
-        event,
-      };
-      const data = JSON.stringify(entry) + "\n";
-      if (Buffer.byteLength(data) > 16_384) throw Error("Task dispatch record exceeds its size bound");
-      try {
-        publishArtifact(this.root, seq + ".json", data, false);
-      } catch (error) {
-        if (errno(error, "EEXIST")) continue;
-        throw error;
-      }
-      this.apply(event);
-      this.revision = seq;
-      return;
     }
   }
 }

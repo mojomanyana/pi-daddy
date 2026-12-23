@@ -220,6 +220,11 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+2026-12-23. Meter a settled parent once under its current Bookie budget root. Resolve scope
+at request start and check it again at settlement. Only counters belong in the separate task
+usage records. Keep partial measurements explicit. A Windows file owner can enforce live
+task limits but cannot infer that a lost worker never launched or authorize a historical retry.
+
 2026-12-23. Count visible Bookie and Scout repeats separately from ordinary operations. Identical
 requests can have different outcomes. Keep their bodies intact, compare bounded arguments only
 inside the current projection and retain only numbers. Withheld and malformed results supply no
