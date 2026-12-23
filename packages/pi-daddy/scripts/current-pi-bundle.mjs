@@ -131,10 +131,29 @@ assert.deepEqual(await replay(), content);
 await bookieHooks.get("session_start")();
 assert.match((await replay())[0].text, /reference-only/);
 
-const { resolveHarnessCliCommand } = await import(pathToFileURL(join(daddy, "dist/products/session-harvest.js")).href);
-const harness = resolveHarnessCliCommand({ PATH: "", PI_CODING_AGENT_DIR: profile });
-assert.ok(harness, "The installed Daddy must discover Harness with no global CLI");
-execFileSync(harness.cmd, [...harness.argsPrefix, "--help"], { stdio: "pipe" });
+// Exercise the production Harness entry point in the installed package with no global CLI.
+const oldPath = process.env.PATH;
+try {
+  process.env.PATH = "";
+  const { harness, saveHarvestedEval } = await import(pathToFileURL(join(daddy, "dist/products/session-harvest.js")).href);
+  const engine = harness();
+  const signal = { thrashDetected: false, reviewBlocker: true, userSteered: false, toolFailedAndEdited: false };
+  const sample = saveHarvestedEval(signal);
+  assert.equal(sample.saved, true);
+  assert.equal(sample.reused, false);
+  assert.equal(sample.path, join(profile, "pi-daddy", "harvested-evals", "synthetic-v1", sample.scenarioId, "tests", "specification.yaml"));
+  assert.equal(sample.via, "skill-harness");
+  const spec = engine.parseSpec(readFileSync(sample.path, "utf8"), sample.path);
+  assert.deepEqual(spec.scenarios.map((scenario) => scenario.id), [sample.scenarioId]);
+  assert.equal(saveHarvestedEval(signal).reused, true);
+  // Check the separately installed CLI as well, without relying on a global executable.
+  const root = join(modules, "skill-harness");
+  const entry = json(join(root, "package.json")).bin["skill-harness"];
+  execFileSync(process.execPath, [join(root, entry), "--help"], { stdio: "pipe" });
+} finally {
+  if (oldPath === undefined) delete process.env.PATH;
+  else process.env.PATH = oldPath;
+}
 // Restore older bytes without changing Pi's managed source. A no-op update cannot pass.
 const previous = "1.1.2";
 delete process.env.PI_OFFLINE;

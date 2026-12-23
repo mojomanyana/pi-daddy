@@ -220,6 +220,10 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+2026-12-23. Scout owns the research budget and advertises effective values. The dashboard only
+edits these settings when Scout reports all three values. Reset removes one override. Budget
+changes belong to the next investigation. Keep approval and delegation controls independent.
+
 2026-12-23. Worker context reuse and ordinary review focus require separate explicit opt-ins with parent
 Auto context. Preserve full verification. Reserve pinned inspection for a single isolated read-only delegate.
 Refuse a grouped request that would lose this restriction before claiming any child operation IDs.

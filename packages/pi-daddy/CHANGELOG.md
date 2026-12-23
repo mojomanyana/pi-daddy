@@ -1,5 +1,9 @@
 # Changelog — pi-daddy
 
+## 2.4.0 - 2026-12-23
+
+Set Scout's per-investigation search, model call and token allowances from the terminal and web settings. Reset one value independently. These controls require a version of Scout that reports its effective limits.
+
 ## 2.3.0 - 2026-12-23
 
 Open `/dashboard open` or the terminal panel's **2 Tasks** tab for per-worker usage, first-call input and read counts. Observations stay separate from accounting so nested work appears once. After an update, new worker runs supply these figures.

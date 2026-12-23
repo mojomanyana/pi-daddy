@@ -5,6 +5,28 @@ import {
   saveEcosystemConfig,
 } from "../src/kernel/ecosystem-config.ts";
 
+interface ScoutLimits {
+  searches: number;
+  calls: number;
+  tokens: number;
+}
+const limitFields = {
+  scoutMaxSearches: "maxSearches",
+  scoutMaxCalls: "maxCalls",
+  scoutMaxTokens: "maxTokens",
+} as const;
+
+function activeScoutLimits(events: ExtensionAPI["events"]): ScoutLimits | undefined {
+  let limits: ScoutLimits | undefined;
+  events.emit("scout:research-limits:v1", {
+    report(values: ScoutLimits) {
+      if (values && [values.searches, values.calls, values.tokens].every((n) => Number.isSafeInteger(n) && n >= 0))
+        limits = { searches: values.searches, calls: values.calls, tokens: values.tokens };
+    },
+  });
+  return limits;
+}
+
 export const researchLevels = ["auto", "off", "minimal", "low", "medium", "high", "xhigh", "max"];
 export const depthLevels = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 export const tournamentTimeouts = [60, 120, 180, 300, 600] as const;
@@ -29,7 +51,7 @@ export function connectedEcosystemPreferences(
       bookieSyncReady = true;
     },
   });
-  const result = ecosystemPreferences(ctx, input, scoutReady, bookieSyncReady);
+  const result = ecosystemPreferences(ctx, input, scoutReady, bookieSyncReady, activeScoutLimits(events));
   if (result.values && memory) result.values.workspaceMemory = memory.active();
   if (input.action === "save" && input.key === "workspaceMemory") memory?.setEnabled(input.value === true);
   if (input.action === "save" && input.key === "maxDepth" && typeof input.value === "number")
@@ -44,12 +66,22 @@ export function ecosystemPreferences(
   input: Record<string, unknown>,
   scoutReady: boolean,
   bookieSyncReady = false,
+  limits?: ScoutLimits,
 ) {
   const cfg = readEcosystemConfig() ?? {};
+  // Validate budget edits here. A bad allowance must never reset delegation or context controls.
+  for (const name of Object.values(limitFields)) {
+    const limit = cfg.scout?.[name];
+    if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0))
+      throw Error("Expected a nonnegative whole number for scout." + name + " in ecosystem.json.");
+  }
   const models = [...new Set(ctx.modelRegistry.getAvailable().map((m) => m.provider + "/" + m.id))].sort();
   const values: Record<string, string | boolean | number> = {
     scoutModel: cfg.scout?.model ?? (process.env.PI_SCOUT_MODEL?.trim() || "session"),
     scoutThinking: cfg.scout?.thinking ?? (process.env.PI_SCOUT_THINKING?.trim() || "auto"),
+    scoutMaxSearches: limits?.searches ?? "Unavailable",
+    scoutMaxCalls: limits?.calls ?? "Unavailable",
+    scoutMaxTokens: limits?.tokens ?? "Unavailable",
     directUrls: cfg.scout?.directUrls ?? process.env.PI_SCOUT_DIRECT_URLS === "1",
     maxDepth: cfg.delegation?.maxDepth ?? 4,
     inheritContextFiles: cfg.delegation?.inheritContextFiles !== false,
@@ -69,6 +101,7 @@ export function ecosystemPreferences(
       tournamentTimeouts: [...tournamentTimeouts],
       values,
       scoutReady,
+      scoutLimitsReady: Boolean(limits),
       bookieSyncReady,
       current: ctx.model ? ctx.model.provider + "/" + ctx.model.id : "Select a model with /model",
     };
@@ -76,7 +109,17 @@ export function ecosystemPreferences(
   const { key, value } = input;
   if (key === "autoSyncReviews" && !bookieSyncReady)
     throw Error("Load the Bookie review sync update to change automatic capture.");
-  if (key === "scoutModel" || key === "scoutThinking") {
+  if (typeof key === "string" && Object.hasOwn(limitFields, key)) {
+    if (!limits) throw Error("Load Scout with research limit settings before editing these limits.");
+    const field = limitFields[key as keyof typeof limitFields];
+    if (value === "reset") {
+      if (cfg.scout) delete cfg.scout[field];
+    } else {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+        throw Error("Enter a nonnegative whole number for scout." + field + ".");
+      cfg.scout = { ...cfg.scout, [field]: value };
+    }
+  } else if (key === "scoutModel" || key === "scoutThinking") {
     if (!scoutReady) throw Error("Load the Scout settings update before changing research models.");
     const choices = key === "scoutModel" ? ["session", ...models] : researchLevels;
     if (typeof value !== "string" || !choices.includes(value))

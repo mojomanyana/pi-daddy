@@ -43,6 +43,17 @@ export const preferenceFields = [
     "Tournament candidate timeout (sec)",
     "Per-candidate wall-clock timeout in seconds before preserving completed patches and retrying missing candidates.",
   ],
+  [
+    "scoutMaxSearches",
+    "Scout searches",
+    "Search attempts per investigation, including failed starts. Zero pauses research.",
+  ],
+  ["scoutMaxCalls", "Scout model calls", "Model requests per investigation. Zero pauses research."],
+  [
+    "scoutMaxTokens",
+    "Scout tokens",
+    "Tokens per investigation, including cache reads and writes. Higher limits may use more quota. Zero pauses research.",
+  ],
 ] as const;
 export interface PreferenceCatalog {
   models: string[];
@@ -51,6 +62,7 @@ export interface PreferenceCatalog {
   tournamentTimeouts?: number[];
   current: string;
   scoutReady: boolean;
+  scoutLimitsReady?: boolean;
   bookieSyncReady?: boolean;
   values: Record<string, string | boolean | number>;
 }
@@ -73,6 +85,39 @@ async function loadPreferences() {
       const label = document.createElement('label'), caption = document.createElement('small');
       label.textContent = title; caption.textContent = help;
       const sel = document.createElement('select'), saved = c.values[key];
+      if (key.startsWith('scoutMax')) {
+        const input = document.createElement('input'), save = document.createElement('button'), reset = document.createElement('button');
+        input.type = 'text'; input.inputMode = 'numeric'; input.value = String(saved);
+        input.setAttribute('aria-label', title);
+        save.type = reset.type = 'button';
+        save.textContent = 'Save'; reset.textContent = 'Reset';
+        reset.setAttribute('aria-label', 'Reset ' + title);
+        save.setAttribute('aria-label', 'Save ' + title);
+        const available = c.scoutLimitsReady === true;
+        const busy = pending => { input.disabled = save.disabled = reset.disabled = !available || pending; };
+        busy(false);
+        caption.textContent = available ? help + ' Changes apply to the next investigation. Reset uses the environment or default.' : 'Load Scout with research limit settings to edit this value.';
+        const write = async clear => {
+          const raw = input.value.trim();
+          if (!clear && (!/^(0|[1-9][0-9]*)$/.test(raw) || !Number.isSafeInteger(Number(raw)))) {
+            status.textContent = 'Enter a nonnegative whole number for ' + title + '.';
+            input.focus(); return;
+          }
+          busy(true);
+          try {
+            const r = await post('/api/preferences', {action:'save',key,value:clear ? 'reset' : Number(raw)});
+            if (!r.ok) throw Error(r.data.error || 'Save failed.');
+            status.textContent = title + (clear ? ' reset.' : ' saved.') + ' Applies to the next investigation.';
+            if (clear) await loadPreferences();
+          } catch(e) { status.textContent = e.message; }
+          finally { busy(false); }
+        };
+        save.onclick = () => write(false); reset.onclick = () => write(true);
+        input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); void write(false); } };
+        const group = document.createElement('div');
+        label.append(input,caption); group.append(label,save,reset); fields.append(group);
+        continue;
+      }
       const options = key === 'scoutModel'
         ? ['session', ...c.models]
         : key === 'scoutThinking'

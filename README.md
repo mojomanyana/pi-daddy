@@ -9,9 +9,15 @@ Start the coding agent with your usual Pi model. Open `/dashboard settings` in P
 
 | Key | What it changes |
 | --- | --- |
-| **p** | Scout research model and thinking, Bookie workspace memory and review capture, dashboard startup |
+| **p** | Scout model, thinking and research limits, Bookie workspace memory and review capture, dashboard startup |
 | **e** | FAST, WORK and STRONG chat model tiers |
 | **c** | Harvest mode, synthetic classifier tests and optional routing comparison |
+
+### Scout limits
+
+Open `/dashboard settings` for the web controls. For the terminal panel, use `/dashboard split`, press **5** for Settings, then **p** for preferences. With compatible Scout installed, choose the searches, model calls or tokens per investigation. Enter a whole number to save it. Zero in any field disables new research. In the terminal, enter `reset` to clear a saved value. On the web, use **Reset**. These changes apply to the next investigation.
+
+Scout supplies the effective limits. Its defaults are 8 searches, 24 calls and 240,000 tokens, including cached tokens. Higher limits can use more of your model quota. Each profile saves its own `scout.maxSearches`, `scout.maxCalls` and `scout.maxTokens` in `ecosystem.json`. Reset uses the corresponding `PI_SCOUT_MAX_*` value when set, then the default. These controls leave model context size and provider quotas unchanged. When setting `PI_CODING_AGENT_DIR`, use an absolute directory path.
 
 New profiles created with plain `setup` follow the active Pi model. Choose **Follow Pi** to keep using the model you logged into, including after a model switch. A separately pinned research model requires the matching Scout update. Settings lists connected chat models, including local models exposed through Pi. Use `/login` to add credentials and `/model` to select the coding agent. If a saved tier is unavailable at interactive startup, Pi offers one repair for the affected tiers. If a pinned Scout model is unavailable before dispatch, you can pick a replacement for that request.
 
