@@ -2,6 +2,7 @@ import {
   beginReviewedRequest,
   forgetReviewedRequest,
   settleReviewedRequest,
+  settleTaskReview,
   signoffReviewsRun,
   type VerifyRule,
 } from "./final-review.ts";
@@ -539,7 +540,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     const decision =
-      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? (await settleTaskReview(session, event));
     const entry = decision?.entries?.at(-1);
     // A verify review that reported blockers is a signal for session harvesting (web-dashboard.ts).
     const details = entry?.type === "custom_message" ? (entry.details as { reason?: unknown } | undefined) : undefined;

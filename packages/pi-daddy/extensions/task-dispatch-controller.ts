@@ -147,6 +147,17 @@ export function createTaskDispatchController(
     return count === 1;
   }
   const controller = {
+    // No settlement, reservation, dashboard cache or token history in this preview.
+    async reviewBlock() {
+      try {
+        const binding = select();
+        if (!binding) return;
+        await binding.assertCurrent();
+        return binding.store.reviewBlock(binding.scope.taskId === binding.store.taskId);
+      } catch {
+        return "The task allowance could not be confirmed. Reopen the selected task before requesting review.";
+      }
+    },
     captureUsage() {
       if (!observing()) return;
       const binding = select("usage");

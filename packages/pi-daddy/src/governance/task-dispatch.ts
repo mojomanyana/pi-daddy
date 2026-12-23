@@ -88,6 +88,8 @@ function validBudget(owner: unknown, limit: unknown) {
   );
 }
 
+const stopped = "Task dispatch is stopped. Inspect task controls before resuming.";
+
 export class TaskDispatch extends TaskJournal<Control> {
   private readonly exclusive: boolean;
   private usageJournal?: TaskUsage;
@@ -181,11 +183,7 @@ export class TaskDispatch extends TaskJournal<Control> {
 
   assertOpen() {
     this.catchUp();
-    this.requireOpen();
-  }
-
-  private requireOpen() {
-    if (this.mode !== "open") throw Error("Task dispatch is stopped. Inspect task controls before resuming.");
+    if (this.mode !== "open") throw Error(stopped);
   }
 
   assertAvailable(owner: DispatchOwner, finalReview = false) {
@@ -193,19 +191,29 @@ export class TaskDispatch extends TaskJournal<Control> {
     this.checkSlot(owner, finalReview);
   }
 
+  reviewBlock(parent: boolean) {
+    this.catchUp();
+    return this.block("pi-daddy", parent);
+  }
+
   private checkSlot(owner: DispatchOwner, finalReview: boolean) {
-    this.requireOpen();
+    const reason = this.block(owner, finalReview);
+    if (reason) throw Error(reason);
+  }
+
+  private block(owner: DispatchOwner, finalReview: boolean) {
+    if (this.mode !== "open") return stopped;
     if (this.taskLimit !== null && this.admitted.size >= this.taskLimit)
-      throw Error("This task's shared attempt allowance is exhausted.");
+      return "This task's shared attempt allowance is exhausted. Review the parent task budget before resuming.";
     const bucket = this.counts[owner];
     if (bucket.limit !== null && bucket.admitted >= bucket.limit)
-      throw Error(owner + " task attempt allowance is exhausted.");
+      return owner + " task attempt allowance is exhausted. Review the owner limit before resuming.";
     if (
       this.reviewReserved &&
       !(owner === "pi-daddy" && finalReview) &&
       (this.taskLimit === this.admitted.size + 1 || (owner === "pi-daddy" && bucket.limit === bucket.admitted + 1))
     )
-      throw Error("One attempt is reserved for final review of the parent task. Check task controls.");
+      return "One attempt is reserved for final review of the parent task. Check task controls.";
   }
 
   admit(attempt: Attempt, liveReview?: () => boolean) {

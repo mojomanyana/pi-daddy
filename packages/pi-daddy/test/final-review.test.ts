@@ -23,6 +23,7 @@ import {
   noteReviewRequest,
   releaseSignoffClaim,
   settleReviewedRequest,
+  settleTaskReview,
   signoffPassed,
   startIndependentReview,
 } from "../extensions/final-review.ts";
@@ -64,6 +65,7 @@ test("a parent review slot requires a current, unlaunched sign-off claim with re
     () => directory,
   );
   t.after(() => controller.close());
+  session.taskDispatch = controller;
   const command = taskControlRequest(
     { taskDispatch: await controller.snapshot(), observation: { ...host, generation: "g" } } as never,
     "task budget with-review 1",
@@ -73,7 +75,7 @@ test("a parent review slot requires a current, unlaunched sign-off claim with re
   beginReviewedRequest(session, cwd);
   await writeFile(join(cwd, "app"), "changed");
   noteReviewRequest(session, "review-perf", cwd);
-  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review");
+  assert.equal(typeOf(await settleTaskReview(session, boundary)), "pi-daddy-final-review");
   const assignment = (id: string) => finalReviewAssignment(session, "review", cwd, id)!;
   const admit = controller.capture()!;
   await assert.rejects(admit.assertAvailable(), /reserved/);
@@ -101,11 +103,53 @@ test("a parent review slot requires a current, unlaunched sign-off claim with re
   assert.ok(!valid());
   running.finish(await nativeOutcome(cwd, ["app"]));
   approved.finish("settled");
-  assert.equal(typeOf(settleReviewedRequest(session, boundary)), "pi-daddy-final-review-passed");
+  assert.equal(typeOf(await settleTaskReview(session, boundary)), "pi-daddy-final-review-passed");
+  await writeFile(join(cwd, "app"), "later change");
+  const held = await settleTaskReview(session, boundary);
+  assert.equal(typeOf(held), "pi-daddy-final-review-blocked");
+  assert.equal(held?.continue, false);
+  assert.match(JSON.stringify(held?.entries), /shared attempt allowance is exhausted/);
+  assert.match(JSON.stringify(held?.entries), /changed after the last independent review/);
   const settled = (await controller.snapshot())!;
   assert.equal(settled.admitted, 1);
   assert.equal(settled.outstanding, 0);
   assert.equal(settled.reviewReserved, undefined);
+});
+
+test("a known limit blocks the first sign-off prompt without granting a claim or hiding it after release", async () => {
+  const cwd = await checkout(),
+    session = owner();
+  let calls = 0,
+    reason: string | undefined = "Task dispatch is stopped. Inspect task controls before resuming.";
+  session.taskDispatch = {
+    reviewBlock: async () => {
+      calls++;
+      return reason;
+    },
+  } as NonNullable<GrantsSession["taskDispatch"]>;
+  beginReviewedRequest(session, cwd);
+  assert.equal(await settleTaskReview(session, boundary), undefined);
+  assert.equal(calls, 0);
+  await writeFile(join(cwd, "app"), "changed");
+  noteReviewRequest(session, "review", cwd);
+  const stopped = await settleTaskReview(session, boundary);
+  assert.equal(typeOf(stopped), "pi-daddy-final-review-blocked");
+  assert.equal(stopped?.continue, false);
+  assert.equal(finalReviewHold(session, cwd), undefined);
+  assert.ok(!signoffPassed(session));
+  reason = undefined;
+  const retry = await settleTaskReview(session, boundary);
+  assert.equal(typeOf(retry), "pi-daddy-final-review");
+  assert.equal(retry?.continue, true);
+  assert.equal(finalReviewHold(session, cwd), "open");
+  session.taskDispatch.reviewBlock = async () => {
+    forgetReviewedRequest(session);
+    return undefined;
+  };
+  const changed = await settleTaskReview(session, boundary);
+  assert.equal(typeOf(changed), "pi-daddy-final-review-blocked");
+  assert.equal(changed?.continue, false);
+  assert.ok(!JSON.stringify(changed).includes(cwd));
 });
 
 test("only a fully observed dedicated reviewer binds a pass, and later edits or a sibling's outcome revoke it", async () => {

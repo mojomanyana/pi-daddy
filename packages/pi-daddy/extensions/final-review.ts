@@ -544,17 +544,45 @@ export function signoffProbeRound(probes: string): string {
   );
 }
 
-export function settleReviewedRequest(
-  session: GrantsSession,
-  event: AgentBeforeSettleEvent,
-  terminalBlocker?: string,
-): AgentBeforeSettleEventResult | undefined {
+function pendingReview(session: GrantsSession, event: AgentBeforeSettleEvent) {
   const request = requests.get(session);
   if (!request || event.continue) return;
   armByDelivery(session, request, event);
-  if (!request.applicable) return;
-  // A review of an untouched checkout is that request's answer, not a sign-off obligation.
-  if (deliveredNothing(request)) return;
+  if (request.applicable && !deliveredNothing(request)) return request;
+}
+
+export function settleReviewedRequest(session: GrantsSession, event: AgentBeforeSettleEvent, terminalBlocker?: string) {
+  const request = pendingReview(session, event);
+  if (request) return decision(request, event, terminalBlocker);
+}
+
+/** Avoid another model turn for an unavailable review. Actual admission still checks the live policy. */
+export async function settleTaskReview(session: GrantsSession, event: AgentBeforeSettleEvent) {
+  const request = pendingReview(session, event);
+  if (!request) return;
+  const hold = event.outcome === "completed" ? await session.taskDispatch?.reviewBlock() : undefined;
+  if (requests.get(session) !== request)
+    return {
+      continue: false,
+      entries: [
+        ...(event.entries ?? []),
+        {
+          type: "custom_message" as const,
+          customType: FINAL_REVIEW_BLOCKED_MESSAGE,
+          display: true,
+          content: "BLOCKED - The review request changed while checking the task allowance. Check the current task.",
+        },
+      ],
+    };
+  return decision(request, event, undefined, hold);
+}
+
+function decision(
+  request: ReviewedRequest,
+  event: AgentBeforeSettleEvent,
+  terminalBlocker?: string,
+  reviewBlock?: string,
+): AgentBeforeSettleEventResult {
   const entries = event.entries ?? [];
   const candidate = reviewCandidateIdentity(request.cwd);
   const receipt = request.receipt;
@@ -579,6 +607,8 @@ export function settleReviewedRequest(
       ],
     };
   }
+  // A finished verdict needs no new admission, even at the cap.
+  if (!terminalBlocker && reviewBlock) terminalBlocker = reviewBlock;
   const limit = signoffLimit(request);
   const spent = request.signoffs >= limit || request.signoffCalls >= limit;
   // Sign-off review calls that launched nothing closed the hold: the request settles naming what the last was told.

@@ -71,6 +71,8 @@ test("a shared allowance protects one parent review across owners, restarts and 
   assert.throws(() => store.admit(attempt, () => false), /reserved/);
   assert.throws(() => store.admit(attempt), /reserved/);
   assert.equal(reopen().snapshot(3, "child").reviewReserved, true);
+  assert.match(reopen().reviewBlock(false)!, /reserved/);
+  assert.equal(reopen().reviewBlock(true), undefined);
   assert.throws(() => store.change("budget", 1, revision, "with-review"), /one shared/);
   assert.throws(() => store.change("budget", 0, revision, "pi-daddy"), /one shared/);
   reopen().admit(attempt, () => true);
@@ -212,7 +214,9 @@ test("a conflicting Bookie scope declines background replay and still blocks new
   replay();
   assert.equal(reads, 0);
   await assert.rejects(controller.captureInline()!(), /scope is temporarily unavailable/);
+  assert.match((await controller.reviewBlock())!, /could not be confirmed/);
   conflict = false;
+  assert.equal(await controller.reviewBlock(), undefined);
   replay();
   assert.equal(reads, 1);
 });
@@ -325,6 +329,7 @@ test("optional task broker distinguishes absent, revoked, stale and admitted sco
 
   revoked = true;
   await assert.rejects(readPage(), /revoked/);
+  assert.match((await controller.reviewBlock())!, /could not be confirmed/);
   await assert.rejects(bind()({ operationId: "next" }), /unavailable/);
   await assert.rejects(
     controller.change(action.edit, () => {}),
