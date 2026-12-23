@@ -98,6 +98,8 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
     assert.match(client, /Test with a synthetic turn/);
     assert.match(client, /id="ecosystem-activity"/);
     assert.match(client, /id="context-use"/);
+    assert.match(client, /id="worker-use"/);
+    assert.match(client, /getElementById\('worker-use'\).textContent/);
     assert.match(client, /getElementById\('context-use'\).textContent/);
     new Function(client.match(/<script>([\s\S]*?)<\/script>/)![1]!);
     assert.deepEqual(steered, [{ message: "Focus on edge cases", deliverAs: "steer" }]);
@@ -129,6 +131,15 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
     assert.match(
       renderTerminalPanel({ ...s, contextUse: ["Repeat reads 2/3 · other repeats 0"] }, "ok", 80, 1),
       /Repeat reads 2\/3/,
+    );
+    assert.match(
+      renderTerminalPanel(
+        { ...s, workerUse: ["#1 review · fresh 42 · cached 502 · out 51", "3 reads (2 repeats)"] },
+        "ok",
+        80,
+        2,
+      ),
+      /Worker usage[\s\S]*fresh 42[\s\S]*3 reads/,
     );
     assert.match(renderTerminalPanel(s, "ok", 80, 2), /delegate_tournament/);
     assert.match(renderTerminalPanel(s, "ok", 80, 3), /Bookie memory/);

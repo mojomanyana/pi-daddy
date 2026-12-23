@@ -4,9 +4,10 @@
  * Linux x64 uses the hardened static-musl C subreaper in `owned-worker.ts`. On Darwin & Win32,
  * this runner enforces the exact same `--tools` allowlist, streams stdout/stderr to ChildFinalCapture,
  * resolves Windows npm `.cmd` shims (`pi.cmd` -> Node CLI script), and enforces wall/idle timeouts
- * with process-group cleanup (`process.kill(-pid)` on macOS, `child.kill` on Windows).
+ * with process-group cleanup on macOS and a verified, per-worker job on Windows.
  */
 import { spawn } from "node:child_process";
+import { runWindowsJob } from "./windows-job.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -47,7 +48,8 @@ function resolvePortableExecutable(
 export async function runPortableChild(request: OwnedChildRunRequest): Promise<OwnedChildRunResult> {
   const env = request.env ?? process.env;
   const resolved = resolvePortableExecutable(request.command, request.args, env);
-  const posixGroup = process.platform !== "win32";
+  if (process.platform === "win32") return runWindowsJob(request, resolved);
+  const posixGroup = true;
   const maxBytes = request.maxOutputBytes ?? 2 * 1024 * 1024;
   return new Promise((resolveDone) => {
     let settled = false;

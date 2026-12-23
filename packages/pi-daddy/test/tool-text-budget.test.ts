@@ -47,16 +47,39 @@ test("Daddy's tool text stays under its measured ceilings", async () => {
   }
 });
 
-test("the per-item copies keep every delegate field and point at delegate for the explanations", async () => {
+test("the per-item copies keep every shared delegate field and point at delegate for the explanations", async () => {
   // Breaks if a field is dropped from childShape, or if a description stops saying where the fields are explained.
   // `delegate` is active whenever `delegate_all` is (setDelegationActive), so that is where they live.
   const { tools } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
   const single = Object.keys((tools.get("delegate")!.parameters as any).properties).sort();
   const child = (tools.get("delegate_all")!.parameters as any).properties.children.items;
-  assert.deepEqual(Object.keys(child.properties).sort(), single);
+  const inspection = (tools.get("delegate")!.parameters as any).properties.inspection;
+  assert.equal(inspection.minItems, 1);
+  assert.equal(inspection.maxItems, 4);
+  assert.equal("inspection" in child.properties, false);
+  assert.deepEqual(
+    Object.keys(child.properties).sort(),
+    single.filter((key) => key !== "inspection"),
+  );
   assert.deepEqual(child.properties.context.properties.mode.enum, ["none", "files", "pruned", "summary", "fork"]);
   assert.match(described(tools.get("delegate_all")), /`delegate`'s fields, explained there/);
   assert.match((tools.get("delegate")!.parameters as any).properties.context.properties.mode.description, /fork/);
+});
+
+test("a grouped delegation cannot silently drop a pinned inspection restriction", async () => {
+  // Breaks if delegate_all admits a batch with a single-only scope and drops it in planning.
+  const { tools, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
+  await assert.rejects(
+    tools
+      .get("delegate_all")!
+      .execute("top", { children: [{ task: "inspect" }], inspection: [] }, undefined, undefined, ctx),
+    /Pinned inspection requires a single delegate call/,
+  );
+  const children = [{ task: "inspect", inspection: ["a".repeat(64) + ":" + "b".repeat(64)] }];
+  await assert.rejects(
+    tools.get("delegate_all")!.execute("pinned", { children }, undefined, undefined, ctx),
+    /Pinned inspection requires a single delegate call/,
+  );
 });
 
 test("Pi's own validator still refuses an unknown enum value and accepts a listed one", async () => {

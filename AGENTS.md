@@ -220,6 +220,22 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+2026-12-23. Worker context reuse and ordinary review focus require separate explicit opt-ins with parent
+Auto context. Preserve full verification. Reserve pinned inspection for a single isolated read-only delegate.
+Refuse a grouped request that would lose this restriction before claiming any child operation IDs.
+
+2026-12-23. Live Harvest accepts boolean signals only. Require a trusted interactive root session and a
+live observation grant. Only invented exercises validated by Skill Harness may be proposed. Keep historical
+classifier benchmarks out of the shipped runtime. Classifier testing and routing experiments are separate.
+
+**2026-12-17 — Delegated context and worker usage.** Extend the owning session's policy to governed leaves and
+children that can delegate. The most recent user turn delimits reuse in a fork. Keep the original read evidence
+for sign-off. Only ordinary reviews receive focused exploration guidance. Always allow wider investigation.
+Report one execution's own tokens, calls and read counts for each worker, using bounded role categories and
+numeric observations from the active child turn. Settlement, recorded ledger usage, permission decisions and
+verification must never depend on the availability of these observations. The owning request records its rows
+with health, with no new transcript retention. A retry has its own row and reusing a completed operation has none.
+
 **2026-12-17 — Context use (2.2.0).** The owning request may shorten repeated plain results in the
 provider view after ordinary context filters. Rebuild matches from the visible history on each call.
 Preserve tool execution, recorded results and interleaved system updates. A repeat needs identical
@@ -1542,6 +1558,8 @@ Run tournament and cross-candidate verification through the native subreaper on 
 2026-11-28. Within one `delegate_all` call, siblings that need a writer reservation for the same working copy wait for their turn before seeking approvals and admission. The existing workspace lease and task reservation still decide admission after the wait. Read-only siblings and separate working copies can proceed concurrently.
 
 2026-11-27 (revised). Trusted interactive root sessions default to Daddy Auto on. At startup managed Bookie memory requires both startup choices. An actual Auto transition sets the current Bookie choice in the same direction. A Bookie edit affects Bookie alone. Preserve explicit launch overrides, independent review-capture settings and session ownership across reload.
+
+2026-12-23. The classifier choice below no longer determines live Harvest. It applies only to separate model experiments.
 
 2026-11-26. Automatic setup queries the installed Pi for provider status, available chat models and thinking levels. The fast-tier harvest classifier uses the model's lowest supported thinking effort. Explicit model selections retain their provenance in the ecosystem settings.
 

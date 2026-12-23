@@ -8,6 +8,9 @@
  * already carries `--session` (native-session retention), that file is the probe; otherwise a private temporary
  * file is allocated for the run and removed afterwards.
  */
+import { createHash } from "node:crypto";
+import type { CapturedSessionBranch } from "../governance/native-session.ts";
+import { WORKER_ENTRY, workerNote, type WorkerNote } from "./worker-metrics.ts";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
 import { BoundedReadCleanupError, readBoundedBytes } from "../kernel/bounded-read.ts";
@@ -23,7 +26,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { inspectBranch, type InspectionResult } from "./inspection-results.ts";
 export interface ChildUsageObservation {
+  inspection?: InspectionResult;
+  worker?: WorkerNote;
   /** The child's own model calls: what the ledger records. Never what its delegation results reported. */
   usage?: ChildUsageTotals;
   /** What the child's own delegation results reported: its descendants, already in its session total. */
@@ -49,7 +55,7 @@ export interface ActivitySession {
   /** A marker that changes whenever pi appended to the file; `undefined` until the file exists. */
   probe(): Promise<string | undefined>;
   /** Aggregate only the current child turn's usage; no transcript content leaves this reader. */
-  usage(): Promise<ChildUsageObservation>;
+  usage(inspection?: readonly string[], captured?: Readonly<CapturedSessionBranch>): Promise<ChildUsageObservation>;
   /** Remove the temporary file, if this run allocated one. Never removes a retention target. */
   dispose(): Promise<void>;
 }
@@ -85,7 +91,8 @@ export async function activitySessionFor(planArgs: string[], executionId: string
       args: planArgs,
       path: dir,
       probe: probeDirectory(dir),
-      usage: () => readChildUsage(exactSessionFile(dir, planArgs[planArgs.indexOf("--session-id") + 1])),
+      usage: (inspection, captured) =>
+        readChildUsage(exactSessionFile(dir, planArgs[planArgs.indexOf("--session-id") + 1]), inspection, captured),
       dispose: async () => undefined,
     };
   }
@@ -104,7 +111,7 @@ export async function activitySessionFor(planArgs: string[], executionId: string
       args: planArgs,
       path,
       probe: probeFor(path),
-      usage: () => readChildUsage(path),
+      usage: (inspection, captured) => readChildUsage(path, inspection, captured),
       dispose: async () => undefined,
     };
   }
@@ -120,7 +127,7 @@ export async function activitySessionFor(planArgs: string[], executionId: string
     args,
     path,
     probe: probeFor(path),
-    usage: () => readChildUsage(path),
+    usage: (inspection, captured) => readChildUsage(path, inspection, captured),
     dispose: () => rm(directory, { recursive: true, force: true }).catch(() => undefined),
   };
 }
@@ -190,7 +197,11 @@ function activeUsageBranch(source: string) {
   return SessionManager.inMemory(header.cwd, undefined, entries as FileEntry[]).getBranch();
 }
 
-async function readChildUsage(path: string | Promise<string | undefined>): Promise<ChildUsageObservation> {
+async function readChildUsage(
+  path: string | Promise<string | undefined>,
+  inspection?: readonly string[],
+  captured?: Readonly<CapturedSessionBranch>,
+): Promise<ChildUsageObservation> {
   const resolved = await path;
   if (!resolved) return { unavailable: "session-missing" };
   const totals = emptyUsage();
@@ -201,6 +212,7 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
   let resolvedModel: ChildUsageObservation["resolvedModel"];
   let effectiveThinkingLevel: string | undefined;
   let compactionCount = 0;
+  let worker: WorkerNote | undefined;
   let delegated: ObservedChildUsage | undefined;
   // This turn's delegation calls still without a result, by id: a child stopped while it waited on its own child.
   const unanswered = new Map<string, number>();
@@ -212,6 +224,13 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
       return { unavailable: "code" in read && read.code === "ENOENT" ? "session-missing" : "session-invalid" };
     const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(read.bytes);
     const branch = activeUsageBranch(source);
+    // A later file, even one with the same valid receipts, cannot qualify a different final.
+    const inspected =
+      inspection &&
+      captured?.path === resolved &&
+      captured.sha256 === createHash("sha256").update(read.bytes).digest("hex")
+        ? inspectBranch(inspection)
+        : undefined;
     const userIndex = branch.findLastIndex((entry) => entry.type === "message" && entry.message.role === "user");
     for (const [index, entry] of branch.entries()) {
       if (entry.type === "model_change") {
@@ -227,10 +246,15 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
       }
       // Current-turn accounting excludes both inherited prior turns and abandoned branch work.
       if (userIndex < 0 || index <= userIndex) continue;
+      if (entry.type === "custom" && entry.customType === WORKER_ENTRY) {
+        worker = workerNote(entry.data);
+        continue;
+      }
       if (entry.type === "compaction") compactionCount += 1;
       let usage: Record<string, unknown> | undefined;
       if (entry.type === "message") {
         const message = object(entry.message)!;
+        inspected?.observe(message);
         if (message.role !== "assistant" && message.role !== "toolResult") continue;
         if (message.role === "assistant" && typeof message.provider === "string" && typeof message.model === "string")
           resolvedModel = { provider: message.provider, modelId: message.model };
@@ -298,6 +322,8 @@ async function readChildUsage(path: string | Promise<string | undefined>): Promi
       [...unanswered.values()].reduce((sum, waiting) => sum + waiting, 0),
     );
     const metadata = {
+      ...(inspected ? { inspection: inspected.result() } : {}),
+      ...(worker ? { worker } : {}),
       ...(resolvedModel ? { resolvedModel } : {}),
       ...(effectiveThinkingLevel ? { effectiveThinkingLevel } : {}),
       compactionCount,

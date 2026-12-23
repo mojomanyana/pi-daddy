@@ -74,6 +74,7 @@ export interface WebDashboardState {
   readonly classifier?: { model: string; threshold: number; mode: string; shadow: boolean };
   readonly harvest?: WebDashboardHarvestInfo;
   readonly contextUse?: readonly string[];
+  readonly workerUse?: readonly string[];
   readonly requestHealth?: readonly WebDashboardHealthLine[];
   /** pi-daddy's switchable features and who decided them: the environment, the saved settings, or the default. */
   readonly features?: {
@@ -184,6 +185,9 @@ function renderHtml(token: string): string {
     <h2>Context use</h2><div id="context-use" class="row" style="white-space:pre-line">Waiting for a request.</div>
   </div>
   <div class="card">
+    <h2>Worker usage</h2><div id="worker-use" class="row" style="white-space:pre-line">No workers in this request.</div>
+  </div>
+  <div class="card">
     <h2>Request health</h2><div id="request-health" class="row">-</div>
   </div>
   <div class="card">
@@ -195,7 +199,7 @@ function renderHtml(token: string): string {
     <div class="bar">
       <button class="primary" onclick="sendSteer('steer')">Steer Now</button>
       <button onclick="sendSteer('followUp')">Queue Follow-up</button>
-      <button onclick="harvestEval()">Harvest Eval</button>
+      <button onclick="harvestEval()">Save exercise</button>
       <span id="steer-msg" class="msg"></span>
     </div>
   </div>
@@ -215,7 +219,7 @@ function renderHtml(token: string): string {
     </div>
     <div class="card">
       <h2>Runtime Configuration</h2>
-      <p>Thinking applies to the coding agent. FAST, WORK and STRONG are chat model tiers. The harvest decision model is selected below.</p>
+      <p>Thinking applies to the coding agent. FAST, WORK and STRONG are chat model tiers. Harvest uses only synthetic exercises.</p>
       <div class="row">Model: <strong id="model">-</strong> · <span id="platform">-</span></div>
       <div class="bar">
         <span>Thinking:</span>
@@ -297,6 +301,7 @@ function render(s) {
     el.oninput = () => { el.dataset.edited = 'true'; };
   }
   const esc = v => String(v || '').replace(/</g, '&lt;');
+  document.getElementById('worker-use').textContent = (s.workerUse || []).join('\\n') || 'No workers in this request.';
   document.getElementById('context-use').textContent = (s.contextUse || []).join('\\n') || 'Waiting for a request.';
   const health = (s.requestHealth || []).slice().reverse();
   document.getElementById('request-health').innerHTML = health.length
@@ -338,7 +343,7 @@ async function sendSteer(deliverAs) {
 }
 async function harvestEval() {
   const r = await post('/api/harvest', { reason: 'web-panel' });
-  document.getElementById('steer-msg').textContent = r.ok ? ('Harvested: ' + (r.data.scenarioId || 'saved')) : (r.data.error || 'Failed');
+  document.getElementById('steer-msg').textContent = r.ok ? ('Exercise saved: ' + (r.data.scenarioId || 'saved')) : (r.data.error || 'Failed');
 }
 async function applyMode(mode) {
   const r = await post('/api/work-mode', { mode, emphases: [], scope: 'session' });

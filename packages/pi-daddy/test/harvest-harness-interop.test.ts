@@ -1,193 +1,84 @@
-/** Cross-package Daddy -> real Harness harvest interop test (runs when sibling skill-harness checkout is built). */
+/** Real Skill Harness parser, writer and linter in a disposable installation. */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { after, test } from "node:test";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, linkSync, unlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { test, type TestContext } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import {
-  classifyHarvestCandidate,
-  saveHarvestedEval,
-  type TurnHarvestSignals,
-} from "../src/products/session-harvest.ts";
-
-const repoParent = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-const harnessCliEntry =
-  process.env.PI_DADDY_HARNESS_CLI || join(repoParent, "skill-harness", "packages", "cli", "dist", "cli.js");
-const harnessCoreEntry =
-  process.env.PI_DADDY_HARNESS_CORE || join(repoParent, "skill-harness", "packages", "core", "dist", "index.js");
-const hasRealHarness = existsSync(harnessCliEntry) && existsSync(harnessCoreEntry);
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { cleanupTempDirs, tempDir } from "./tmp.ts";
+import { exerciseFor, saveHarvestedEval, harness, type TurnHarvestSignals } from "../src/products/session-harvest.ts";
+after(cleanupTempDirs);
+const sibling = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../skill-harness");
+const core = join(sibling, "packages/core");
+const hasBuild = existsSync(join(core, "dist/index.js"));
 
 test(
-  "P1/P2 cross-package: real Harness entry point handles repeated -- prompts, TOKEN= redaction, 48-char IDs, and paths with spaces",
-  { skip: !hasRealHarness && "sibling skill-harness build not present on isolated single-repo runner" },
-  async (t: TestContext) => {
-    const root = mkdtempSync(join(tmpdir(), "pi-daddy-harness-interop-"));
-    const agent = join(root, "agent dir");
-    const repo = join(root, "repo dir");
-    const outSpaces = join(root, "harvested evals dir");
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-
-    const harnessCore = (await import(pathToFileURL(harnessCoreEntry).href)) as {
-      loadSpec: (path: string) => {
-        scenarios: Array<{ id: string; turns: string[]; checklist: string[] }>;
+  "real Harness only receives invented exercises and deduplicates across unrelated tasks",
+  { skip: !hasBuild && "requires a built sibling skill-harness checkout" },
+  async (t) => {
+    const root = await tempDir("harvest with spaces ");
+    const prior = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    t.after(() => {
+      if (prior === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = prior;
+    });
+    const modules = join(root, "npm", "node_modules");
+    const local = join(modules, "@skill-harness", "core");
+    mkdirSync(local, { recursive: true });
+    for (const part of ["dist", "package.json"]) cpSync(join(core, part), join(local, part), { recursive: true });
+    for (const dep of ["js-yaml", "argparse"]) {
+      cpSync(join(sibling, "node_modules", dep), join(modules, dep), { recursive: true });
+    }
+    const engine = harness();
+    const token = randomUUID();
+    const ids = new Set<string>();
+    for (const field of ["thrashDetected", "reviewBlocker", "userSteered", "toolFailedAndEdited"] as const) {
+      const signals: TurnHarvestSignals = {
+        thrashDetected: false,
+        reviewBlocker: false,
+        userSteered: false,
+        toolFailedAndEdited: false,
+        [field]: true,
       };
-    };
-
-    const maxId = "m".repeat(48);
-    const dashPrompt = "--strict-mode fix retry queue ordering";
-    const env: NodeJS.ProcessEnv = { ...process.env, PI_CODING_AGENT_DIR: agent };
-
-    const quotedSecret = "synthetic-review-value";
-    const escapedHead = "synthetic-escaped-head";
-    const escapedTail = "synthetic-escaped-tail";
-    const escapedJson = `{"token":"${quotedSecret}","password":"${escapedHead}\\"${escapedTail}"}`;
-    const turn1: TurnHarvestSignals = {
-      prompt: `${dashPrompt} with ${escapedJson}`,
-      thrashDetected: true,
-      escalated: false,
-      reviewBlockers: 0,
-      userSteered: false,
-      toolFailedAndEdited: true,
-      failureSummary: `First turn retry defect ${escapedJson}`,
-      editedFiles: ["src/queue.ts"],
-      verifyCommands: [`TOKEN=synthetic-interop-secret-4242 npm test -- queue '${escapedJson}'`],
-    };
-    const turn2: TurnHarvestSignals = {
-      prompt: dashPrompt,
-      thrashDetected: false,
-      escalated: true,
-      reviewBlockers: 1,
-      userSteered: false,
-      toolFailedAndEdited: true,
-      failureSummary: "Second turn backoff defect",
-      editedFiles: ["src/backoff.ts"],
-      verifyCommands: ["vitest run backoff.test.ts"],
-    };
-
-    // Verify stubbed classifier request redacts quoted JSON credential
-    let classifierSeen = "";
-    const fastModel = { provider: "google", id: "gemini-3.5-flash-lite" };
-    const classified = await classifyHarvestCandidate({
-      signals: turn1,
-      fallbackModel: fastModel,
-      env,
-      registry: {
-        find: () => fastModel,
-        hasConfiguredAuth: () => true,
-        streamSimple: (_m, ctx) => {
-          classifierSeen = ctx.messages[0].content[0].text;
-          return {
-            result: async () => ({
-              stopReason: "stop",
-              content: [
-                {
-                  type: "text",
-                  text: JSON.stringify({
-                    harvest: true,
-                    category: "thrash",
-                    confidence: 0.9,
-                    scenarioId: maxId,
-                    reason: `Queue bug ${escapedJson}`,
-                  }),
-                },
-              ],
-            }),
-          };
-        },
-      },
-    });
-    assert.equal(classified.harvest, true);
-    for (const secret of [quotedSecret, escapedHead, escapedTail]) {
-      assert.ok(!classifierSeen.includes(secret), `${secret} must be absent from classifier request`);
-      assert.ok(!classified.reason.includes(secret), `${secret} must be absent from classifier reason`);
+      const ex = exerciseFor(signals)!;
+      const input = {
+        ...signals,
+        prompt: "--secret " + token,
+        failureSummary: token,
+        editedFiles: [token],
+        verifyCommands: [token],
+        cwd: root,
+      };
+      const receipt = saveHarvestedEval(input);
+      assert.equal(receipt.reused, false);
+      assert.equal(receipt.scenarioId, ex.id);
+      ids.add(ex.id);
+      const scenario = dirname(dirname(receipt.path));
+      const spec = readFileSync(receipt.path, "utf8");
+      const description = readFileSync(join(scenario, "SKILL.md"), "utf8");
+      for (const needle of [token, root, process.cwd(), "--secret"]) {
+        assert.ok(!(spec + description).includes(needle));
+      }
+      const parsed = engine.parseSpec(spec, receipt.path).scenarios;
+      assert.equal(parsed.length, 1);
+      assert.deepEqual(parsed[0].turns, [ex.prompt]);
+      assert.equal(parsed[0].critical, true);
+      assert.ok(parsed[0].checklist.some((row: string) => row.includes(ex.note)));
+      assert.equal(engine.lintSkill(scenario).filter((e: { severity: string }) => e.severity !== "info").length, 0);
+      const again = saveHarvestedEval(signals);
+      assert.equal(again.path, receipt.path);
+      assert.equal(again.reused, true);
+      assert.equal(readFileSync(receipt.path, "utf8"), spec);
+      const alias = join(root, "copy");
+      linkSync(receipt.path, alias);
+      assert.throws(() => saveHarvestedEval(signals), /Unexpected test file/);
+      unlinkSync(alias);
+      writeFileSync(receipt.path, "scenarios: []\n");
+      assert.throws(() => saveHarvestedEval(signals));
+      assert.equal(readFileSync(receipt.path, "utf8"), "scenarios: []\n");
     }
-
-    // 1) Real Harness CLI handoff (plus direct raw JSON stdout check with unredacted escaped-quote input)
-    const r1 = saveHarvestedEval({
-      cwd: repo,
-      scenarioId: maxId,
-      signals: turn1,
-      reason: `Queue ordering bug ${escapedJson}`,
-      env,
-      outDirOverride: outSpaces,
-      cliCommand: process.execPath,
-      cliArgsPrefix: [harnessCliEntry],
-    });
-    const r2 = saveHarvestedEval({
-      cwd: repo,
-      scenarioId: maxId,
-      signals: turn2,
-      reason: "Backoff clamp bug",
-      env,
-      outDirOverride: outSpaces,
-      cliCommand: process.execPath,
-      cliArgsPrefix: [harnessCliEntry],
-    });
-
-    const rawCli = spawnSync(
-      process.execPath,
-      [harnessCliEntry, "harvest", "--turn-json", "-", "--out", outSpaces, "--unique", "--json"],
-      {
-        input: JSON.stringify({
-          scenarioId: "raw-escaped-json-check",
-          prompt: `Fix escaped password ${escapedJson}`,
-          verifyCommands: [`npm test -- '${escapedJson}'`],
-        }),
-        encoding: "utf8",
-        shell: false,
-        env,
-      },
-    );
-    assert.equal(rawCli.status, 0, rawCli.stderr);
-    const rawCliParsed = JSON.parse(rawCli.stdout.trim()) as { specPath: string };
-    assert.ok(existsSync(rawCliParsed.specPath));
-
-    // 2) Built-in writer spec check for the same escaped-quote JSON secret
-    const b1 = saveHarvestedEval({
-      cwd: repo,
-      scenarioId: maxId,
-      signals: turn1,
-      reason: `Queue ordering bug ${escapedJson}`,
-      env,
-      outDirOverride: outSpaces,
-      preferCli: false,
-    });
-
-    assert.equal(r1.saved, true);
-    assert.equal(r2.saved, true);
-    assert.equal(b1.saved, true);
-    assert.equal(r1.via, "skill-harness-cli");
-    assert.equal(r2.via, "skill-harness-cli");
-    assert.equal(b1.via, "builtin");
-    assert.ok(r1.path && r2.path && b1.path && new Set([r1.path, r2.path, b1.path]).size === 3);
-    assert.ok(r1.path.includes("harvested evals dir"));
-    for (const secret of ["synthetic-interop-secret-4242", quotedSecret, escapedHead, escapedTail]) {
-      assert.ok(!JSON.stringify(r1).includes(secret), `Daddy->Harness result must not contain ${secret}`);
-      assert.ok(!rawCli.stdout.includes(secret), `Harness raw JSON stdout must not contain ${secret}`);
-      assert.ok(!readFileSync(r1.path, "utf8").includes(secret), `Harness CLI YAML must not contain ${secret}`);
-      assert.ok(
-        !readFileSync(rawCliParsed.specPath, "utf8").includes(secret),
-        `Direct Harness CLI YAML must not contain ${secret}`,
-      );
-      assert.ok(!readFileSync(b1.path, "utf8").includes(secret), `Built-in YAML must not contain ${secret}`);
-    }
-
-    const spec1 = harnessCore.loadSpec(r1.path);
-    const spec2 = harnessCore.loadSpec(r2.path);
-    const specB1 = harnessCore.loadSpec(b1.path);
-    assert.equal(spec1.scenarios[0].id, maxId);
-    assert.ok(spec1.scenarios[0].turns[0].startsWith(dashPrompt));
-    assert.ok(!spec1.scenarios[0].turns[0].includes(quotedSecret));
-    assert.ok(spec1.scenarios[0].checklist.join("\n").includes("npm test -- queue"));
-    assert.ok(!spec1.scenarios[0].checklist.join("\n").includes("backoff.test.ts"));
-    assert.ok(!specB1.scenarios[0].turns[0].includes(quotedSecret));
-    assert.ok(!specB1.scenarios[0].checklist.join("\n").includes(quotedSecret));
-
-    assert.equal(spec2.scenarios[0].id, maxId);
-    assert.equal(spec2.scenarios[0].turns[0], dashPrompt);
-    assert.ok(spec2.scenarios[0].checklist.join("\n").includes("vitest run backoff.test.ts"));
-    assert.ok(!spec2.scenarios[0].checklist.join("\n").includes("queue"));
+    assert.equal(ids.size, 4);
+    assert.deepEqual(readdirSync(join(root, "pi-daddy", "harvested-evals", "synthetic-v1")).sort(), [...ids].sort());
   },
 );

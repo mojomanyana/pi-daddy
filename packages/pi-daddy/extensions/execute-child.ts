@@ -1,3 +1,4 @@
+import { observeWorker } from "./worker-usage.ts";
 import { childExecutionLimits } from "./dashboard-settings.ts";
 import { CHILD_MCP_UNDELIVERED_EXIT } from "../src/kernel/mcp-delivery.ts";
 import { realpath } from "node:fs/promises";
@@ -28,6 +29,7 @@ import { resolvedModelOf, type ResolvedDefinitionRuntime } from "./definition-ru
 import { openParentTools, type ParentToolHost, type ParentToolSession } from "./parent-tool-host.ts";
 import { observedChildUsage, withObservedUsage, type ObservedChildUsage } from "../src/executors/child-usage.ts";
 export interface DelegationOutcome {
+  inspection?: import("../src/executors/inspection-results.ts").InspectionResult;
   operation?: import("../src/kernel/dispatch-operation.ts").OperationReference & { reused: boolean };
   cwd?: string;
   workspaceId?: string | null;
@@ -138,6 +140,7 @@ export interface ChildProgressUpdate {
  * blaming "ledger" (R-99). The failure is reported alongside the outcome instead of replacing it.
  */
 export interface ChildExecutionInput {
+  inspection?: readonly string[];
   beforeRuntimeBegin?: (
     runtime: import("../src/governance/runtime-settlement.ts").RuntimeSettlement | undefined,
   ) => void;
@@ -257,6 +260,7 @@ async function executePreparedChild(
 ): Promise<DelegationOutcome> {
   const { session, plan, childId, executionId, parentExecutionId, preparedWorkspace, signal, onProgress } = input;
   const ledgerPath = session.ledgerPath;
+  const observe = observeWorker(session, input.agent, Boolean(input.inspection));
   let executorEntered = false;
   const teardownFailures: string[] = [];
   const controlFailures: string[] = [];
@@ -330,11 +334,17 @@ async function executePreparedChild(
       }
   }
 
-  async function observeUsage(): Promise<import("../src/executors/activity-session.ts").ChildUsageObservation> {
+  async function observeUsage(
+    captured?: ReturnType<typeof capturedFinalSession>,
+    started = true,
+  ): Promise<import("../src/executors/activity-session.ts").ChildUsageObservation> {
     try {
-      return await activitySession.usage();
+      const usage = await activitySession.usage(input.inspection, captured);
+      if (started) observe(usage);
+      return usage;
     } catch (error) {
       if (error instanceof BoundedReadCleanupError) onReadCleanup(error);
+      if (started) observe({ unavailable: "session-invalid" });
       teardownFailures.push(`usage observation unavailable: ${String(error)}`);
       return { unavailable: "session-invalid" };
     }
@@ -477,7 +487,10 @@ async function executePreparedChild(
         },
         command: "pi",
         args,
-        env: mergeChildEnv(process.env, parentTools ? { ...plan.env, ...parentTools.env } : plan.env),
+        env: {
+          ...mergeChildEnv(process.env, parentTools ? { ...plan.env, ...parentTools.env } : plan.env),
+          ...(input.inspection ? { PI_DADDY_INSPECTION_V1: JSON.stringify(input.inspection) } : {}),
+        },
         cwd,
         signal: executionSignal,
         // SIGTERM gets only grace that fits INSIDE the recorded deadline. The independent hard timer
@@ -524,7 +537,7 @@ async function executePreparedChild(
         truncated: output.truncated,
         failed: childFailed,
       });
-      const usageObservation = await observeUsage();
+      const usageObservation = await observeUsage(capturedBranch, cleanup?.state !== "not-started");
 
       releaseReason = output.timedOut ? "timeout" : output.aborted ? "cancelled" : childFailed ? "failed" : "completed";
       if (activityStarted)
@@ -655,8 +668,12 @@ async function executePreparedChild(
         return withTeardownNotes(failed);
       }
 
+      // Preserve physical process settlement, but refuse to report an unverified task as done.
+      const incomplete = input.inspection !== undefined && !usageObservation.inspection?.complete;
       const succeeded: DelegationOutcome = {
-        ok: true,
+        ...(usageObservation.inspection ? { inspection: usageObservation.inspection } : {}),
+        ok: !incomplete,
+        ...(incomplete ? { control: "failed" as const, reason: "incomplete inspection, no verified coverage" } : {}),
         observedUsage: observedChildUsage(usageObservation),
         work: "succeeded",
         ...(final ? { final } : {}),

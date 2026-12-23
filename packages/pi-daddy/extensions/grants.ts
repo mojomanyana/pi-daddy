@@ -1,5 +1,6 @@
 import { registerProjectMemoryOwner } from "./project-memory-owner.ts";
 import { mcpIsRelevant, mcpPinSummary } from "./child-mcp-host.ts";
+import { registerWorkerContext } from "./worker-context.ts";
 import { registerWorkMode } from "./work-mode.ts";
 import { registerCommandLimit } from "./command-limit.ts";
 import { registerModelSilence } from "./model-silence.ts";
@@ -106,6 +107,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   registerDashboardSettings(pi, session);
   // Before work mode: its settle hooks see each stop first, and its record is written before the health line.
   const beginWorkMode = registerWorkMode(pi, session);
+  if (session.depth > 0 || session.ownExecutionId) registerWorkerContext(pi, session);
   // After work mode: its before_agent_start begins the request's contract, which the ledger may fill.
   registerQuality(pi, session);
   const projectMemory = registerProjectMemoryOwner(pi, session);

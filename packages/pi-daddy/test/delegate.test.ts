@@ -190,6 +190,27 @@ const definition = (over: Partial<SkillDefinition> = {}): SkillDefinition => ({
   ...over,
 });
 
+test("ordinary review guidance cannot modify the task, command permissions or sign-off plan", () => {
+  const task = "Review the change and all callers";
+  const opts = ctx({
+    ownGrant: ["agent:review", "tool:read", "tool:grep"],
+    definitions: new Map([["review", definition()]]),
+  });
+  const base = planDelegation({ task, agent: "review" }, opts);
+  const focused = planDelegation({ task, agent: "review" }, { ...opts, focusReview: true });
+  assert.ok(base.ok && focused.ok);
+  assert.deepEqual(base.effective, focused.effective);
+  assert.equal(focused.args.at(-1), base.args.at(-1));
+  assert.equal(focused.args.at(-1), " " + task, "Pi receives the same neutralized task");
+  assert.doesNotMatch(base.args.join(" "), /Trace affected callers/);
+  assert.match(focused.args.join(" "), /Trace affected callers.*Widen the review.*Complete every required check/);
+  const args = focused.args.slice();
+  const index = args.findIndex((x) => x.includes("Trace affected callers"));
+  assert.equal(args[index - 1], "--append-system-prompt");
+  args.splice(index - 1, 2);
+  assert.deepEqual(args, base.args);
+});
+
 test("ADR-0016: a named definition supplies the ceiling, clamped by the session grant", () => {
   const plan = planDelegation(
     { task: "review the diff", agent: "review" },
@@ -688,4 +709,30 @@ test("2026-11-30: a tools list inside the ceiling, or empty, is refused too rath
     assert.equal(plan.refusal?.code, "NARROWING_VIOLATED", JSON.stringify(tools));
     assert.doesNotMatch(plan.reason!, /does not include/);
   }
+});
+
+test("pinned read excludes trusted project material and ambient extensions even when ordinary workers inherit them", () => {
+  // Breaks if the trusted project flag wins or Pi can discover independent prompt files or servers.
+  const shared = ctx({ contextFiles: true, observerExtensionPath: "/observer.ts", childExtensions: ["/extra.ts"] });
+  const input = { task: "read", tools: ["read"] };
+  const scoped = planDelegation(input, { ...shared, pinnedInspection: true });
+  const ordinary = planDelegation(input, shared);
+  assert.ok(scoped.ok && ordinary.ok);
+  assert.deepEqual(scoped.effective, ["tool:read"]);
+  for (const flag of [
+    "--no-context-files",
+    "--no-extensions",
+    "--no-mcp",
+    "--no-skills",
+    "--no-prompt-templates",
+    "/observer.ts",
+  ])
+    assert.ok(scoped.args.includes(flag), flag);
+  for (const flag of ["--system-prompt", "--append-system-prompt"]) {
+    assert.ok(scoped.args.includes(flag));
+    assert.equal(scoped.args[scoped.args.indexOf(flag) + 1], "");
+  }
+  assert.ok(!scoped.args.includes("/extra.ts"));
+  assert.ok(ordinary.args.includes("/extra.ts"));
+  assert.ok(!ordinary.args.includes("--no-context-files"));
 });

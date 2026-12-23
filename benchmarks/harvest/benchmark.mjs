@@ -5,7 +5,7 @@ import {
   classifyHarvestCandidate,
   harvestClassifierDigest,
   hasHarvestSignal,
-} from "../../packages/pi-daddy/src/products/session-harvest.ts";
+} from "./historical-classifier.ts";
 import {
   resolveEcosystemModelCandidates,
   selectRegistryModel,

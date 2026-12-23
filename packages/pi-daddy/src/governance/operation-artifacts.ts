@@ -1,7 +1,7 @@
 /** Durable producer outcomes; opening/reading never starts governance, work, or Bookie registration. */
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
-import { readBoundedTextSync } from "../kernel/bounded-read-sync.ts";
+import { localOperationPath } from "./operation-local-path.ts";
 import { operationArtifactsDir } from "../kernel/project-paths.ts";
 import { validOperationId, type OperationRequest, type OperationReference } from "../kernel/dispatch-operation.ts";
 import type { AutomaticRetryEligibility } from "../kernel/dispatch-operation.ts";
@@ -21,12 +21,13 @@ import {
   privateArtifactDirectory,
   publishArtifact,
   readArtifactBytes,
+  readArtifactText,
 } from "./operation-artifact-io.ts";
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 const bounded = (v: unknown, max = 4096): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
 const digest = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 function ownerCheck(owner: OperationArtifactOwner) {
-  if (!object(owner) || !bounded(owner.sessionId, 512) || !bounded(owner.cwd) || !owner.cwd.startsWith("/"))
+  if (!object(owner) || !bounded(owner.sessionId, 512) || !bounded(owner.cwd) || !localOperationPath(owner.cwd))
     throw Error("invalid operation artifact owner");
 }
 function requestCheck(request: OperationRequest) {
@@ -37,7 +38,7 @@ function requestCheck(request: OperationRequest) {
     !bounded(request.executionId, 128) ||
     !request.executionId.startsWith("exec:") ||
     !bounded(request.cwd) ||
-    !request.cwd.startsWith("/") ||
+    !localOperationPath(request.cwd) ||
     !(request.workspaceId === null || bounded(request.workspaceId, 512))
   )
     throw Error("invalid operation artifact request");
@@ -60,7 +61,7 @@ interface ResolvedScope {
 function resolvedScope(path: string, admission: Admission): ResolvedScope | null {
   try {
     const scope = JSON.parse(
-      readBoundedTextSync(join(path, "scope.json"), {
+      readArtifactText(join(path, "scope.json"), {
         maxBytes: MAX_OPERATION_MANIFEST_BYTES,
         confinedRoot: path,
       }).text,
@@ -70,7 +71,7 @@ function resolvedScope(path: string, admission: Admission): ResolvedScope | null
       scope.version !== 1 ||
       scope.executionId !== admission.request.executionId ||
       !bounded(scope.cwd) ||
-      !scope.cwd.startsWith("/") ||
+      !localOperationPath(scope.cwd) ||
       scope.workspaceId !== admission.request.workspaceId ||
       (scope.workspaceId === null && scope.cwd !== admission.request.cwd)
     )
@@ -113,7 +114,7 @@ function admissionAt(path: string, owner: OperationArtifactOwner, id: string): A
   try {
     privateArtifactDirectory(path);
     return parseAdmission(
-      readBoundedTextSync(join(path, "admission.json"), {
+      readArtifactText(join(path, "admission.json"), {
         maxBytes: MAX_OPERATION_MANIFEST_BYTES,
         confinedRoot: path,
       }).text,
@@ -232,7 +233,7 @@ export function readOperationHistory(
   if (!admission) return null;
   let text: string;
   try {
-    text = readBoundedTextSync(join(path, "result.json"), {
+    text = readArtifactText(join(path, "result.json"), {
       maxBytes: MAX_OPERATION_MANIFEST_BYTES,
       confinedRoot: path,
     }).text;
@@ -333,7 +334,7 @@ export function openOperationArtifacts(agentDirectory: string, owner: OperationA
         !admission ||
         !sameRequest(admission.request, request) ||
         !bounded(cwd) ||
-        !cwd.startsWith("/") ||
+        !localOperationPath(cwd) ||
         workspaceId !== request.workspaceId ||
         (workspaceId === null && cwd !== request.cwd)
       )

@@ -1,6 +1,7 @@
 /** Pi hook wiring for local activity observation. It neither decides grants nor adds child authority. */
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { registerWorkerContext } from "./worker-context.ts";
 import { resolve } from "node:path";
 import { observedPurpose } from "../src/products/activity-summary.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -333,6 +334,9 @@ export function registerActivityTimeline(pi: ExtensionAPI, session?: ActivitySes
 }
 
 /** A no-tool observer used for governed leaves that intentionally do not load grants.ts. */
+import { inspectionReader } from "./inspection.ts";
 export default function activityObserver(pi: ExtensionAPI): void {
+  inspectionReader(pi);
   registerActivityTimeline(pi, undefined, false);
+  registerWorkerContext(pi);
 }

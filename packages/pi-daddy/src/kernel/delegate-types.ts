@@ -85,6 +85,8 @@ export interface DelegationContext {
   observerExtensionPath?: string;
   /** Trusted verification or operator opt-in child extensions loaded via `-e` alongside `--tools`. */
   childExtensions?: readonly string[];
+  /** Only for ordinary reviews. No effect on the sign-off assignment or allowed tools. */
+  focusReview?: boolean;
   /** Public tool origins observed in the current host; names alone do not establish child delivery. */
   childToolSources?: readonly import("./child-tools.ts").ChildToolSource[];
   /** Daddy's child-side entrypoint for parent-run tools; loaded only by a plan that delivers one. */
@@ -162,6 +164,8 @@ export interface DelegationContext {
   skillPaths?: Record<string, string>;
   /** Let the child load `AGENTS.md` / `CLAUDE.md`. Default false — see `planSpawn`. */
   contextFiles?: boolean;
+  /** A scoped inspection may never inherit ambient files, extensions or MCP endpoints. */
+  pinnedInspection?: boolean;
   /** Known `SKILL.md` definitions by name, for `DelegationRequest.agent` (ADR-0016). */
   definitions?: Map<string, SkillDefinition>;
   /**

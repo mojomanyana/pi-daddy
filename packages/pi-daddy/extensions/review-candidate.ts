@@ -19,7 +19,22 @@ const MAX_LIST_BYTES = 4 * 1024 * 1024;
 const MAX_FILES = 32_768;
 const MAX_BYTES = 256 * 1024 * 1024;
 
-function pathsInCheckout(root: string, deadline: number): string[] {
+// The index supplies executable bits on Windows and filesystems where Git
+// cannot track them on disk. Staged file contents never enter a review.
+function diskTracksModes(root: string, deadline: number) {
+  if (process.platform === "win32") return false;
+  const cfg = spawnSync("git", ["config", "--bool", "--get", "core.filemode"], {
+    cwd: root,
+    timeout: Math.max(1, deadline - Date.now()),
+    maxBuffer: 1024,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (cfg.status === 1 && !cfg.stdout) return true;
+  if (cfg.status !== 0 || !/^(true|false)$/.test(cfg.stdout.trim())) throw Error("invalid file mode policy");
+  return cfg.stdout.trim() === "true";
+}
+function pathsInCheckout(root: string, deadline: number) {
   const list = (options: string[]) => {
     if (Date.now() >= deadline) throw Error("candidate observation timed out");
     const output = execFileSync("git", ["ls-files", "-z", ...options, "--", "."], {
@@ -35,12 +50,23 @@ function pathsInCheckout(root: string, deadline: number): string[] {
     `${state}/${name}`,
     `${state}/${name}.lock`,
   ]);
-  const paths = new Set(list(["--cached"]));
+  const tracked = list(["--cached", "--stage"]);
+  const fromDisk = !tracked.length || diskTracksModes(root, deadline);
+  const modes = new Map<string, boolean>();
+  const paths = new Set<string>();
+  for (const entry of tracked) {
+    const tab = entry.indexOf("\t");
+    const m = /^(100644|100755|120000|160000) (?:[a-f0-9]{40}|[a-f0-9]{64}) 0$/.exec(entry.slice(0, tab));
+    const path = entry.slice(tab + 1);
+    if (!m || tab < 1 || !path || paths.has(path)) throw Error("unresolved checkout entry");
+    paths.add(path);
+    if (!fromDisk && m[1].startsWith("100")) modes.set(path, m[1] === "100755");
+  }
   for (const path of list(["--others", "--exclude-standard"])) {
     if (!volatile.includes(path) && !path.startsWith(`${state}/content/`)) paths.add(path);
   }
   if (paths.size > MAX_FILES) throw Error("candidate file limit exceeded");
-  return [...paths].sort();
+  return { paths: [...paths].sort(), modes };
 }
 
 function sameObservation(a: BigIntStats, b: BigIntStats): boolean {
@@ -68,7 +94,7 @@ function observe(root: string, path: string): BigIntStats | undefined {
   }
 }
 
-/** Identity of the delivered working files in cwd. Git's index supplies membership, never cached bytes. */
+/** Identity of the delivered working files in cwd. Git's index supplies membership and, where required, mode. It never supplies bytes. */
 export interface ReviewCandidateObservation {
   readonly identity: string;
   /** Change evidence for the review interval only. Staging identical bytes retains the semantic identity. */
@@ -86,7 +112,7 @@ function observeCheckout(cwd: string, material?: MaterialFiles): ReviewCandidate
     const root = realpathSync(cwd);
     const deadline = Date.now() + 10_000;
     const directories = new Map([[root, lstatSync(root, { bigint: true })]]);
-    const paths = pathsInCheckout(root, deadline);
+    const { paths, modes } = pathsInCheckout(root, deadline);
     const revision = createHash("sha256");
     const record = (path: string, st: BigIntStats) => {
       revision
@@ -109,7 +135,9 @@ function observeCheckout(cwd: string, material?: MaterialFiles): ReviewCandidate
         directories.set(dir, lstatSync(dir, { bigint: true }));
       }
       record(path, st);
-      const mode = st.isSymbolicLink() ? "link" : (st.mode & 0o111n) !== 0n ? "executable" : "file";
+      const executable = modes.get(path) ?? (st.mode & 0o111n) !== 0n;
+      const mode = st.isSymbolicLink() ? "link" : executable ? "executable" : "file";
+      if (modes.has(path)) revision.update(mode).update("\0");
       hash.update(path).update("\0").update(mode).update("\0");
       const permissions = mode === "link" ? "120000" : mode === "executable" ? "100755" : "100644";
       const blob = material && createHash(material.algorithm).update(`blob ${st.size}\0`);
@@ -152,7 +180,11 @@ function observeCheckout(cwd: string, material?: MaterialFiles): ReviewCandidate
       finishEntry();
     }
     const again = pathsInCheckout(root, deadline);
-    if (again.length !== paths.length || again.some((path, i) => path !== paths[i])) return undefined;
+    if (
+      again.paths.length !== paths.length ||
+      again.paths.some((path, i) => path !== paths[i] || again.modes.get(path) !== modes.get(path))
+    )
+      return undefined;
     for (const [path, before] of observed) {
       if (Date.now() >= deadline) return undefined;
       const after = observe(root, path);

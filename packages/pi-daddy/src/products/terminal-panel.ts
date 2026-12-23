@@ -77,16 +77,7 @@ export async function editTerminalClassifier(request: ClassifierRequest, ask: (l
   const defaultMode = model === catalog.selected ? catalog.currentMode : "suggest";
   const mode = (await ask(`Harvest mode: suggest, auto, off [${defaultMode}]`)) || defaultMode;
   if (!["suggest", "auto", "off"].includes(mode)) throw Error("Choose suggest, auto, or off.");
-  let shadow = false;
-  if (model) {
-    const current = model === catalog.selected && catalog.shadow ? "y" : "n";
-    const choice =
-      (await ask(
-        `Compare routing this session? Sends redacted requests and candidate descriptions to this classifier (y/n) [${current}]`,
-      )) || current;
-    if (!["y", "n"].includes(choice.toLowerCase())) throw Error("Choose y or n.");
-    shadow = choice.toLowerCase() === "y";
-  }
+  const shadow = false;
   const settings = { model, threshold, mode, shadow };
   const action = await ask(
     model ? "save, test synthetic turn, or Enter to cancel (save/test)" : "Type save or press Enter to cancel",
@@ -195,7 +186,7 @@ export function renderTerminalPanel(
     if (task) body.push(`Latest task  ${task.kind} · ${task.status} · ${task.detail}`);
     if (state.harvest)
       body.push(
-        `Harvest  ${state.harvest.scenarioId} · ${state.harvest.savedPath ? "saved" : "suggested"} (${Math.round(state.harvest.confidence * 100)}%)`,
+        `Harvest  ${state.harvest.scenarioId} · ${state.harvest.savedPath ? "saved" : "suggested"} · synthetic`,
       );
     body.push("", heading("Ecosystem activity"));
     const contributions = state.ecosystemActivity?.slice(-5).reverse() ?? [];
@@ -207,6 +198,7 @@ export function renderTerminalPanel(
     if (!state.recentEvents?.length) body.push("Waiting for session activity.");
     body.push("", heading("Active tools"), state.activeTools.join(", ") || "None");
   } else if (tab === 2) {
+    if (state.workerUse?.length) body.push(heading("Worker usage"), ...state.workerUse, "");
     body.push(heading("Recent tasks"));
     for (const t of [...(state.tasks ?? [])].reverse())
       body.push(`${t.at.slice(11, 19)}  ${t.kind} · ${t.status}`, `  ${t.detail}`);
@@ -224,9 +216,9 @@ export function renderTerminalPanel(
       heading("Ecosystem settings"),
       "[p] Scout model & thinking, Bookie memory and dashboard",
       "",
-      heading("Decision classifier"),
+      heading("Private Harvest"),
       "[c] Select model, threshold or test",
-      "After an outage, save a working classifier to retry the turn.",
+      "Only invented exercises. No background model calls.",
     );
     if (state.classifierNeedsModel) body.push("Action needed: choose a working classifier with [c].");
     const c = state.classifier;
@@ -237,7 +229,7 @@ export function renderTerminalPanel(
         `Background comparisons  ${c.shadow ? "on" : "off"}`,
       );
     body.push(
-      "Threshold: minimum score to suggest or save.",
+      "The model and threshold apply only to an optional synthetic test.",
       "Suggest: review first. Auto: save. Off: skip.",
       "",
       heading("Agent settings"),
@@ -315,10 +307,10 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
       "↑/↓  Scroll content",
       "Session actions",
       "[s] Steer    [f] Queue follow-up",
-      "[h] Save harvest",
+      "[h] Save synthetic exercise",
       "Settings (tab 5)",
       "[p] Scout and ecosystem settings",
-      "[c] Decision classifier   [e] Model tiers",
+      "[c] Private Harvest   [e] Model tiers",
       "[m] Work mode   [a] Automatic approvals",
       "[t] Agent thinking   [o] Optional tools",
       "[u] Quality features",

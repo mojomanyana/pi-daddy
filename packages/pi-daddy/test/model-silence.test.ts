@@ -14,7 +14,9 @@ import {
   silenceContinuation,
 } from "../extensions/model-silence.ts";
 
-function harness(env: NodeJS.ProcessEnv = { PI_DADDY_MODEL_SILENCE: "10" }) {
+import { registerWorkerContext } from "../extensions/worker-context.ts";
+import { WORKER_ENTRY } from "../src/executors/worker-metrics.ts";
+function harness(env: NodeJS.ProcessEnv = { PI_DADDY_MODEL_SILENCE: "10" }, worker = false) {
   const handlers = new Map<string, ((event: unknown, ctx?: unknown) => unknown)[]>();
   const entries: { type: string; data: unknown }[] = [];
   const messages: { message: { customType: string; content: string }; options: unknown }[] = [];
@@ -41,6 +43,7 @@ function harness(env: NodeJS.ProcessEnv = { PI_DADDY_MODEL_SILENCE: "10" }) {
     },
   };
   registerModelSilence(pi as never, session, { env, clock });
+  if (worker) registerWorkerContext(pi as never, session);
   const ctx = { hasUI: true, ui: { notify() {} }, abort: () => aborts++ };
   const emit = (name: string, event: unknown = {}) => {
     for (const fn of handlers.get(name) ?? []) fn(event, ctx);
@@ -51,6 +54,31 @@ function harness(env: NodeJS.ProcessEnv = { PI_DADDY_MODEL_SILENCE: "10" }) {
   };
   return { emit, wait, entries, messages, session, aborts: () => aborts, watching: () => ticks.length };
 }
+
+test("the worker keeps its original counters and guidance when a stopped request resumes", () => {
+  const h = harness(undefined, true);
+  const one = { systemPromptOptions: { sections: {} } },
+    two = structuredClone(one);
+  h.emit("before_agent_start", one);
+  h.emit("agent_start");
+  h.emit("tool_execution_start", { toolName: "read", toolCallId: "one" });
+  h.emit("turn_start");
+  h.wait(11);
+  h.emit("agent_settled", { aborted: true });
+  assert.equal(
+    h.entries.some((e) => e.type === WORKER_ENTRY),
+    false,
+  );
+  h.emit("before_agent_start", two);
+  h.emit("agent_start");
+  assert.deepEqual(one, two);
+  h.emit("tool_execution_start", { toolName: "read", toolCallId: "two" });
+  h.emit("agent_settled", { aborted: false });
+  assert.deepEqual(
+    h.entries.filter((e) => e.type === WORKER_ENTRY).map((e) => (e.data as any).counters.reads),
+    [2],
+  );
+});
 
 // Breaks if the default, the off switch or the reading of a bad value changes.
 test("the limit: 600 seconds by default, off with 0 or off, the default for a value that is no number", () => {

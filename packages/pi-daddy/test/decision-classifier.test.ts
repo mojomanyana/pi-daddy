@@ -6,10 +6,10 @@ import { test, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { registerWebDashboard } from "../extensions/web-dashboard.ts";
 import { createClassifierSettings } from "../extensions/classifier-settings.ts";
-import { registerClassifierShadow, shadowLog } from "../extensions/classifier-shadow.ts";
+import * as shadowModule from "../extensions/classifier-shadow.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import { readEcosystemConfig, saveEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
-import { classifyHarvestCandidate, createTurnHarvestTracker } from "../src/products/session-harvest.ts";
+import { exerciseFor, createTurnHarvestTracker } from "../src/products/session-harvest.ts";
 import { askClassifier } from "../src/products/decision-classifier.ts";
 import { ecosystemPreferences } from "../extensions/ecosystem-preferences.ts";
 import { editTerminalClassifier, editTerminalPreferences } from "../src/products/terminal-panel.ts";
@@ -57,11 +57,11 @@ test("terminal picker tests without saving and persists per-model settings throu
       assert.ok(answers.length);
       return answers.shift()!;
     });
-  assert.match(await edit("1", "0.61", "suggest", "n", "test"), /probability 0.61, save/);
+  assert.match(await edit("1", "0.61", "suggest", "test"), /probability 0.61, save/);
   assert.equal(readEcosystemConfig()?.harvest, undefined);
-  assert.match(await edit("1", "0.61", "suggest", "y", "save"), /comparisons on/);
-  assert.equal(settings.shadowModel(), "llama/kev");
-  await edit("2", "0.9", "off", "n", "save");
+  assert.match(await edit("1", "0.61", "suggest", "save"), /comparisons off/);
+  assert.equal(settings.shadowModel(), undefined);
+  await edit("2", "0.9", "off", "save");
   assert.deepEqual(readEcosystemConfig()?.harvest?.thresholds, { "llama/kev": 0.61, "other/kev": 0.9 });
   assert.equal(await edit("1", "", "", "", ""), "Cancelled.");
   assert.ok(prompts.includes("Save threshold, 0 to 1 [0.61]"));
@@ -105,7 +105,7 @@ test("an unavailable saved classifier explains reconnection before the terminal 
   assert.match(prompts[0], /jev-1\.14 \(current\)/);
   assert.doesNotMatch(prompts[0], /unavailable|\/login/);
 });
-test("root picker remembers thresholds by full ID and applies the same boundary in test and harvest", async (t) => {
+test("root picker remembers thresholds by full ID and checks synthetic-only harvest independently of classifier settings", async (t) => {
   profile(t);
   let value = 0.51;
   let digest = "";
@@ -136,24 +136,17 @@ test("root picker remembers thresholds by full ID and applies the same boundary 
   assert.deepEqual(readEcosystemConfig()?.harvest?.thresholds, { "llama/kev": 0.51, "other/kev": 0.67 });
   assert.ok("save" in (await ui.action({ ...selection, action: "test" })));
   const tracker = createTurnHarvestTracker();
-  tracker.reset("Check a packaged release with API_KEY=private-text");
-  tracker.markReviewBlocker("entry point missing");
-  const input = {
-    signals: tracker.snapshot(),
-    minConfidence: 0.51,
-    classifier: { model: "llama/kev", registry: ctx.modelRegistry },
-  };
-  assert.equal((await classifyHarvestCandidate(input)).harvest, true);
-  assert.ok(!digest.includes("private-text"));
-  value = 0.509;
-  assert.equal((await classifyHarvestCandidate(input)).harvest, false);
-  value = NaN;
-  await assert.rejects(classifyHarvestCandidate(input), /probability/);
+  tracker.reset();
+  tracker.markReviewBlocker();
+  assert.deepEqual(tracker.snapshot(), {
+    thrashDetected: false,
+    reviewBlocker: true,
+    userSteered: false,
+    toolFailedAndEdited: false,
+  });
+  assert.equal(exerciseFor(tracker.snapshot())?.id, "unresolved-review");
+  assert.equal(Object.hasOwn(tracker.snapshot(), "prompt"), false);
   await assert.rejects(ui.action({ ...selection, threshold: 1.1 }), /Threshold/);
-  await assert.rejects(
-    classifyHarvestCandidate({ ...input, classifier: { ...input.classifier, model: "offline/kev" } }),
-    /unavailable/,
-  );
   await assert.rejects(
     createClassifierSettings(
       () => ctx,
@@ -187,109 +180,16 @@ test("OpenRouter direct uses its decisions endpoint and validates the returned a
   });
 });
 
-test("shadow joins actual, blinded prediction and tool completion without invoking the recommended tool", async (t) => {
-  profile(t);
-  saveEcosystemConfig({ harvest: { classifier: "llama/kev" } });
-  let enabled = false,
-    calls = 0;
-  const hooks: Record<string, (ev: unknown, ctx: unknown) => unknown> = {};
-  const pi = {
-    on: (name: string, fn: (typeof hooks)[string]) => {
-      hooks[name] = fn;
-    },
-    getActiveTools: () => ["read", "edit"],
-    getAllTools: () => ["read", "edit", "other"].map((name) => ({ name, description: name })),
-  };
-  const ctx = {
-    sessionManager: { getSessionId: () => "sess" },
-    modelRegistry: {
-      getModelOfType: () => models[0],
-      classify: async (
-        _: unknown,
-        input: { state: Record<string, unknown>; questions: { route: { criteria: Record<string, string> } } },
-      ) => {
-        calls++;
-        assert.deepEqual(input.state, { request: "Fix the date parser.", previousTools: [] });
-        assert.equal(
-          Object.values(input.questions.route.criteria).some((v) => v.includes("other")),
-          false,
-        );
-        return { stopReason: "stop", answers: { route: { type: "choice", choice: "c0" } } };
-      },
-    },
-  };
-  registerClassifierShadow(pi as unknown as ExtensionAPI, { depth: 0 } as GrantsSession, () =>
-    enabled ? "llama/kev" : undefined,
-  );
-  const ev = { toolName: "read", toolCallId: "call1", args: {} };
-  hooks.before_agent_start({ prompt: "Fix the date parser." }, ctx);
-  hooks.tool_execution_start(ev, ctx);
-  assert.equal(calls, 0);
-  enabled = true;
-  hooks.before_agent_start({ prompt: "Fix the date parser." }, ctx);
-  assert.equal(hooks.tool_execution_start(ev, ctx), undefined);
-  hooks.tool_execution_end({ ...ev, isError: false }, ctx);
-  await new Promise((resolve) => setImmediate(resolve));
-  const lines = readFileSync(shadowLog(), "utf8")
-    .trim()
-    .split("\n")
-    .map((l) => JSON.parse(l));
-  assert.ok(lines.every((r) => r.toolCallId === "call1" && r.sessionId === "sess"));
-  assert.equal(lines.find((r) => r.event === "prediction").predicted, "edit");
-  assert.equal(lines.find((r) => r.event === "selection").actual, "read");
-  assert.equal(lines.find((r) => r.event === "tool-ended").toolError, false);
-  assert.equal(calls, 1);
+test("no automatic shadow observer or conversation log is exposed", () => {
+  assert.equal("registerClassifierShadow" in shadowModule, false);
+  assert.equal("shadowLog" in shadowModule, false);
 });
-test("specialist comparison considers only granted Principal definitions and survives provider failure", async (t) => {
-  profile(t);
-  saveEcosystemConfig({ harvest: { classifier: "llama/kev" } });
-  const hooks: Record<string, (ev: unknown, ctx: unknown) => unknown> = {};
-  const pi = {
-    on: (name: string, fn: (typeof hooks)[string]) => {
-      hooks[name] = fn;
-    },
-    getActiveTools: () => ["delegate"],
-    getAllTools: () => [{ name: "delegate", description: "delegate" }],
-  };
-  const names = ["build", "review", "other", "foreign"];
-  const session = {
-    depth: 0,
-    ownGrant: ["agent:build", "agent:review", "agent:foreign"],
-    definitions: new Map(
-      names.map((name) => [
-        name,
-        { name, description: name, binding: { package: name === "foreign" ? "other" : "principal-pi-skills" } },
-      ]),
-    ),
-  };
-  let options: Record<string, string> = {};
-  const ctx = {
-    sessionManager: { getSessionId: () => "test" },
-    modelRegistry: {
-      getModelOfType: () => models[0],
-      classify: async (_: unknown, q: { questions: { route: { criteria: Record<string, string> } } }) => {
-        options = q.questions.route.criteria;
-        throw Error("offline fixture");
-      },
-    },
-  };
-  registerClassifierShadow(pi as unknown as ExtensionAPI, session as unknown as GrantsSession, () => "llama/kev");
-  hooks.before_agent_start({ prompt: "Review the patch before release." }, ctx);
-  const ev = { toolName: "delegate", toolCallId: "d1", args: { agent: "review" } };
-  assert.equal(hooks.tool_execution_start(ev, ctx), undefined);
-  hooks.tool_execution_end({ ...ev, isError: false }, ctx);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(Object.keys(options), ["c0", "c1", "abstain"]);
-  const rows = readFileSync(shadowLog(), "utf8")
-    .trim()
-    .split("\n")
-    .map((l) => JSON.parse(l));
-  assert.deepEqual(rows[0].candidates, ["build", "review"]);
-  assert.equal(rows[0].actual, "review");
-  assert.ok(rows.some((r) => r.event === "prediction-unavailable"));
-  assert.ok(rows.some((r) => r.event === "tool-ended" && !r.toolError));
+test("root and specialist activity cannot start a shadow observer via either extension", () => {
+  for (const filename of ["grants", "web-dashboard"]) {
+    const source = readFileSync(new URL("../extensions/" + filename + ".ts", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /registerClassifierShadow|classifier-shadow|shadowLog/);
+  }
 });
-
 test("terminal saves the same Scout preference the browser reads, and rejects disconnected models", async (t) => {
   profile(t);
   const ctx = { model: models[0], modelRegistry: { getAvailable: () => models } } as unknown as ExtensionContext;

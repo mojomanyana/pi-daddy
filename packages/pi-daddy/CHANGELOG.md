@@ -1,5 +1,13 @@
 # Changelog — pi-daddy
 
+## 2.3.0 - 2026-12-23
+
+Open `/dashboard open` or the terminal panel's **2 Tasks** tab for per-worker usage, first-call input and read counts. Observations stay separate from accounting so nested work appears once. After an update, new worker runs supply these figures.
+
+Worker measurements are enabled separately from changes to worker behavior. They add counts and role categories to the request record without extra model calls or saved transcripts. Workers observe by default. When the parent uses `PI_DADDY_CONTEXT=auto`, set `PI_DADDY_WORKER_CONTEXT=auto` to reuse verified identical results within a worker's own task. Set `PI_DADDY_REVIEW_FOCUS=1` with the same parent mode to ask ordinary reviewers to start with the assigned change and trace relevant callers, dependencies and tests. They may expand their search. Verification still requires full coverage of the assigned files. The parent's `observe` or `off` mode also applies to its workers.
+
+Harvest uses general event signals to propose invented exercises for Skill Harness. Live session text stays out of those exercises. Trusted observation is required. Director can request a single read-only inspection pinned to specific file versions. Group calls refuse this restriction before dispatch. Windows x64 includes the native helpers for owning worker processes and handling operation files.
+
 ## 2.2.0 - 2026-12-17
 
 Open `/dashboard open` or the first terminal panel tab to see context use, cache reuse, repeated operations and estimated duplicate and omitted tokens for the current or last request.

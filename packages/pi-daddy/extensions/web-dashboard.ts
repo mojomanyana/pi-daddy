@@ -2,13 +2,12 @@
  * Standalone /dashboard command + auto-attach locator + Pi TUI live footer.
  * Supports 5-tab Terminal Side Panel (`pi-daddy panel`) & Web UI, live steering, usage/cost,
  * Bookie/Scout observations, auto-split (tmux, WezTerm, Kitty, Ghostty, macOS iTerm2, Windows Terminal),
- * and 2-stage classifier-driven session harvesting.
+ * and signal-only synthetic practice.
  */
 import { ecosystemToolLabel, summarizeObservations } from "./dashboard-activity.ts";
 import { connectedEcosystemPreferences, repairUnavailableTiers } from "./ecosystem-preferences.ts";
 import { thresholdFor } from "../src/products/decision-classifier.ts";
 import { createClassifierSettings } from "./classifier-settings.ts";
-import { registerClassifierShadow } from "./classifier-shadow.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   startWebDashboard,
@@ -27,12 +26,11 @@ import {
   panelFallbackText,
   splitOpenedText,
 } from "../src/products/terminal-split.ts";
+import { exerciseRunner } from "../src/products/exercise-checks.ts";
 import {
-  classifyHarvestCandidate,
   createTurnHarvestTracker,
-  hasHarvestSignal,
+  exerciseFor,
   saveHarvestedEval,
-  type HarvestClassifierRegistry,
   type TurnHarvestSignals,
 } from "../src/products/session-harvest.ts";
 import {
@@ -48,8 +46,8 @@ import { workModeLabel } from "../src/kernel/work-mode.ts";
 import { setWorkMode, workModeSnapshot } from "./work-mode.ts";
 import { setAutoApproval } from "./session-auto-mode.ts";
 import type { GrantsSession } from "./session.ts";
-import { usageMeter } from "./model-usage.ts";
 import { clearEfficiency, currentEfficiency, contextLines } from "./context-efficiency.ts";
+import { clearWorkers, currentWorkers, workerLines } from "./worker-usage.ts";
 import { requestHealthFeed } from "./request-health.ts";
 
 const MAX_EVENTS = 60;
@@ -70,25 +68,58 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
   let costUsd = 0;
   let turns = 0;
   let harvestInfo: WebDashboardHarvestInfo | undefined;
-  let pendingHarvestSuggestion:
-    | {
-        readonly scenarioId: string;
-        readonly reason: string;
-        readonly confidence: number;
-        readonly signals: TurnHarvestSignals;
-        readonly sessionFile?: string;
-        readonly cwd: string;
-      }
-    | undefined;
+
+  let pendingHarvestSuggestion: TurnHarvestSignals | undefined;
+  let acceptingSignals = false;
+  let privateSession = true;
+  const forgetSuggestion = () => {
+    acceptingSignals = false;
+    harvestTracker.reset();
+    pendingHarvestSuggestion = undefined;
+    harvestInfo = undefined;
+  };
+  const canPropose = (ctx?: ExtensionContext) => {
+    if (
+      privateSession ||
+      session.depth !== 0 ||
+      ctx?.mode !== "tui" ||
+      !ctx.hasUI ||
+      !ctx.isProjectTrusted?.() ||
+      process.env.PRINCIPAL_SESSION_PRIVATE ||
+      process.env.PRINCIPAL_DIRECTOR_OFF ||
+      process.env.PRINCIPAL_TODAY_OFF
+    )
+      return false;
+    // Require a live trusted binding. A missing or private observer opts out.
+    let permitted = false;
+    try {
+      pi.events.emit("principal:observation-check:v1", {
+        allow() {
+          permitted = true;
+        },
+      });
+    } catch {
+      return false;
+    }
+    return permitted;
+  };
   const classifierSettings = createClassifierSettings(
     () => lastCtx,
     () => session.depth === 0,
     pi,
   );
-  let harvestGeneration = 0;
-  let retryHarvest: (() => void) | undefined;
-  let eligibleTurn = 0;
   const harvestTracker = createTurnHarvestTracker();
+  const runPractice = exerciseRunner();
+  const evaluateExercise = (saved: ReturnType<typeof saveHarvestedEval>, ctx?: ExtensionContext) => {
+    const detail = runPractice(
+      saved,
+      () => canPropose(ctx),
+      (request) => pi.events.emit("principal:exercise:v1", request),
+    );
+    if (!detail) return;
+    if (harvestInfo) harvestInfo = { ...harvestInfo, reason: harvestInfo.reason + " " + detail };
+    record("harvest", detail, ctx);
+  };
   const recent: WebDashboardEvent[] = [];
   const ecosystemActivity: WebDashboardEvent[] = [];
   // The last requests' health lines (request-health.ts): read back from the branch, then added as requests settle.
@@ -155,15 +186,16 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       researchLines,
       recentEvents: recent,
       ecosystemActivity,
-      classifierNeedsModel: Boolean(retryHarvest),
+      classifierNeedsModel: false,
       classifier: {
         model: selected,
         mode: harvest?.mode ?? "auto",
         threshold: selected ? thresholdFor(harvest, selected) : (harvest?.minConfidence ?? 0.75),
-        shadow: Boolean(selected && classifierSettings.shadowModel() === selected),
+        shadow: false,
       },
       ...(harvestInfo ? { harvest: harvestInfo } : {}),
       requestHealth: health.lines,
+      workerUse: workerLines(currentWorkers(session)) ?? (!busy ? health.lines.at(-1)?.workerUse : undefined),
       contextUse: contextLines(currentEfficiency(session)) ?? (!busy ? health.lines.at(-1)?.contextUse : undefined),
     };
   };
@@ -197,12 +229,6 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     if (tasks.length > MAX_TASKS) tasks.splice(0, tasks.length - MAX_TASKS);
   };
 
-  const reportActivity = (detail: string, ctx: ExtensionContext) => {
-    activity(detail);
-    if (panel.current) panel.current.push(stateOf());
-    updateFooter(ctx);
-  };
-  registerClassifierShadow(pi, session, classifierSettings.shadowModel, reportActivity);
   pi.events?.on?.("pi-daddy:ecosystem-activity:v1", (payload: unknown) => {
     const item = payload as { detail?: unknown; producer?: unknown } | undefined;
     if (typeof item?.detail !== "string" || !item.detail.trim()) return;
@@ -289,10 +315,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
           onClassifierSettings: async (data) => {
             const result = await classifierSettings.action(data);
             if (data.action === "save") {
-              harvestGeneration++;
-              const retry = retryHarvest;
-              retryHarvest = undefined;
-              if (data.mode !== "off") retry?.();
+              forgetSuggestion();
               panel.current?.push(stateOf());
             }
             return result;
@@ -305,7 +328,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
             const send = (pi as { sendUserMessage?: (c: string, o?: { deliverAs?: "steer" | "followUp" }) => void })
               .sendUserMessage;
             if (typeof send !== "function") throw new Error("Pi sendUserMessage unavailable");
-            if (deliverAs === "steer") harvestTracker.markUserSteer();
+            if (acceptingSignals && deliverAs === "steer") harvestTracker.markUserSteer();
             send(message, { deliverAs });
             record(deliverAs, message);
           },
@@ -315,37 +338,18 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
             record("auto", enabled ? "ON" : "OFF");
           },
           onConfigChange: applyConfig,
-          onHarvest: (reason) => {
+          onHarvest: () => {
             const pending = pendingHarvestSuggestion;
-            const cwd = pending?.cwd ?? lastCtx?.cwd ?? session.cwd;
-            const sessionFile =
-              pending?.sessionFile ??
-              (
-                lastCtx as { sessionManager?: { getSessionFile?: () => string | undefined } } | undefined
-              )?.sessionManager?.getSessionFile?.();
-            const saved = saveHarvestedEval({
-              cwd,
-              scenarioId: pending?.scenarioId || "manual-session-harvest",
-              signals: pending?.signals ?? harvestTracker.snapshot(),
-              reason: pending?.reason ?? reason,
-              sessionFile,
-            });
-            if (!saved.saved || !saved.path) {
-              throw new Error(saved.error ?? "Failed to save harvested eval");
-            }
-            if (!pending) {
-              retryHarvest = undefined;
-              harvestGeneration++;
-            }
+            if (!pending || !canPropose(lastCtx) || readEcosystemConfig()?.harvest?.mode !== "suggest")
+              throw Error("No current synthetic exercise to save.");
+            const exercise = exerciseFor(pending);
+            if (!exercise) throw Error("No current synthetic exercise to save.");
+            const saved = saveHarvestedEval(pending);
             pendingHarvestSuggestion = undefined;
-            harvestInfo = {
-              scenarioId: saved.scenarioId,
-              reason: pending?.reason ?? reason ?? "operator-harvested",
-              confidence: pending?.confidence ?? 1,
-              savedPath: saved.path,
-            };
-            recordTask("harvest", "saved", `${saved.scenarioId} (${saved.via})`);
-            record("harvest", saved.path);
+            harvestInfo = { scenarioId: exercise.id, reason: exercise.reason, confidence: 1, savedPath: saved.path };
+            recordTask("harvest", saved.reused ? "already saved" : "saved", exercise.id);
+            record("harvest", "Synthetic exercise · " + exercise.id);
+            evaluateExercise(saved, lastCtx);
             return saved;
           },
         });
@@ -379,16 +383,17 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
 
   const resetBranch = (ctx?: ExtensionContext) => {
     clearEfficiency(session);
+    clearWorkers(session);
     busy = false;
     lastCtx = ctx;
-    retryHarvest = undefined;
-    harvestGeneration++;
     harvestInfo = undefined;
     pendingHarvestSuggestion = undefined;
     health.read(ctx);
   };
 
   pi.on("session_start", async (_ev, ctx) => {
+    forgetSuggestion();
+    privateSession = false;
     resetBranch(ctx);
     ecosystemActivity.length = 0;
     runningTools.clear();
@@ -438,6 +443,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       );
   });
   pi.on("session_tree", (_ev, ctx) => {
+    forgetSuggestion();
     resetBranch(ctx);
     panel.current?.push(stateOf());
   });
@@ -445,14 +451,27 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     lastCtx = ctx;
     panel.current?.push(stateOf());
   });
-  pi.events?.on?.("principal:thrash-detected:v1", (payload: unknown) => {
-    const p = payload as { command?: string; signature?: string } | undefined;
-    harvestTracker.markThrash(`${p?.command ?? "check"}: ${p?.signature ?? "thrash"}`);
+  pi.events?.on?.("principal:private-stop:v1", () => {
+    privateSession = true;
+    forgetSuggestion();
   });
-  pi.events?.on?.("pi-daddy:review-blocker:v1", (payload: unknown) => {
-    harvestTracker.markReviewBlocker((payload as { feedback?: string } | undefined)?.feedback);
+  pi.events?.on?.("principal:thrash-detected:v1", () => {
+    if (acceptingSignals) harvestTracker.markThrash();
   });
-  pi.on("before_agent_start", (ev) => harvestTracker.reset(String((ev as { prompt?: string }).prompt ?? "")));
+  pi.events?.on?.("principal:review-gap:v1", () => {
+    if (acceptingSignals) harvestTracker.markReviewBlocker();
+  });
+  pi.events?.on?.("pi-daddy:review-blocker:v1", () => {
+    if (acceptingSignals) harvestTracker.markReviewBlocker();
+  });
+  pi.on("before_agent_start", (_ev, ctx) => {
+    forgetSuggestion();
+    try {
+      acceptingSignals = canPropose(ctx) && (readEcosystemConfig()?.harvest?.mode ?? "auto") !== "off";
+    } catch {
+      acceptingSignals = false;
+    }
+  });
   pi.on("agent_start", (_ev, ctx) => {
     busy = true;
     record("agent", "run started", ctx);
@@ -490,7 +509,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       runningTools.set(ev.toolCallId, label);
       activity(label + " · started");
     }
-    harvestTracker.observeToolStart(name, row.args);
+    if (acceptingSignals) harvestTracker.observeToolStart(name);
     if ((name.startsWith("delegate") && name !== "delegate_describe") || name === "quick_review")
       recordTask(name, "running", label ?? name);
     record("tool:start", name, ctx);
@@ -513,107 +532,45 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       }
       activity(label + " · " + outcome);
     }
-    harvestTracker.observeToolEnd(row.isError);
+    if (acceptingSignals) harvestTracker.observeToolEnd(row.isError === true);
     if ((name.startsWith("delegate") && name !== "delegate_describe") || name === "quick_review") {
       recordTask(name, row.isError ? "error" : "done", label ?? name);
     }
     record("tool:end", `${name}${row.isError ? " (error)" : ""}`, ctx);
   });
-  pi.on("agent_settled", (_ev, ctx) => {
+  pi.on("agent_settled", (event, ctx) => {
     busy = false;
     record("agent", "settled", ctx);
-    if (session.depth !== 0) return;
-    let cfg;
-    try {
-      cfg = readEcosystemConfig();
-    } catch {
-      // Fail closed on invalid or unreadable ecosystem.json: never classify or save automatically.
+    if (!acceptingSignals || event.aborted) {
+      forgetSuggestion();
       return;
     }
-    const mode = cfg?.harvest?.mode ?? "auto";
-    if (mode === "off") return;
     const signals = harvestTracker.snapshot();
-    if (!hasHarvestSignal(signals)) return;
-    const turn = ++eligibleTurn;
-    retryHarvest = undefined;
-    const run = () => {
-      const generation = harvestGeneration;
-      const cfg = readEcosystemConfig();
-      const mode = cfg?.harvest?.mode ?? "auto";
-      if (mode === "off") return;
-      const registry = (ctx as unknown as { modelRegistry?: HarvestClassifierRegistry }).modelRegistry;
-      const fallbackModel = (ctx as unknown as { model?: unknown }).model;
-      const sessionFile = (
-        ctx as unknown as { sessionManager?: { getSessionFile?: () => string | undefined } }
-      ).sessionManager?.getSessionFile?.();
-      reportActivity("Harvest · checking whether to keep this turn", ctx);
-      // The classifier's model call is recorded in the session file (decision 2026-12-01).
-      void classifyHarvestCandidate({
-        signals,
-        registry: usageMeter(pi).registry(registry, "harvest-classifier"),
-        fallbackModel,
-        ...(cfg?.harvest?.classifier
-          ? {
-              classifier: {
-                model: cfg.harvest.classifier,
-                registry: usageMeter(pi).registry(ctx.modelRegistry, "harvest-classifier"),
-              },
-            }
-          : {}),
-        minConfidence: cfg?.harvest?.classifier
-          ? thresholdFor(cfg.harvest, cfg.harvest.classifier)
-          : (cfg?.harvest?.minConfidence ?? 0.75),
-      })
-        .then((decision) => {
-          if (generation !== harvestGeneration || turn !== eligibleTurn) return;
-          if (["classifier-unavailable", "classifier-error", "classifier-incomplete"].includes(decision.reason))
-            throw Error(decision.reason);
-          if (!decision.harvest) {
-            reportActivity("Harvest · no new regression suggested", ctx);
-            return;
-          }
-          if (mode === "auto") {
-            const saved = saveHarvestedEval({
-              cwd: ctx.cwd,
-              scenarioId: decision.scenarioId,
-              signals,
-              reason: decision.reason,
-              sessionFile,
-            });
-            if (!saved.saved || !saved.path) return;
-            pendingHarvestSuggestion = undefined;
-            harvestInfo = {
-              scenarioId: saved.scenarioId,
-              reason: decision.reason,
-              confidence: decision.confidence,
-              savedPath: saved.path,
-            };
-            recordTask("harvest", "auto-saved", `${saved.scenarioId} (${Math.round(decision.confidence * 100)}%)`);
-            record("harvest", `auto-saved ${saved.path}`, ctx);
-          } else {
-            pendingHarvestSuggestion = {
-              scenarioId: decision.scenarioId,
-              reason: decision.reason,
-              confidence: decision.confidence,
-              signals,
-              sessionFile,
-              cwd: ctx.cwd,
-            };
-            harvestInfo = { scenarioId: decision.scenarioId, reason: decision.reason, confidence: decision.confidence };
-            record("harvest", `candidate ${decision.scenarioId} — press [h] to save`, ctx);
-          }
-        })
-        .catch(() => {
-          if (generation !== harvestGeneration || turn !== eligibleTurn) return;
-          retryHarvest = run;
-          const hint = "Choose a working classifier in /dashboard settings and save to retry this turn.";
-          record("harvest", "Classifier unavailable: " + (cfg?.harvest?.classifier ?? "fast chat model"), ctx);
-          if (ctx.hasUI) ctx.ui.notify?.(hint, "warning");
-        });
-    };
-    run();
+    forgetSuggestion();
+    try {
+      if (!canPropose(ctx)) return;
+      const mode = readEcosystemConfig()?.harvest?.mode ?? "auto";
+      const exercise = exerciseFor(signals);
+      if (!exercise || (mode !== "suggest" && mode !== "auto")) return;
+      const info = { scenarioId: exercise.id, reason: exercise.reason, confidence: 1 };
+      if (mode === "suggest") {
+        pendingHarvestSuggestion = signals;
+        harvestInfo = info;
+        record("harvest", "Proposed synthetic exercise · " + exercise.id + " · Save exercise in the dashboard", ctx);
+        return;
+      }
+      const saved = saveHarvestedEval(signals);
+      harvestInfo = { ...info, savedPath: saved.path };
+      recordTask("harvest", saved.reused ? "already saved" : "auto-saved", exercise.id);
+      record("harvest", "Synthetic exercise · " + exercise.id, ctx);
+      evaluateExercise(saved, ctx);
+    } catch {
+      record("harvest", "No exercise saved. Check the local Skill Harness and Harvest settings.", ctx);
+    }
   });
   pi.on("session_shutdown", async () => {
+    privateSession = true;
+    forgetSuggestion();
     resetBranch();
     classifierSettings.reset();
     await stopPanel().catch(() => {});

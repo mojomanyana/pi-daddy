@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { cases, corpusHash, inspect, modelLabels, pairedRun, summarize } from "./benchmark.mjs";
-import { hasHarvestSignal } from "../../packages/pi-daddy/src/products/session-harvest.ts";
+import { hasHarvestSignal } from "./historical-classifier.ts";
 
 export default function (pi) {
   const path = process.env.PI_HARVEST_BENCH_REPORT;

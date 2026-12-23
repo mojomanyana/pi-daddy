@@ -1,6 +1,5 @@
 import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
-import { ENV_CONTEXT } from "../src/kernel/env-names.ts";
-import type { GrantsSession } from "./session.ts";
+import { ENV_CONTEXT, ENV_WORKER_CONTEXT, ENV_REVIEW_FOCUS } from "../src/kernel/env-names.ts";
 
 export const READ_GUIDANCE =
   "Reuse visible file text when current. Read again after possible changes or for verification. Prefer targeted line ranges and bounded command output.";
@@ -12,7 +11,12 @@ const supported = new Set(["read", "bash", "grep", "find", "ls"]);
 type Messages = ContextWithSystemEvent["messages"];
 type Result = Extract<Messages[number], { role: "toolResult" }>;
 type Operation = { name: string; key: string };
-type Observation = { read: boolean; repeat: boolean; chars: number; omitted: number };
+type Observation = {
+  read: boolean;
+  repeat: boolean;
+  chars: number;
+  omitted: number;
+};
 export interface ContextStats {
   reads: number;
   repeatReads: number;
@@ -42,14 +46,17 @@ export function contextLines(value: unknown): string[] | undefined {
     "Est. duplicate tokens " + s.duplicateTokens + " · omitted " + s.omittedTokens,
   ];
 }
-const live = new WeakMap<GrantsSession, ContextStats>();
-export const currentEfficiency = (session: GrantsSession) => live.get(session);
-export function clearEfficiency(session: GrantsSession) {
+const live = new WeakMap<object, ContextStats>();
+export const currentEfficiency = (session: object) => live.get(session);
+export function clearEfficiency(session: object) {
   live.delete(session);
 }
 export function efficiencyMode() {
   const value = process.env[ENV_CONTEXT];
   return value === undefined || value === "auto" ? "auto" : value === "observe" ? "observe" : "off";
+}
+export function allowReviewFocus(role: string | undefined, signOff: boolean) {
+  return role === "review" && !signOff && efficiencyMode() === "auto" && process.env[ENV_REVIEW_FOCUS] === "1";
 }
 function amount(x: unknown) {
   return typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : 0;
@@ -165,7 +172,10 @@ export function projectContext(
     );
     if (replacement !== text) {
       out ??= messages.slice();
-      const changed = { ...m, content: [{ type: "text" as const, text: replacement }] };
+      const changed = {
+        ...m,
+        content: [{ type: "text" as const, text: replacement }],
+      };
       if ("structuredContent" in changed) changed.structuredContent = replacement;
       out[index] = changed;
     }
@@ -174,8 +184,9 @@ export function projectContext(
 }
 
 // Only numeric summaries reach the side panel and session health record.
-export function beginEfficiency(session: GrantsSession) {
-  const mode = efficiencyMode();
+export function beginEfficiency(session: object, worker = false) {
+  const parentMode = efficiencyMode();
+  const mode = worker && parentMode === "auto" && process.env[ENV_WORKER_CONTEXT] !== "auto" ? "observe" : parentMode;
   clearEfficiency(session);
   if (mode === "off") return;
   const stats: ContextStats = {
@@ -198,7 +209,13 @@ export function beginEfficiency(session: GrantsSession) {
       if (supported.has(name)) ids.add(id);
     },
     usage(
-      usage: { input?: number; cacheRead?: number; cacheWrite?: number; output?: number; totalTokens?: number },
+      usage: {
+        input?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+        output?: number;
+        totalTokens?: number;
+      },
       windowSize: number,
     ) {
       const fresh = amount(usage?.input) + amount(usage?.cacheWrite);
