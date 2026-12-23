@@ -1,3 +1,4 @@
+import { sessionHooks } from "./session-hooks.ts";
 /**
  * The one automatic retry of a replay-safe child (owner decision 2026-11-17), through the tools as the extension
  * registers them. Inert Node scripts named `pi` stand in for the child and count their own launches, so each test
@@ -148,7 +149,7 @@ async function harness(
     ...env,
   });
   const tools = new Map<string, Tool>();
-  const hooks = new Map<string, (e: unknown, c: unknown) => unknown>();
+  const hooks = sessionHooks();
   const activeTools = new Set(["read", "grep", "find", "ls", "bash"]);
   const prompts: string[] = [];
   const notes: string[] = [];
@@ -175,7 +176,7 @@ async function harness(
   );
   grantsExtension(
     {
-      on: (name: string, handler: (e: unknown, c: unknown) => unknown) => void hooks.set(name, handler),
+      on: hooks.on,
       registerTool: (spec: Tool & { name: string }) => void tools.set(spec.name, spec),
       registerCommand: () => {},
       getAllTools: () => toolSources(),
@@ -194,7 +195,7 @@ async function harness(
     } as never,
     session,
   );
-  await hooks.get("session_start")!({}, ctx);
+  await hooks.get("session_start")({}, ctx);
   const launches = async (): Promise<
     Array<{ task: string; attempt: number; model: string | null; execution: string }>
   > => {

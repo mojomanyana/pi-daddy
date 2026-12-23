@@ -1,3 +1,4 @@
+import { sessionHooks } from "./session-hooks.ts";
 /**
  * Child model usage reaches the delegating Pi session once (owner decision 2026-11-17).
  *
@@ -674,7 +675,7 @@ async function harness(script: string, env: Record<string, string> = {}) {
     ...env,
   });
   const tools = new Map<string, Tool>(),
-    hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>(),
+    hooks = sessionHooks(),
     active = new Set(["read"]);
   const ctx = {
     cwd: dir,
@@ -683,20 +684,7 @@ async function harness(script: string, env: Record<string, string> = {}) {
     modelRegistry: { find: () => undefined },
   };
   grantsExtension({
-    on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
-      const earlier = hooks.get(name);
-      // Pi's runner (`emitToolResult`) gives each handler the event as the handlers before it left it.
-      hooks.set(
-        name,
-        name === "tool_result" && earlier
-          ? async (event, ctx) => {
-              const first = (await earlier(event, ctx)) as object | undefined;
-              const second = (await handler({ ...(event as object), ...first }, ctx)) as object | undefined;
-              return first || second ? { ...first, ...second } : undefined;
-            }
-          : handler,
-      );
-    },
+    on: hooks.on,
     registerTool: (spec: Tool & { name: string }) => void tools.set(spec.name, spec),
     registerCommand: () => {},
     getAllTools: () => toolSources(),
@@ -706,10 +694,10 @@ async function harness(script: string, env: Record<string, string> = {}) {
       names.forEach((name) => active.add(name));
     },
   } as never);
-  await hooks.get("session_start")!({}, ctx);
+  await hooks.get("session_start")({}, ctx);
   const run = (tool: string, id: string, params: unknown) =>
     tools.get(tool)!.execute(id, params, undefined, undefined, ctx);
-  const toolResult = (event: object) => hooks.get("tool_result")!({ type: "tool_result", ...event }, ctx) as any;
+  const toolResult = (event: object) => hooks.get("tool_result")({ type: "tool_result", ...event }, ctx) as any;
   /**
    * As Pi 1.0.4 and 1.5.2 run a tool (`agent-loop.js` `executePreparedToolCall` and `finalizeExecutedToolCall`): a
    * throw becomes a bare error result, then the `tool_result` handler runs on every result, and its `usage` and

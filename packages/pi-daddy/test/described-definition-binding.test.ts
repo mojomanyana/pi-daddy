@@ -1,3 +1,4 @@
+import { sessionHooks } from "./session-hooks.ts";
 /**
  * Governed delegation binds the current selected definition by default. An explicit describe remembers that
  * agent's snapshot across reload; strict mode requires the handshake for Principal definitions.
@@ -24,8 +25,8 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import grantsExtension from "../extensions/grants.ts";
 import {
@@ -36,7 +37,7 @@ import {
 import { ENV_PUBLIC_EVIDENCE_DIR } from "../src/kernel/env-names.ts";
 import { GRANT_ENV_KEYS } from "../src/kernel/propagation.ts";
 import { selectedDefinitions } from "../src/kernel/selected-definitions.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
@@ -110,19 +111,18 @@ async function harness(mode: DescribeMode = "default", env: Record<string, strin
   const bin = join(dir, "bin");
   await mkdir(bin);
   const launches = join(dir, "launches");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`
+  await installPiFixture(
+    bin,
+    `
 const prompts = process.argv.flatMap((arg, i) => arg === "--append-system-prompt" ? [process.argv[i + 1]] : []);
 const launch = { task: process.argv.at(-1), prompts };
 require("node:fs").appendFileSync(${JSON.stringify(launches)}, JSON.stringify(launch) + "\\n");
 console.log("CHILD DONE");
-`),
+`,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const ledger = join(dir, "ledger.jsonl");
   Object.assign(process.env, {
-    PATH: `${bin}:${saved.get("PATH")}`,
+    PATH: `${bin}${delimiter}${saved.get("PATH")}`,
     PI_CODING_AGENT_DIR: dir, // a private existing root, so the durable operation owner binds
     PI_DADDY_GRANT: "tool:read,tool:bash,tool:delegate,agent:build,agent:review,agent:notes,agent:shell",
     PI_DADDY_LEDGER: ledger,
@@ -160,9 +160,9 @@ console.log("CHILD DONE");
   /** One Pi extension runtime: a reload or a replaced session builds a new one, as Pi does. */
   const load = () => {
     const tools = new Map<string, any>();
-    const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    const hooks = sessionHooks();
     grantsExtension({
-      on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => void hooks.set(name, handler),
+      on: hooks.on,
       registerTool: (spec: { name: string }) => void tools.set(spec.name, spec),
       registerCommand: () => {},
       getAllTools: () => native,
@@ -174,8 +174,8 @@ console.log("CHILD DONE");
   };
   let runtime = load();
   const start = async (reason?: string) => {
-    await runtime.hooks.get("session_start")!(reason ? { reason } : {}, ctx);
-    await runtime.hooks.get("before_provider_request")!({ payload: { tools: active.map((name) => ({ name })) } }, ctx);
+    await runtime.hooks.get("session_start")(reason ? { reason } : {}, ctx);
+    await runtime.hooks.get("before_provider_request")({ payload: { tools: active.map((name) => ({ name })) } }, ctx);
   };
   await start();
 
@@ -204,20 +204,20 @@ console.log("CHILD DONE");
     launched: async () => (await childLaunches()).length,
     /** Pi's `/reload`: the old runtime shuts down, a new one starts for the same session manager. */
     reload: async () => {
-      await runtime.hooks.get("session_shutdown")!({ reason: "reload" }, ctx);
+      await runtime.hooks.get("session_shutdown")({ reason: "reload" }, ctx);
       runtime = load();
       await start("reload");
     },
     /** A replaced session (`/new`, resume, fork): a new session manager, on a new runtime or this one. */
     replace: async (reason: string, newRuntime: boolean) => {
-      await runtime.hooks.get("session_shutdown")!({ reason }, ctx);
+      await runtime.hooks.get("session_shutdown")({ reason }, ctx);
       ctx = { ...ctx, sessionManager: newOwner() };
       if (newRuntime) runtime = load();
       await start(reason);
     },
-    tree: () => runtime.hooks.get("session_tree")!({ type: "session_tree", newLeafId: null, oldLeafId: null }, ctx),
+    tree: () => runtime.hooks.get("session_tree")({ type: "session_tree", newLeafId: null, oldLeafId: null }, ctx),
     edit: (phase: string, text: string) => writeDefinitions(root, { [phase]: text }),
-    close: () => runtime.hooks.get("session_shutdown")!({ reason: "quit" }, ctx),
+    close: () => runtime.hooks.get("session_shutdown")({ reason: "quit" }, ctx),
   };
 }
 
@@ -713,30 +713,33 @@ test("a changed definition cannot reuse an operation retained for the old one", 
   }
 });
 
-test("public capture preserves the caller's requested ID for selected, remembered and supplied bindings", async () => {
+test("capture preserves selected, remembered and supplied bindings without changing the result", async () => {
   const f = await harness("default", { [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("described-binding-capture-") });
-  const manifest = async (result: any) => {
-    const status = JSON.parse(result.content.at(-1).text.slice("Public evidence capture: ".length));
-    assert.equal(status.status, "captured");
-    return JSON.parse(await readFile(status.ref.path, "utf8"));
-  };
   try {
-    const automatic = await manifest(await f.call("delegate", { agent: "build", task: "selected" }));
+    const automatic = await f.call("delegate", { agent: "build", task: "selected" });
     const id = await f.describe("build");
-    assert.deepEqual(
-      automatic.requested.map((row: any) => [row.requestedDefinitionId, row.definitionId]),
-      [[null, id]],
-    );
-    const filled = await manifest(await f.call("delegate", { agent: "build", task: "remembered" }));
-    assert.deepEqual(
-      filled.requested.map((row: any) => [row.requestedDefinitionId, row.definitionId]),
-      [[null, id]],
-    );
-    const explicit = await manifest(await f.call("delegate", { agent: "build", definitionId: id, task: "supplied" }));
-    assert.deepEqual(
-      explicit.requested.map((row: any) => [row.requestedDefinitionId, row.definitionId]),
-      [[id, id]],
-    );
+    const filled = await f.call("delegate", { agent: "build", task: "remembered" });
+    const explicit = await f.call("delegate", { agent: "build", definitionId: id, task: "supplied" });
+    for (const [result, binding, requested] of [
+      [automatic, selected(id), null],
+      [filled, remembered(id), null],
+      [explicit, supplied(id), id],
+    ] as const) {
+      assert.deepEqual(result.details.definitionBinding, binding);
+      const status = JSON.parse(result.content.at(-1).text.slice("Public evidence capture: ".length));
+      if (process.platform !== "linux") {
+        assert.equal(status.status, "failed");
+        assert.equal(status.ref, undefined);
+        assert.match(status.reason, /Linux directory/);
+        continue;
+      }
+      assert.equal(status.status, "captured");
+      const manifest = JSON.parse(await readFile(status.ref.path, "utf8"));
+      assert.deepEqual(
+        manifest.requested.map((row: any) => [row.requestedDefinitionId, row.definitionId]),
+        [[requested, id]],
+      );
+    }
   } finally {
     await f.close();
   }

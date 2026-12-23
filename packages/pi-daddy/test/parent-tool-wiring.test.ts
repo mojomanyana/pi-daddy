@@ -1,3 +1,4 @@
+import { sessionHooks } from "./session-hooks.ts";
 /**
  * Parent-run tools as the extension actually wires them (decision of 2026-11-17).
  *
@@ -159,7 +160,7 @@ async function harness(
 
   const registered = new Map<string, any>();
   const commands = new Map<string, any>();
-  const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+  const hooks = sessionHooks();
   const notes: Array<[string, string]> = [];
   const executed: Array<{ name: string; args: unknown; signal?: AbortSignal }> = [];
   const native = toolSources().map((tool) => ({ ...tool, description: tool.name, parameters: {}, exposure: "direct" }));
@@ -207,7 +208,7 @@ async function harness(
   const session = createGrantsSession(EXTENSION_PATH, undefined, OBSERVER_PATH);
   grantsExtension(
     {
-      on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => void hooks.set(name, handler),
+      on: hooks.on,
       registerTool: (spec: { name: string }) => void registered.set(spec.name, spec),
       registerCommand: (name: string, spec: unknown) => void commands.set(name, spec),
       getAllTools: () => [...native, scoutInfo],
@@ -223,14 +224,14 @@ async function harness(
     } as never,
     session,
   );
-  await hooks.get("session_start")!({}, ctx);
-  await hooks.get("before_provider_request")!({ payload: { tools: active.map((name) => ({ name })) } }, ctx);
+  await hooks.get("session_start")({}, ctx);
+  await hooks.get("before_provider_request")({ payload: { tools: active.map((name) => ({ name })) } }, ctx);
   const children = async () =>
     (await readFile(record, "utf8").catch(() => ""))
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
-  const close = () => hooks.get("session_shutdown")!({ reason: "quit" }, ctx);
+  const close = () => hooks.get("session_shutdown")({ reason: "quit" }, ctx);
   return { dir, ctx, session, tools: registered, commands, executed, children, notes, close, prompts: () => prompts };
 }
 
