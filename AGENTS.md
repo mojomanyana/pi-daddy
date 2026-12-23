@@ -220,6 +220,11 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+2026-12-23. Count visible Bookie and Scout repeats separately from ordinary operations. Identical
+requests can have different outcomes. Keep their bodies intact, compare bounded arguments only
+inside the current projection and retain only numbers. Withheld and malformed results supply no
+evidence of a repeat. These observations cannot grant permission or spend a review round.
+
 2026-12-23. Scout owns the research budget and advertises effective values. The dashboard only
 edits these settings when Scout reports all three values. Reset removes one override. Budget
 changes belong to the next investigation. Keep approval and delegation controls independent.

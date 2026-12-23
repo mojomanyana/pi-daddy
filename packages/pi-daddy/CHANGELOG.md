@@ -1,5 +1,9 @@
 # Changelog — pi-daddy
 
+## Unreleased
+
+Open Context use on either dashboard to compare repeated Bookie or Scout requests with identical visible replies. Only numeric totals are retained. Existing context settings and worker behavior stay in effect.
+
 ## 2.4.0 - 2026-12-23
 
 Set Scout's per-investigation search, model call and token allowances from the terminal and web settings. Reset one value independently. These controls require a version of Scout that reports its effective limits.

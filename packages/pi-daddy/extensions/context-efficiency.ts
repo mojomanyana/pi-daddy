@@ -1,6 +1,8 @@
 import type { ContextWithSystemEvent } from "@earendil-works/pi-coding-agent";
 import { ENV_CONTEXT, ENV_WORKER_CONTEXT, ENV_REVIEW_FOCUS } from "../src/kernel/env-names.ts";
 
+import { lookupOwner, lookupKey, lookupText, type LookupCounts } from "./lookup-stats.ts";
+
 export const READ_GUIDANCE =
   "Reuse visible file text when current. Read again after possible changes or for verification. Prefer targeted line ranges and bounded command output.";
 const firstPressure =
@@ -12,12 +14,16 @@ type Messages = ContextWithSystemEvent["messages"];
 type Result = Extract<Messages[number], { role: "toolResult" }>;
 type Operation = { name: string; key: string };
 type Observation = {
+  lookup?: "bookie" | "scout";
+  repeated?: boolean;
   read: boolean;
   repeat: boolean;
   chars: number;
   omitted: number;
 };
 export interface ContextStats {
+  bookie?: LookupCounts;
+  scout?: LookupCounts;
   reads: number;
   repeatReads: number;
   repeatOthers: number;
@@ -36,6 +42,23 @@ export function contextLines(value: unknown): string[] | undefined {
     )
   )
     return;
+  const lookups: string[] = [];
+  for (const name of ["bookie", "scout"] as const) {
+    const stats = s[name];
+    if (!stats) continue;
+    const { calls, repeated, identical } = stats;
+    if ([calls, repeated, identical].every((n) => amount(n) === n) && identical <= repeated && repeated <= calls)
+      lookups.push(
+        (name === "bookie" ? "Bookie" : "Scout") +
+          " repeated requests " +
+          repeated +
+          "/" +
+          calls +
+          " · " +
+          identical +
+          " identical visible replies",
+      );
+  }
   const used = amount(s.percent);
   const pct = s.percent === undefined ? "unknown" : Math.min(100, used) + "%";
   const cache = s.input + s.cached ? Math.round((1000 * s.cached) / (s.input + s.cached)) / 10 + "%" : "—";
@@ -44,6 +67,7 @@ export function contextLines(value: unknown): string[] | undefined {
     "Fresh input " + s.input + " · cached " + s.cached,
     "Repeat reads " + s.repeatReads + "/" + s.reads + " · other repeats " + s.repeatOthers,
     "Est. duplicate tokens " + s.duplicateTokens + " · omitted " + s.omittedTokens,
+    ...lookups,
   ];
 }
 const live = new WeakMap<object, ContextStats>();
@@ -62,7 +86,12 @@ function amount(x: unknown) {
   return typeof x === "number" && Number.isSafeInteger(x) && x >= 0 ? x : 0;
 }
 function operation(name: string, args: Record<string, unknown>): Operation | undefined {
-  if (!supported.has(name) || !args || typeof args !== "object" || Array.isArray(args)) return;
+  if (!args || typeof args !== "object" || Array.isArray(args)) return;
+  if (lookupOwner(name)) {
+    const key = lookupKey(name, args);
+    return key ? { name, key } : undefined;
+  }
+  if (!supported.has(name)) return;
   if (name === "read" && (typeof args.path !== "string" || !args.path)) return;
   if (name === "bash" && (typeof args.command !== "string" || !args.command)) return;
   const fields = Object.keys(args).sort();
@@ -138,6 +167,28 @@ export function projectContext(
     const op = pending.get(m.toolCallId);
     pending.delete(m.toolCallId);
     if (!op || op.name !== m.toolName) continue;
+    const owner = lookupOwner(op.name);
+    if (owner) {
+      const part = Array.isArray(m.content) && m.content.length === 1 ? m.content[0] : undefined;
+      const text = m.isError === false && part?.type === "text" ? lookupText(op.name, part.text) : undefined;
+      if (!text) visible.delete(op.key);
+      else {
+        observe(
+          m.toolCallId,
+          {
+            lookup: owner,
+            read: false,
+            repeated: visible.has(op.key),
+            repeat: visible.get(op.key) === text,
+            chars: 0,
+            omitted: 0,
+          },
+          index,
+        );
+        visible.set(op.key, text);
+      }
+      continue;
+    }
     const text = plain(m);
     if (!text) {
       visible.delete(op.key);
@@ -206,7 +257,7 @@ export function beginEfficiency(session: object, worker = false) {
     stats,
     auto: mode === "auto",
     started(id: string, name: string) {
-      if (supported.has(name)) ids.add(id);
+      if (supported.has(name) || lookupOwner(name)) ids.add(id);
     },
     usage(
       usage: {
@@ -233,6 +284,13 @@ export function beginEfficiency(session: object, worker = false) {
         }
       const projected = projectContext(messages, windowSize, mode === "auto", (id, o, index) => {
         if (latest.get(id) !== index) return;
+        if (o.lookup) {
+          const counts = (stats[o.lookup] ??= { calls: 0, repeated: 0, identical: 0 });
+          counts.calls++;
+          if (o.repeated) counts.repeated++;
+          if (o.repeat) counts.identical++;
+          return;
+        }
         if (o.read) stats.reads++;
         if (o.repeat) {
           if (o.read) stats.repeatReads++;
