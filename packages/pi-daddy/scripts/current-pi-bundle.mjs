@@ -123,7 +123,7 @@ assert.deepEqual(await replay(), content);
 await bookieHooks.get("session_start")();
 assert.match((await replay())[0].text, /reference-only/);
 
-// Exercise the production Harness entry point in the installed package with no global CLI.
+// Exercise the released registry bundle without a global Harness CLI. The v4 pair has a separate interop test.
 const oldPath = process.env.PATH;
 try {
   process.env.PATH = "";
@@ -133,7 +133,7 @@ try {
   const sample = saveHarvestedEval(signal);
   assert.equal(sample.saved, true);
   assert.equal(sample.reused, false);
-  assert.equal(sample.path, join(profile, "pi-daddy", "harvested-evals", "synthetic-v2", sample.scenarioId, "tests", "specification.yaml"));
+  assert.equal(sample.path, join(profile, "pi-daddy", "harvested-evals", "synthetic-v1", sample.scenarioId, "tests", "specification.yaml"));
   assert.equal(sample.via, "skill-harness");
   const spec = engine.parseSpec(readFileSync(sample.path, "utf8"), sample.path);
   assert.deepEqual(spec.scenarios.map((scenario) => scenario.id), [sample.scenarioId]);
