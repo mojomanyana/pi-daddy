@@ -292,10 +292,45 @@ export function currentTaskItem(options: DashboardScreenOptions): DashboardItem 
     : [];
   const policy = options.session?.taskDispatch;
   const controls = policy?.taskId === history.taskId && policy.counts ? policy : undefined;
+  const spend = controls?.usage;
+  const unknownTokens = spend?.partial && !spend.reportedTokens;
   const dispatch = controls
     ? [
         `Task dispatch · ${controls.state} · ${controls.outstanding} awaiting cleanup`,
         `${controls.admitted} total attempts · ${controls.limit === null ? "no shared cap" : "shared limit " + controls.limit}`,
+        ...(controls.reviewReserved ? ["One attempt reserved for final review of the parent task."] : []),
+        ...(spend
+          ? [
+              `Task usage · ${spend.requests} settled · ` +
+                (unknownTokens
+                  ? "tokens unknown"
+                  : (spend.partial ? "at least " : "") + spend.reportedTokens + " reported tokens") +
+                ` · ${spend.partial} incomplete`,
+              ...(unknownTokens
+                ? []
+                : [
+                    spend.unclassified && spend.unclassified === spend.reportedTokens
+                      ? spend.unclassified + " unsplit"
+                      : `${spend.input} fresh · ${spend.cacheRead} cached · ${spend.cacheWrite} written · ${spend.output} output` +
+                        (spend.unclassified ? " · " + spend.unclassified + " unsplit" : ""),
+                  ]),
+              (spend.billedReports
+                ? "Provider reported $" +
+                  spend.providerUsd.toFixed(4) +
+                  " across " +
+                  spend.billedReports +
+                  " of " +
+                  spend.requests +
+                  " requests"
+                : "Provider cost unknown") +
+                (spend.unpriced ? " · " + spend.unpriced + " missing prices" : "") +
+                " · " +
+                Math.round(spend.wallMs / 1000) +
+                " s summed request time",
+            ]
+          : controls.usageUnavailable
+            ? ["Task usage unavailable"]
+            : []),
         ...Object.entries(controls.counts)
           .filter(([owner, c]) => owner === "pi-daddy" || c.admitted || c.limit !== null)
           .map(
@@ -350,7 +385,8 @@ export function currentTaskItem(options: DashboardScreenOptions): DashboardItem 
       ...(controls && !controls.inherited
         ? [
             ":task pause stops new task operations. :task cancel also signals participating workers.",
-            ":task resume allows new work. :task budget [task|pi-daddy|scout|harness|jev] <attempts|off> sets an owner cap.",
+            ":task resume allows new work. :task budget [task|pi-daddy|scout|harness|jev] <attempts|off> sets a cap.",
+            ":task budget with-review <total> reserves one of those attempts for final review.",
           ]
         : []),
     ],

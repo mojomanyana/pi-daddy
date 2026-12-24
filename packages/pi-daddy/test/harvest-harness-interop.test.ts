@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
+import { exerciseChecks } from "../src/products/exercise-checks.ts";
 import { exerciseFor, saveHarvestedEval, harness, type TurnHarvestSignals } from "../src/products/session-harvest.ts";
 after(cleanupTempDirs);
 const sibling = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../skill-harness");
@@ -31,6 +32,7 @@ test(
       cpSync(join(sibling, "node_modules", dep), join(modules, dep), { recursive: true });
     }
     const engine = harness();
+    assert.equal(engine.harvestSessionToSpec, undefined);
     const token = randomUUID();
     const ids = new Set<string>();
     for (const field of ["thrashDetected", "reviewBlocker", "userSteered", "toolFailedAndEdited"] as const) {
@@ -56,16 +58,24 @@ test(
       ids.add(ex.id);
       const scenario = dirname(dirname(receipt.path));
       const spec = readFileSync(receipt.path, "utf8");
-      const description = readFileSync(join(scenario, "SKILL.md"), "utf8");
+      assert.equal(existsSync(join(scenario, "SKILL.md")), false);
       for (const needle of [token, root, process.cwd(), "--secret"]) {
-        assert.ok(!(spec + description).includes(needle));
+        assert.ok(!spec.includes(needle));
       }
       const parsed = engine.parseSpec(spec, receipt.path).scenarios;
       assert.equal(parsed.length, 1);
-      assert.deepEqual(parsed[0].turns, [ex.prompt]);
+      assert.equal(parsed[0].turns.length, 1);
+      assert.equal(parsed[0].id, ex.id);
       assert.equal(parsed[0].critical, true);
-      assert.ok(parsed[0].checklist.some((row: string) => row.includes(ex.note)));
+      assert.deepEqual(parsed[0], engine.readHarvestExercise(ex.id, receipt.path));
       assert.equal(engine.lintSkill(scenario).filter((e: { severity: string }) => e.severity !== "info").length, 0);
+      const signal = ["thrashDetected", "reviewBlocker", "userSteered", "toolFailedAndEdited"].indexOf(field);
+      const decision = Array.from({ length: 6 }, (_, i) => i === signal);
+      const accepted = exerciseChecks(receipt, decision);
+      assert.ok(accepted.readyForReview && !accepted.adopted && accepted.controls === 6);
+      assert.ok(exerciseChecks(receipt, decision).reused);
+      const regression = exerciseChecks(receipt, Array(6).fill(false));
+      assert.ok(!regression.readyForReview && !regression.adopted && regression.failed === 1);
       const again = saveHarvestedEval(signals);
       assert.equal(again.path, receipt.path);
       assert.equal(again.reused, true);
@@ -74,11 +84,15 @@ test(
       linkSync(receipt.path, alias);
       assert.throws(() => saveHarvestedEval(signals), /Unexpected test file/);
       unlinkSync(alias);
+      writeFileSync(receipt.path, spec + "# " + token);
+      assert.throws(() => saveHarvestedEval(signals));
+      assert.throws(() => engine.readHarvestExercise(ex.id, receipt.path));
+      assert.throws(() => exerciseChecks(receipt, decision));
       writeFileSync(receipt.path, "scenarios: []\n");
       assert.throws(() => saveHarvestedEval(signals));
       assert.equal(readFileSync(receipt.path, "utf8"), "scenarios: []\n");
     }
     assert.equal(ids.size, 4);
-    assert.deepEqual(readdirSync(join(root, "pi-daddy", "harvested-evals", "synthetic-v1")).sort(), [...ids].sort());
+    assert.deepEqual(readdirSync(join(root, "pi-daddy", "harvested-evals", "synthetic-v2")).sort(), [...ids].sort());
   },
 );

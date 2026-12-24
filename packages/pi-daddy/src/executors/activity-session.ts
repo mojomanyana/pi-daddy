@@ -21,6 +21,8 @@ import {
   DELEGATION_RESULT_TOOLS,
   delegationCallIds,
   MODEL_USAGE_ENTRY,
+  claimToolUsage,
+  modelReceipts,
   type ObservedChildUsage,
 } from "./child-usage.ts";
 import { tmpdir } from "node:os";
@@ -216,8 +218,10 @@ async function readChildUsage(
   let delegated: ObservedChildUsage | undefined;
   // This turn's delegation calls still without a result, by id: a child stopped while it waited on its own child.
   const unanswered = new Map<string, number>();
-  // This turn's extension model calls (`MODEL_USAGE_ENTRY`) started and not yet ended.
-  const openCalls = new Set<string>();
+  // A scoped call needs usage on its enclosing result before this total is complete.
+  const receipts = modelReceipts();
+  const toolTotals = new Map<string, boolean>();
+  const pendingTools = new Set<string>();
   try {
     const read = await readBoundedBytes(resolved, { maxBytes: MAX_USAGE_SESSION_BYTES, timeoutMs: 3000 });
     if (!read.ok)
@@ -260,31 +264,35 @@ async function readChildUsage(
           resolvedModel = { provider: message.provider, modelId: message.model };
         if (message.role === "assistant")
           for (const id of delegationCallIds(message.content)) unanswered.set(id, (unanswered.get(id) ?? 0) + 1);
-        // Counted in this child's session total, but these are its descendants' calls, not its own (2026-11-17).
-        if (message.role === "toolResult" && DELEGATION_RESULT_TOOLS.has(String(message.toolName))) {
-          const waiting = unanswered.get(String(message.toolCallId)) ?? 0;
-          if (waiting > 0) unanswered.set(String(message.toolCallId), waiting - 1);
-          delegated = addDelegationResult(delegated, message);
-          if (!delegated) return { unavailable: "session-invalid" };
-          continue;
-        }
         usage = object(message.usage);
-        if (message.role === "toolResult" && !usage) continue;
+        if (message.role === "toolResult") {
+          const delegation = DELEGATION_RESULT_TOOLS.has(String(message.toolName));
+          if (!usage && !delegation) continue;
+          if (!claimToolUsage(toolTotals, message.toolCallId, !!usage, object(message.nestedCalls)?.calls)) {
+            incomplete = true;
+            continue;
+          }
+          // Descendants contribute to the tree total. The ledger counts this child's own calls separately.
+          if (delegation) {
+            const key = String(message.toolCallId);
+            const waiting = unanswered.get(key) ?? 0;
+            if (waiting > 0) unanswered.set(key, waiting - 1);
+            delegated = addDelegationResult(delegated, message);
+            if (!delegated) return { unavailable: "session-invalid" };
+            continue;
+          }
+        }
       } else if (entry.type === "custom" && entry.customType === MODEL_USAGE_ENTRY) {
-        // A model call an extension made itself (decision 2026-12-01). One made inside a tool reaches this total as
-        // that tool's result usage, so only a call outside any tool adds its own; any call without usage, or
-        // started and never ended, leaves the child's own usage unknown.
         const data = object(entry.data);
-        if (data?.kind !== "started" && data?.kind !== "call") continue;
-        const call = data.call;
-        if (typeof call !== "string" || !call) return { unavailable: "session-invalid" };
-        if (data.kind === "started") {
-          openCalls.add(call);
+        if (!data) return { unavailable: "session-invalid" };
+        const kind = receipts.observe(data);
+        if (!kind) continue;
+        if (kind === "invalid" || data.usageUnavailable !== undefined || !object(data.usage)) incomplete = true;
+        if (incomplete) continue;
+        if (kind !== "direct") {
+          pendingTools.add(data.toolCallId as string);
           continue;
         }
-        openCalls.delete(call);
-        if (data.usageUnavailable !== undefined || !object(data.usage)) incomplete = true;
-        if (incomplete || data.toolCallId !== undefined) continue;
         usage = object(data.usage);
       } else if (["usage", "compaction", "branch_summary"].includes(entry.type)) {
         usage = object((entry as unknown as Record<string, unknown>).usage);
@@ -316,7 +324,8 @@ async function readChildUsage(
         return { unavailable: "session-invalid" };
       found = true;
     }
-    if (openCalls.size > 0) incomplete = true;
+    if (receipts.pending()) incomplete = true;
+    for (const id of pendingTools) if (!toolTotals.get(id)) incomplete = true;
     delegated = addUnansweredCalls(
       delegated,
       [...unanswered.values()].reduce((sum, waiting) => sum + waiting, 0),

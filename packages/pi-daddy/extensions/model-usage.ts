@@ -33,13 +33,7 @@ import type { ChildUsageTotals } from "../src/governance/ledger-events.ts";
 
 export { MODEL_USAGE_ENTRY };
 
-export type ModelUsagePurpose =
-  | "quick-review"
-  | "tournament-judge"
-  | "tournament-candidate"
-  | "harvest-classifier"
-  | "classifier-routing"
-  | "classifier-test";
+export type ModelUsagePurpose = "quick-review" | "tournament-judge" | "tournament-candidate" | "classifier-test";
 
 export type RecordedUsage = ChildUsageTotals & { cost: ChildUsageTotals["cost"] & { totalFromProvider?: true } };
 

@@ -26,4 +26,4 @@ jobs:
         working-directory: packages/pi-daddy
         run: npm test
       - working-directory: packages/pi-daddy
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --tag "${{ contains(github.ref_name, '-v4.') && 'principal-v4' || 'latest' }}"

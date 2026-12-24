@@ -2,9 +2,7 @@
  * Governed children's model usage, as the delegating Pi session accounts it (owner decision 2026-11-17).
  *
  * Pi adds a tool result's `usage` to the session that ran the tool: the persisted tool result message, session
- * statistics, the footer and cost (Pi 0.81.0 and later; read in 1.0.4 and 1.5.2). `delegate`, `delegate_all` and
- * `delegate_chain` report there what their children were observed to spend, so a session that delegates its work
- * does not look cheap. A call that throws reports through Pi's `tool_result` hook instead
+ * statistics, the footer and cost. Delegation tools report the observed cost of their children. A call that throws reports through Pi's `tool_result` hook instead
  * (`extensions/child-usage-report.ts`). A host without that accounting does not keep the field, and nothing else
  * changes.
  *
@@ -33,11 +31,54 @@ import type { ChildUsageTotals } from "../governance/ledger-events.ts";
  */
 export const MODEL_USAGE_ENTRY = "pi-daddy:model-usage:v1";
 
-/**
- * The tools whose results report children's usage. `delegate_describe` starts nothing. `delegate_chain` was removed in
- * 2.0.0; its results are still read, so a session written before then counts its children the same.
- */
-export const DELEGATION_RESULT_TOOLS: ReadonlySet<string> = new Set(["delegate", "delegate_all", "delegate_chain"]);
+/** A tool total includes its nested calls. Reject overlaps before changing any coverage. */
+export function claimToolUsage(reported: Map<string, boolean>, id: unknown, measured: boolean, nested: unknown) {
+  const children = measured && Array.isArray(nested) ? nested : [];
+  if ((typeof id === "string" && reported.has(id)) || children.some((child) => reported.has(child?.id))) return false;
+  if (typeof id === "string" && id) reported.set(id, measured);
+  for (const child of children) if (typeof child?.id === "string" && child.id) reported.set(child.id, true);
+  return true;
+}
+
+/** Keep only the binding until completion and a tombstone for a repeated call ID. */
+export function modelReceipts() {
+  const seen = new Map<string, { purpose: string; tool?: string } | null>();
+  let pending = 0;
+  function observe(row: Record<string, unknown>) {
+    const { v, kind, call, purpose, toolCallId: tool } = row;
+    if (kind === "tool") return;
+    if (
+      v !== 1 ||
+      typeof call !== "string" ||
+      !call ||
+      call.length > 256 ||
+      typeof purpose !== "string" ||
+      !purpose ||
+      purpose.length > 64 ||
+      (tool !== undefined && (typeof tool !== "string" || !tool || tool.length > 256))
+    )
+      return "invalid";
+    const start = seen.get(call);
+    if (start === null) return "invalid";
+    if (kind === "started") {
+      if (start) return "invalid";
+      seen.set(call, { purpose, tool });
+      pending++;
+      return;
+    }
+    if (kind !== "call") return "invalid";
+    seen.set(call, null);
+    if (start) {
+      pending--;
+      if (start.purpose !== purpose || start.tool !== tool) return "invalid";
+    }
+    return tool === undefined ? "direct" : start ? "paired" : "scoped";
+  }
+  return { observe, pending: () => pending > 0 };
+}
+
+/** Only these tools report governed child sessions. Tournament calls have their own meter. */
+export const DELEGATION_RESULT_TOOLS: ReadonlySet<string> = new Set(["delegate", "delegate_all"]);
 
 /**
  * The largest value accepted for one usage figure: a child's report, a delegation result read back, or a sum
@@ -269,12 +310,16 @@ export function observedUsageOf(error: unknown): ObservedChildUsage | undefined 
 export function childUsageInSession(
   entries: readonly unknown[],
 ): { results: number; recorded: number; cost: number } | undefined {
+  const reported = new Map<string, boolean>();
   let results = 0,
     recorded = 0,
     cost = 0;
   for (const entry of entries) {
     const message = object(object(entry)?.type === "message" ? object(entry)!.message : undefined);
+    if (message?.role === "user") reported.clear();
     if (message?.role !== "toolResult" || !DELEGATION_RESULT_TOOLS.has(String(message.toolName))) continue;
+    if (!claimToolUsage(reported, message.toolCallId, message.usage !== undefined, object(message.nestedCalls)?.calls))
+      return undefined;
     const record = object(object(message.details)?.childUsage);
     if (!childUsageRecord(record)?.reported) continue;
     results += 1;

@@ -22,6 +22,10 @@ import {
 import { providerToolOutput } from "./execution-evidence-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
+// The optional exporter requires Linux directory descriptors. Test the refusal separately elsewhere.
+const exportTest = (name: string, run: () => Promise<void>) =>
+  test(name, { skip: process.platform !== "linux" && "Linux directory descriptor export" }, run);
+
 const hash = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const response = () => ({
   isError: true,
@@ -51,7 +55,7 @@ test("capture is off by default, performs no writes and leaves the original retu
   const d = (await selectedDefinitions(fixture.commands)).definitions.get("plain")!;
   assert.equal(d.sourceSnapshot, undefined, "off must not retain source byte copies in memory");
 });
-test("exact public response survives capture and provider conversion; private details never enter files", async () => {
+test("capture preserves the returned answer and keeps private details out of files", async () => {
   const root = await tempDir("public-return-");
   const result = response();
   const output = publicEvidenceCall(
@@ -65,6 +69,14 @@ test("exact public response survives capture and provider conversion; private de
   assert.equal(output.isError, result.isError);
   assert.deepEqual(output.content.slice(0, -1), result.content);
   const status = captureStatus(output);
+  if (process.platform !== "linux") {
+    assert.equal(status.status, "failed");
+    assert.equal(status.ref, undefined);
+    assert.match(status.reason, /Linux directory/);
+    assert.deepEqual(await readdir(root), []);
+    assert.doesNotMatch(providerToolOutput(output), /NEVER_STORE_THIS_DETAIL/);
+    return;
+  }
   assert.equal(status.status, "captured");
   assert.ok(providerToolOutput(output).includes(status.ref.sha256));
   const bytes = await readFile(status.ref.path);
@@ -85,63 +97,66 @@ test("exact public response survives capture and provider conversion; private de
   assert.equal((await stat(status.ref.path)).mode & 0o777, 0o600);
   assert.equal((await stat(join(root, manifest.captureId))).mode & 0o777, 0o700);
 });
-test("describe captures exact admitted source bytes and dispatched body despite later source replacement", async () => {
-  const fixture = await definitionFixture(),
-    root = await tempDir("public-describe-");
-  const selected = await selectedDefinitions(fixture.commands, true);
-  const definition = selected.definitions.get("plain")!;
-  assert.ok(Object.isFrozen(definition.sourceSnapshot));
-  assert.ok(Object.isFrozen(definition.sourceSnapshot!.resources));
-  assert.equal(
-    definition.sourceHash,
-    hash(fixture.bytes.toString().slice(1)),
-    "runtime digest preserves its existing BOM-decoding semantics",
-  );
-  await writeFile(fixture.path, "replaced AFTER selection");
-  let tool: any;
-  const session: any = {
-    ownerBound: true,
-    mayDelegate: true,
-    ownGrant: ["agent:plain"],
-    definitions: selected.definitions,
-    publicEvidence: createPublicEvidenceOwner(root),
-  };
-  registerDefinitionDescribe(
-    {
-      registerTool: (value: unknown) => {
-        tool = value;
-      },
-    } as never,
-    session,
-  );
-  const result = await tool.execute("describe-1", { agent: "plain" });
-  const status = captureStatus(result),
-    manifest = JSON.parse(await readFile(status.ref.path, "utf8"));
-  assert.equal(manifest.requested[0].definitionId, definition.definitionId);
-  const source = manifest.definitions[0];
-  assert.equal(source.sourceHash, definition.sourceHash);
-  assert.equal(source.resources[0].path, fixture.path);
-  assert.deepEqual(
-    await readFile(source.resources[0].copy.path),
-    fixture.bytes,
-    "capture must not reread a changed source path",
-  );
-  assert.equal(source.resources[0].copy.sha256, hash(fixture.bytes));
-  assert.equal(await readFile(source.body.path, "utf8"), "exact body");
-  assert.equal(source.body.sha256, source.bodySha256);
-  assert.deepEqual(JSON.parse(await readFile(manifest.response.path, "utf8")), {
-    isError: false,
-    content: result.content.slice(0, -1),
-  });
-  const entries = await readdir(root);
-  session.ownGrant = [];
-  await assert.rejects(tool.execute("denied", { agent: "plain" }), /outside this session/);
-  assert.deepEqual(
-    await readdir(root),
-    entries,
-    "typed pre-return refusals must not gain a fabricated returned capture",
-  );
-});
+exportTest(
+  "describe captures exact admitted source bytes and dispatched body despite later source replacement",
+  async () => {
+    const fixture = await definitionFixture(),
+      root = await tempDir("public-describe-");
+    const selected = await selectedDefinitions(fixture.commands, true);
+    const definition = selected.definitions.get("plain")!;
+    assert.ok(Object.isFrozen(definition.sourceSnapshot));
+    assert.ok(Object.isFrozen(definition.sourceSnapshot!.resources));
+    assert.equal(
+      definition.sourceHash,
+      hash(fixture.bytes.toString().slice(1)),
+      "runtime digest preserves its existing BOM-decoding semantics",
+    );
+    await writeFile(fixture.path, "replaced AFTER selection");
+    let tool: any;
+    const session: any = {
+      ownerBound: true,
+      mayDelegate: true,
+      ownGrant: ["agent:plain"],
+      definitions: selected.definitions,
+      publicEvidence: createPublicEvidenceOwner(root),
+    };
+    registerDefinitionDescribe(
+      {
+        registerTool: (value: unknown) => {
+          tool = value;
+        },
+      } as never,
+      session,
+    );
+    const result = await tool.execute("describe-1", { agent: "plain" });
+    const status = captureStatus(result),
+      manifest = JSON.parse(await readFile(status.ref.path, "utf8"));
+    assert.equal(manifest.requested[0].definitionId, definition.definitionId);
+    const source = manifest.definitions[0];
+    assert.equal(source.sourceHash, definition.sourceHash);
+    assert.equal(source.resources[0].path, fixture.path);
+    assert.deepEqual(
+      await readFile(source.resources[0].copy.path),
+      fixture.bytes,
+      "capture must not reread a changed source path",
+    );
+    assert.equal(source.resources[0].copy.sha256, hash(fixture.bytes));
+    assert.equal(await readFile(source.body.path, "utf8"), "exact body");
+    assert.equal(source.body.sha256, source.bodySha256);
+    assert.deepEqual(JSON.parse(await readFile(manifest.response.path, "utf8")), {
+      isError: false,
+      content: result.content.slice(0, -1),
+    });
+    const entries = await readdir(root);
+    session.ownGrant = [];
+    await assert.rejects(tool.execute("denied", { agent: "plain" }), /outside this session/);
+    assert.deepEqual(
+      await readdir(root),
+      entries,
+      "typed pre-return refusals must not gain a fabricated returned capture",
+    );
+  },
+);
 test("definition observation follows the actual planner context, not a stale session map", async () => {
   const fixture = await definitionFixture();
   const definition = (await selectedDefinitions(fixture.commands, true)).definitions.get("plain")!;
@@ -173,7 +188,7 @@ test("capture errors preserve work/result and return a loud failed status withou
     assert.equal(status.ref, undefined);
   }
 });
-test("capture refuses symlinked, non-private and FIFO roots without blocking or following them", async () => {
+exportTest("capture refuses symlinked, non-private and FIFO roots without blocking or following them", async () => {
   const root = await tempDir("public-paths-"),
     actual = join(root, "actual"),
     link = join(root, "link"),
@@ -190,7 +205,7 @@ test("capture refuses symlinked, non-private and FIFO roots without blocking or 
   const failed = publicEvidenceCall(createPublicEvidenceOwner(actual), "call", "delegate", []).finish(response());
   assert.match(captureStatus(failed).reason, /private/);
 });
-test("bounded captures never publish a complete manifest after file or byte overflow", async () => {
+exportTest("bounded captures never publish a complete manifest after file or byte overflow", async () => {
   const root = await tempDir("public-bounds-"),
     owner = createPublicEvidenceOwner(root)!;
   const base = {
@@ -238,24 +253,27 @@ test("public capture opt-in cannot be inherited or supplied by a product child e
   assert.ok(GOVERNANCE_ENV_KEYS.includes(ENV_PUBLIC_EVIDENCE_DIR));
 });
 
-test("replanning clears an earlier observed definition identity while preserving the original requested identity", async () => {
-  const fixture = await definitionFixture(),
-    root = await tempDir("public-replan-");
-  const d = (await selectedDefinitions(fixture.commands, true)).definitions.get("plain")!;
-  const call = publicEvidenceCall(createPublicEvidenceOwner(root), "replanned", "delegate", [
-    { agent: "plain", definitionId: "requested-original" },
-  ]);
-  call.selected(0, d);
-  call.selected(0, undefined);
-  const output = call.finish(response());
-  const status = captureStatus(output),
-    manifest = JSON.parse(await readFile(status.ref.path, "utf8"));
-  assert.equal(manifest.requested[0].requestedDefinitionId, "requested-original");
-  assert.equal(manifest.requested[0].definitionId, null);
-  assert.deepEqual(manifest.definitions, []);
-});
+exportTest(
+  "replanning clears an earlier observed definition identity while preserving the original requested identity",
+  async () => {
+    const fixture = await definitionFixture(),
+      root = await tempDir("public-replan-");
+    const d = (await selectedDefinitions(fixture.commands, true)).definitions.get("plain")!;
+    const call = publicEvidenceCall(createPublicEvidenceOwner(root), "replanned", "delegate", [
+      { agent: "plain", definitionId: "requested-original" },
+    ]);
+    call.selected(0, d);
+    call.selected(0, undefined);
+    const output = call.finish(response());
+    const status = captureStatus(output),
+      manifest = JSON.parse(await readFile(status.ref.path, "utf8"));
+    assert.equal(manifest.requested[0].requestedDefinitionId, "requested-original");
+    assert.equal(manifest.requested[0].definitionId, null);
+    assert.deepEqual(manifest.definitions, []);
+  },
+);
 
-test("only complete attributed public finals receive byte-identical per-child copies", async () => {
+exportTest("only complete attributed public finals receive byte-identical per-child copies", async () => {
   const root = await tempDir("public-finals-"),
     text = "exact final 🌱\r\n  ";
   const result = { isError: false, content: [{ type: "text" as const, text }], details: { never: "secret" } };
@@ -326,11 +344,18 @@ test("owner-bound capture survives reload, stays isolated, and honors explicit r
     disabled.publishChildEnv();
     assert.equal(bound(createGrantsSession(undefined), owner).publicEvidence, undefined);
     const original = captureStatus(pending.finish(response()));
-    assert.equal(original.status, "captured");
-    assert.ok(
-      original.ref.path.startsWith(firstRoot + "/"),
-      "pending calls retain their originally selected owner root",
-    );
+    if (process.platform === "linux") {
+      assert.equal(original.status, "captured");
+      assert.ok(
+        original.ref.path.startsWith(firstRoot + "/"),
+        "pending calls retain their originally selected owner root",
+      );
+    } else {
+      assert.equal(original.status, "failed");
+      assert.equal(original.ref, undefined);
+      assert.match(original.reason, /Linux directory/);
+      assert.deepEqual(await readdir(firstRoot), []);
+    }
     assert.deepEqual(await readdir(nextRoot), []);
   } finally {
     for (const [key, value] of saved)

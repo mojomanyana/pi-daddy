@@ -103,7 +103,7 @@ function retainOperationFinal(
   store.bytes += bytes;
 }
 
-/** `described: false` for the per-item copies in `delegate_all` and `delegate_chain`, which point at `delegate`. */
+/** Grouped items refer to the single delegation description. */
 export const operationIdShape = ({ described = true } = {}) =>
   Type.Optional(
     Type.String({

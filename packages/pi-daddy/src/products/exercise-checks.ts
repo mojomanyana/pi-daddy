@@ -21,18 +21,7 @@ export function exerciseChecks(saved: { scenarioId: string; path: string }, vect
   if (values.some((x) => typeof x !== "boolean")) throw Error("Only boolean results are accepted");
   const lib = harness();
   if (typeof lib.evaluateOutputGates !== "function") throw Error("Harness gates unavailable");
-  const stats = lstatSync(saved.path);
-  if (!stats.isFile() || stats.nlink !== 1 || stats.size > 16000) throw Error("Unsafe specification");
-  const spec = lib.parseSpec(readFileSync(saved.path, "utf8"), saved.path);
-  const scenario = spec.scenarios?.[0];
-  if (
-    !scenario ||
-    spec.scenarios.length !== 1 ||
-    scenario.id !== id ||
-    !scenario.critical ||
-    scenario.turns?.length !== 1
-  )
-    throw Error("Unexpected suite");
+  const scenario = lib.readHarvestExercise(id, saved.path);
   let passed = 0,
     controls = 0;
   for (let i = 0; i < expected.length; i++) {

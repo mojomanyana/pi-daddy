@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compareStableVersions } from "../src/kernel/stable-version.ts";
@@ -41,8 +41,8 @@ assert.deepEqual(sources(), expected);
 assert.deepEqual(json(settings).packages.find((p) => p.source === "npm:pi-daddy"), { source: "npm:pi-daddy", ...filters });
 
 process.env.PI_OFFLINE = "1";
-const sdkUrl = pathToFileURL(resolve(dirname(cli), "../index.js")).href;
-const sdk = await import(sdkUrl);
+const sdkPath = resolve(dirname(cli), "../index.js");
+const sdk = await import(pathToFileURL(sdkPath).href);
 const client = new sdk.RpcClient({ cliPath: cli, args: ["--offline", "--no-session", "--no-approve"] });
 const notices = [];
 client.onEvent((event) => {
@@ -110,18 +110,10 @@ try {
 }
 // Exercise Bookie's installed receipt lifecycle with synthetic data and its real reset callback.
 const bookieHooks = new Map();
-// A standalone Node import needs the Pi SDK alias that the extension loader supplies in the real session above.
-const sdkAlias = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    return nextResolve(specifier === "@earendil-works/pi-coding-agent" ? sdkUrl : specifier, context);
-  },
-});
-let createBookieContextFilter;
-try {
-  ({ createBookieContextFilter } = await import(pathToFileURL(join(modules, "pi-bookie/dist/context-filter.js")).href));
-} finally {
-  sdkAlias.deregister();
-}
+// Load the same source and SDK as the installed Pi session.
+const { createJiti } = createRequire(cli)("jiti");
+const loader = createJiti(cli, { moduleCache: false, alias: { "@earendil-works/pi-coding-agent": sdkPath } });
+const { createBookieContextFilter } = await loader.import(join(modules, "pi-bookie/src/context-filter.ts"));
 const filter = createBookieContextFilter({ on: (event, handler) => bookieHooks.set(event, handler) });
 const content = [{ type: "text", text: "bundle fixture receipt" }];
 const message = { role: "toolResult", toolCallId: "fixture", toolName: "bookie_read", content };
@@ -131,7 +123,7 @@ assert.deepEqual(await replay(), content);
 await bookieHooks.get("session_start")();
 assert.match((await replay())[0].text, /reference-only/);
 
-// Exercise the production Harness entry point in the installed package with no global CLI.
+// Exercise the released registry bundle without a global Harness CLI. The v4 pair has a separate interop test.
 const oldPath = process.env.PATH;
 try {
   process.env.PATH = "";

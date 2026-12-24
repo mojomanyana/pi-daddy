@@ -6,6 +6,7 @@ import {
   type DispatchOwner,
   isDispatchEdit,
 } from "../src/governance/task-dispatch.ts";
+import type { SettledUsage } from "../src/governance/task-usage.ts";
 import { claimTaskWriter } from "./task-worktree-writer.ts";
 import { agentDir } from "../src/kernel/project-paths.ts";
 import {
@@ -29,8 +30,8 @@ export type AdmittedAttempt = {
   finish(cleanup: "settled" | "not-started" | "unknown"): void;
 };
 export type TaskDispatchAdmission = {
-  (executionId: string, writerFolder?: string): Promise<AdmittedAttempt>;
-  assertAvailable(): Promise<void>;
+  (executionId: string, writerFolder?: string, liveReview?: () => boolean): Promise<AdmittedAttempt>;
+  assertAvailable(finalReview?: boolean): Promise<void>;
   reconcile(executionId: string, cleanup: "settled" | "not-started"): Promise<void>;
 };
 export function createTaskDispatchController(
@@ -51,7 +52,7 @@ export function createTaskDispatchController(
     return previous;
   };
 
-  function select(purpose: "dispatch" | "replay" = "dispatch") {
+  function select(purpose: "dispatch" | "replay" | "usage" = "dispatch") {
     const host = current();
     if (!host) return;
     const response: { scope?: TaskScope; unavailable?: boolean } = {};
@@ -88,11 +89,11 @@ export function createTaskDispatchController(
       accepting = false;
     }
     if (response.unavailable || (!response.scope && lastBoundHost === host)) {
-      if (purpose === "replay") return;
+      if (purpose !== "dispatch") return;
       throw Error("Task scope is temporarily unavailable. Reopen its history before dispatch.");
     }
     if (!response.scope) return;
-    lastBoundHost = host;
+    if (purpose !== "usage") lastBoundHost = host;
     const chosen = response.scope;
     const assertCurrent = async () => {
       if (current() !== host) throw Error("Task session changed");
@@ -123,16 +124,72 @@ export function createTaskDispatchController(
     }
   }
 
+  // Count only a participating root. Missing, conflicting or private listeners opt out.
+  let closed = false;
+  function observing() {
+    if (
+      closed ||
+      process.env.PRINCIPAL_SESSION_PRIVATE ||
+      process.env.PRINCIPAL_DIRECTOR_OFF ||
+      process.env.PRINCIPAL_TODAY_OFF
+    )
+      return false;
+    let count = 0;
+    try {
+      bus?.emit?.("principal:observation-check:v1", {
+        allow() {
+          count++;
+        },
+      });
+    } catch {
+      return false;
+    }
+    return count === 1;
+  }
   const controller = {
+    // No settlement, reservation, dashboard cache or token history in this preview.
+    async reviewBlock() {
+      try {
+        const binding = select();
+        if (!binding) return;
+        await binding.assertCurrent();
+        return binding.store.reviewBlock(binding.scope.taskId === binding.store.taskId);
+      } catch {
+        return "The task allowance could not be confirmed. Reopen the selected task before requesting review.";
+      }
+    },
+    captureUsage() {
+      if (!observing()) return;
+      const binding = select("usage");
+      if (!binding) return;
+      let used = false;
+      return async (health: SettledUsage) => {
+        if (used) return;
+        used = true;
+        if (!observing()) return;
+        await binding.assertCurrent();
+        const live = select("usage");
+        if (
+          !observing() ||
+          live?.host !== binding.host ||
+          live.store !== binding.store ||
+          live.scope.taskId !== binding.scope.taskId ||
+          live.scope.revision !== binding.scope.revision
+        )
+          return;
+        binding.store.usage.record(health);
+        lastDisplay = undefined;
+      };
+    },
     /** Capture the current inline scope without enrolling a new execution or spending an attempt. */
-    captureDelivery(): { taskId?: string; assertMayContinue(): Promise<void> } {
+    captureDelivery(): { taskId?: string; assertMayContinue(delegation?: boolean): Promise<void> } {
       const host = current();
       try {
         const binding = select();
         return {
           taskId: binding?.scope.taskId,
-          async assertMayContinue() {
-            if (!host || current() !== host) throw Error("The delivery session changed.");
+          async assertMayContinue(delegation = false) {
+            if (closed || !host || current() !== host) throw Error("The delivery session changed.");
             const selected = select();
             if (
               selected?.scope.projectId !== binding?.scope.projectId ||
@@ -143,7 +200,9 @@ export function createTaskDispatchController(
               throw Error("The selected delivery task changed.");
             if (binding) {
               await binding.assertCurrent();
-              binding.store.assertOpen();
+              if (closed) throw Error("The delivery session changed.");
+              if (delegation) binding.store.assertAvailable("pi-daddy");
+              else binding.store.assertOpen();
             }
           },
         };
@@ -188,7 +247,11 @@ export function createTaskDispatchController(
         (expectedHost && (binding.host.cwd !== expectedHost.cwd || binding.host.sessionId !== expectedHost.sessionId))
       )
         return;
-      const admit = async (executionId: string, writerFolder?: string): Promise<AdmittedAttempt> => {
+      const admit = async (
+        executionId: string,
+        writerFolder?: string,
+        liveReview?: () => boolean,
+      ): Promise<AdmittedAttempt> => {
         const { host, scope, store } = binding;
         await binding.assertCurrent();
         const native = owner === "pi-daddy" ? nativeOwner?.() : undefined;
@@ -202,14 +265,17 @@ export function createTaskDispatchController(
         let reserved = false;
         try {
           await binding.assertCurrent();
-          store.admit({
-            owner,
-            executionId,
-            taskId: scope.taskId,
-            cwd: host.cwd,
-            sessionId: host.sessionId,
-            ...(beforeLaunch ? { beforeLaunch } : {}),
-          });
+          store.admit(
+            {
+              owner,
+              executionId,
+              taskId: scope.taskId,
+              cwd: host.cwd,
+              sessionId: host.sessionId,
+              ...(beforeLaunch ? { beforeLaunch } : {}),
+            },
+            writerFolder === undefined ? liveReview : undefined,
+          );
           reserved = true;
           await binding.assertCurrent();
         } catch (error) {
@@ -233,10 +299,10 @@ export function createTaskDispatchController(
         timer.unref();
         return {
           signal: controller.signal,
-          ...(native
+          ...(owner === "pi-daddy"
             ? {
                 beforeRuntimeBegin(runtime: RuntimeSettlement | undefined) {
-                  if (runtime !== native || runtime !== nativeOwner?.() || current() !== host)
+                  if (runtime !== native || runtime !== nativeOwner?.() || closed || current() !== host)
                     throw Error("Task reservation's native owner changed before executor entry");
                 },
               }
@@ -254,10 +320,10 @@ export function createTaskDispatchController(
         };
       };
       return Object.assign(admit, {
-        assertAvailable: async () => {
+        assertAvailable: async (finalReview = false) => {
           await binding.assertCurrent();
           await reconcilePredecessor(binding);
-          binding.store.assertAvailable(owner);
+          binding.store.assertAvailable(owner, finalReview && binding.scope.taskId === binding.store.taskId);
         },
         reconcile: async (executionId: string, cleanup: "settled" | "not-started") => {
           if (cleanup !== "settled" && cleanup !== "not-started") throw Error("A native terminal receipt is required");
@@ -283,11 +349,22 @@ export function createTaskDispatchController(
         lastDisplay.revision === scope.revision &&
         Date.now() >= lastDisplay.checked &&
         Date.now() - lastDisplay.checked < 1000
-      )
-        return lastDisplay.view;
+      ) {
+        const cached = lastDisplay.view;
+        if (!cached.usage && !cached.usageUnavailable) return cached;
+        if (!observing()) return { ...cached, usage: undefined, usageUnavailable: undefined };
+      }
       await binding.assertCurrent();
       const checked = Date.now(),
         view = store.snapshot(scope.revision, scope.taskId);
+      if (!view.inherited && observing()) {
+        try {
+          const usage = store.usage.snapshot();
+          if (usage) view.usage = usage;
+        } catch {
+          view.usageUnavailable = true;
+        }
+      }
       view.observedAt = new Date(checked).toISOString();
       lastDisplay = {
         host,
@@ -345,13 +422,29 @@ export function createTaskDispatchController(
       cwd?: unknown;
       sessionId?: unknown;
       accept?: (admit: unknown) => void;
+      preview?: (check: () => Promise<boolean>) => void;
     };
+    if (req?.version !== 1 || typeof req.cwd !== "string" || typeof req.sessionId !== "string") return;
+    // A Director preview can only withhold work. The actual delegate owns its admission.
+    if (req.owner === "pi-daddy") {
+      if (typeof req.preview !== "function") return;
+      const host = current();
+      const scope =
+        host?.cwd === req.cwd && host.sessionId === req.sessionId ? controller.captureDelivery() : undefined;
+      req.preview(async () => {
+        if (!scope) return false;
+        try {
+          await scope.assertMayContinue(true);
+          return !closed && current() === host;
+        } catch {
+          return false;
+        }
+      });
+      return;
+    }
     if (
-      !req ||
-      req.version !== 1 ||
-      !["scout", "harness", "jev"].includes(String(req.owner)) ||
-      typeof req.cwd !== "string" ||
-      typeof req.sessionId !== "string" ||
+      typeof req.owner !== "string" ||
+      !["scout", "harness", "jev"].includes(req.owner) ||
       typeof req.accept !== "function"
     )
       return;
@@ -410,6 +503,7 @@ export function createTaskDispatchController(
   });
   return Object.assign(controller, {
     close: () => {
+      closed = true;
       unsubscribe?.();
       stopReplay?.();
     },

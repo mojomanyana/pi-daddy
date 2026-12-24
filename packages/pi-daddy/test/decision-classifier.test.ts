@@ -1,18 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { registerWebDashboard } from "../extensions/web-dashboard.ts";
 import { createClassifierSettings } from "../extensions/classifier-settings.ts";
-import * as shadowModule from "../extensions/classifier-shadow.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import { readEcosystemConfig, saveEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
 import { exerciseFor, createTurnHarvestTracker } from "../src/products/session-harvest.ts";
 import { askClassifier } from "../src/products/decision-classifier.ts";
 import { ecosystemPreferences } from "../extensions/ecosystem-preferences.ts";
-import { editTerminalClassifier, editTerminalPreferences } from "../src/products/terminal-panel.ts";
+import {
+  editTerminalClassifier,
+  editTerminalHarvest,
+  editTerminalPreferences,
+} from "../src/products/terminal-panel.ts";
 
 function profile(t: TestContext) {
   const old = process.env.PI_CODING_AGENT_DIR;
@@ -32,6 +35,84 @@ const models = [
   { provider: "llama", id: "kev" },
   { provider: "other", id: "kev" },
 ];
+test("the Harvest mode is independent of the classifier and never asks a provider", async (t) => {
+  profile(t);
+  let reads = 0;
+  const ctx = {
+    get modelRegistry() {
+      reads++;
+      throw Error("Provider unavailable");
+    },
+  } as unknown as ExtensionContext;
+  const settings = createClassifierSettings(
+    () => ctx,
+    () => true,
+  );
+  const original = { classifier: "other/kev", thresholds: { "other/kev": 0.6 } };
+  saveEcosystemConfig({ harvest: { ...original, mode: "off" } });
+  const edit = (value: string) => editTerminalHarvest(settings.action, async () => value);
+  assert.equal(await edit(""), "Cancelled.");
+  await assert.rejects(edit("yes"), /suggest/);
+  for (const input of [
+    { action: "mode", mode: "unknown" },
+    { action: "mode", mode: "auto", model: "other/kev" },
+    { action: "mode", mode: "auto", shadow: true },
+    { action: "save", model: "other/kev", mode: "auto", threshold: 0.3 },
+    { action: "save", model: "other/kev", threshold: 0.3, shadow: true },
+    { action: "test", model: "other/kev", threshold: 0.3, mode: "auto" },
+  ])
+    await assert.rejects(settings.action(input), /Invalid/);
+  await assert.rejects(
+    createClassifierSettings(
+      () => ctx,
+      () => false,
+    ).action({ action: "mode", mode: "auto" }),
+    /root/,
+  );
+  assert.deepEqual(readEcosystemConfig()?.harvest, { ...original, mode: "off" });
+  for (const mode of ["suggest", "auto", "off"]) {
+    assert.match(await edit(mode), new RegExp(mode));
+    assert.deepEqual(readEcosystemConfig()?.harvest, { ...original, mode });
+    assert.deepEqual(await settings.action({ action: "mode", mode }), { mode, changed: false });
+  }
+  assert.equal(reads, 0);
+});
+test("a reset while loading the catalog cancels both list and save", async (t) => {
+  profile(t);
+  const ctx = {
+    modelRegistry: {
+      getAvailableOfType: async () => {
+        ui.reset();
+        return models;
+      },
+    },
+  } as unknown as ExtensionContext;
+  const ui = createClassifierSettings(
+    () => ctx,
+    () => true,
+  );
+  await assert.rejects(ui.action({ action: "list" }), /Refresh/);
+  await assert.rejects(ui.action({ action: "save", model: "llama/kev", threshold: 0.7 }), /Refresh/);
+  assert.equal(readEcosystemConfig()?.harvest, undefined);
+});
+test("saving an optional test keeps a later change to Harvest mode", async (t) => {
+  profile(t);
+  const ctx = {
+    modelRegistry: {
+      getAvailableOfType: async () => {
+        saveEcosystemConfig({ harvest: { mode: "off" } });
+        return models;
+      },
+    },
+  } as unknown as ExtensionContext;
+  const ui = createClassifierSettings(
+    () => ctx,
+    () => true,
+  );
+  saveEcosystemConfig({ harvest: { mode: "suggest" } });
+  await ui.action({ action: "save", model: "llama/kev", threshold: 0.6 });
+  assert.equal(readEcosystemConfig()?.harvest?.mode, "off");
+});
 test("terminal picker tests without saving and persists per-model settings through the dashboard controller", async (t) => {
   profile(t);
   const ctx = {
@@ -57,17 +138,17 @@ test("terminal picker tests without saving and persists per-model settings throu
       assert.ok(answers.length);
       return answers.shift()!;
     });
-  assert.match(await edit("1", "0.61", "suggest", "test"), /probability 0.61, save/);
+  assert.match(await edit("1", "0.61", "test"), /probability 0.61, save/);
   assert.equal(readEcosystemConfig()?.harvest, undefined);
-  assert.match(await edit("1", "0.61", "suggest", "save"), /comparisons off/);
-  assert.equal(settings.shadowModel(), undefined);
-  await edit("2", "0.9", "off", "save");
+  assert.match(await edit("1", "0.61", "save"), /0.61/);
+  assert.equal(readEcosystemConfig()?.harvest?.mode, undefined);
+  await edit("2", "0.9", "save");
   assert.deepEqual(readEcosystemConfig()?.harvest?.thresholds, { "llama/kev": 0.61, "other/kev": 0.9 });
-  assert.equal(await edit("1", "", "", "", ""), "Cancelled.");
+  assert.equal(await edit("1", "", ""), "Cancelled.");
   assert.ok(prompts.includes("Save threshold, 0 to 1 [0.61]"));
   assert.equal(readEcosystemConfig()?.harvest?.classifier, "other/kev");
   await assert.rejects(edit("1", "1.1"), /threshold/);
-  await edit("0", "0", "suggest", "save");
+  await edit("0", "0", "save");
   assert.equal(readEcosystemConfig()?.harvest?.minConfidence, 0);
   assert.equal(readEcosystemConfig()?.harvest?.classifier, undefined);
 });
@@ -92,12 +173,12 @@ test("an unavailable saved classifier explains reconnection before the terminal 
       assert.ok(answers.length);
       return answers.shift()!;
     });
-  assert.match(await edit("1", ""), /\/login openrouter/);
+  assert.match(await edit("1"), /\/login openrouter/);
   assert.match(prompts[0], /saved, unavailable/);
-  assert.equal(prompts.length, 2);
+  assert.equal(prompts.length, 1);
   assert.equal(readEcosystemConfig()?.harvest?.mode, "suggest");
   await assert.rejects(settings.action({ action: "test", model, threshold: 0.53 }), /\/login openrouter/);
-  await edit("1", "off");
+  await editTerminalHarvest(settings.action, async () => "off");
   assert.equal(readEcosystemConfig()?.harvest?.mode, "off");
   connected = true;
   prompts.length = 0;
@@ -129,7 +210,7 @@ test("root picker remembers thresholds by full ID and checks synthetic-only harv
     () => true,
   );
   await ui.action({ action: "list" });
-  const selection = { action: "save", model: "llama/kev", mode: "suggest", threshold: 0.51, shadow: false };
+  const selection = { action: "save", model: "llama/kev", threshold: 0.51 };
   await ui.action(selection);
   await ui.action({ ...selection, model: "other/kev", threshold: 0.67 });
   await ui.action(selection);
@@ -181,8 +262,7 @@ test("OpenRouter direct uses its decisions endpoint and validates the returned a
 });
 
 test("no automatic shadow observer or conversation log is exposed", () => {
-  assert.equal("registerClassifierShadow" in shadowModule, false);
-  assert.equal("shadowLog" in shadowModule, false);
+  assert.equal(existsSync(new URL("../extensions/classifier-shadow.ts", import.meta.url)), false);
 });
 test("root and specialist activity cannot start a shadow observer via either extension", () => {
   for (const filename of ["grants", "web-dashboard"]) {
@@ -293,9 +373,7 @@ test("askClassifier rejects malformed model IDs and classifierSettings populates
   const saved = await settings.action({
     action: "save",
     model: "llama/kev",
-    mode: "suggest",
     threshold: 0.7,
-    shadow: false,
   });
   assert.deepEqual(saved, { saved: true });
   assert.equal(readEcosystemConfig()?.harvest?.classifier, "llama/kev");

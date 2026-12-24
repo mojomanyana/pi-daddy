@@ -25,7 +25,7 @@ In a trusted interactive workspace, Daddy Auto starts on and approves eligible s
 
 ## Harvest and optional model tests
 
-Harvest can propose a local test when it sees repeated work, a review blocker, steering, or recovery from a failed tool. It selects from fixed, invented examples. No prompt, project text, tool output or provider request enters the Harvest test. Skill Harness must validate the proposal before it is saved under `pi-daddy/harvested-evals/synthetic-v1` in your Pi profile. Proposals never enable skills or change policies.
+Harvest can propose a local test when it sees repeated work, a review blocker, steering, or recovery from a failed tool. It selects from fixed, invented examples. No prompt, project text, tool output or provider request enters the Harvest test. Skill Harness must validate the proposal before it is saved under `pi-daddy/harvested-evals/synthetic-v2` in your Pi profile. Only a test specification is saved. This requires a matching Skill Harness. An older installation leaves the exercise unavailable. Proposals never enable skills or change policies.
 
 Use `harvest.mode` in `ecosystem.json` to choose `auto`, `suggest` or `off`. A trusted interactive root session and an active Principal observer are required. Private sessions and sessions without the observer skip this step.
 
@@ -159,6 +159,8 @@ Worker measurements are enabled separately from changes to worker behavior. They
 **Context use** on the dashboard and the first terminal tab shows the owning request's latest window use, fresh and cached input, repeat reads among eligible reads, and repeated command or search results. It also estimates duplicate and omitted tokens at four characters per token. These figures describe text in tool results, counted once per call. They do not measure provider charges or account for resending a conversation. Only numeric counters are added to request health.
 
 By default, Daddy asks Pi to reuse current text and narrow broad reads. If Pi requests a read anyway, the tool still runs. When the same arguments produce identical plain text (512 to 65,536 characters) and the earlier result is still visible, the model gets a short reference. The original stays in Pi's history. Changed text, errors, truncation details and images stay intact. At 60% of the context window the same rule extends to repeated `bash`, `grep`, `find` and `ls` results. Daddy reminds the model to limit output at 60% and preserve decisions and pending work at 80% on eligible results. Pi controls compaction.
+
+Bookie and Scout each show how many successful visible requests repeat the same arguments and how many of those returned identical visible text. A repeat can be a useful recheck. Withheld Bookie notices, errors and oversized inputs do not count. These counts never shorten results or claim token savings.
 
 Use `PI_DADDY_CONTEXT=observe` for counters alone or `PI_DADDY_CONTEXT=off` to disable this feature before launching Pi. The default is `auto`.
 

@@ -37,7 +37,11 @@ const priced = (total: number, totalFromProvider = false) => ({
   cost: { total, totalFromProvider },
 });
 const assistant = (usage?: unknown) => ({ type: "message", message: { role: "assistant", content: [], usage } });
-const result = (toolName: string, text: string, options: { isError?: boolean; usage?: unknown } = {}) => ({
+const result = (
+  toolName: string,
+  text: string,
+  options: { isError?: boolean; usage?: unknown; toolCallId?: string } = {},
+) => ({
   type: "message",
   message: { role: "toolResult", toolName, content: [{ type: "text", text }], ...options },
 });
@@ -51,11 +55,11 @@ test("a request's line counts its calls, cost, delegations and reviews from the 
     [
       { type: "message", message: { role: "user", content: [{ type: "text", text: "do it" }] } },
       assistant(priced(0.002)),
-      result("delegate", "VERDICT: PASS", { usage: priced(0.01) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "started", call: "c1", purpose: "harvest-classifier" }),
-      custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c1", purpose: "harvest-classifier", usage: priced(0.001) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c2", purpose: "x", toolCallId: "t1", usage: priced(5) }),
-      custom(MODEL_USAGE_ENTRY, { kind: "tool", toolCallId: "t1", toolName: "delegate", calls: 1 }),
+      result("delegate", "VERDICT: PASS", { usage: priced(0.01), toolCallId: "t1" }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "started", call: "c1", purpose: "classifier-test" }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "call", call: "c1", purpose: "classifier-test", usage: priced(0.001) }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "call", call: "c2", purpose: "x", toolCallId: "t1", usage: priced(5) }),
+      custom(MODEL_USAGE_ENTRY, { v: 1, kind: "tool", toolCallId: "t1", toolName: "delegate", calls: 1 }),
       custom(FINAL_REVIEW_PASSED_ENTRY, { candidate: "x" }),
       assistant(priced(0.003)),
     ],
@@ -72,7 +76,7 @@ test("a request's line counts its calls, cost, delegations and reviews from the 
   assert.deepEqual(health.flags, []);
   assert.equal(
     healthLine(health),
-    "2 model calls (+1 by Daddy) · 4.2 s · $0.0160 · 1 delegation · reviews: 1 verify review · signed off",
+    "2 model calls (+1 by Daddy) · tokens unknown · 4.2 s · $0.0160 · 1 delegation · reviews: 1 verify review · signed off",
   );
   assert.equal(healthFlagContent(health), undefined, "nothing off: nothing in the chat");
 });
@@ -105,7 +109,7 @@ test("what went wrong is flagged: a refusal loop, a plan sent on, reminders, err
   ]);
   assert.match(
     healthFlagContent(health)!,
-    /^Request health: 1 model call · 1 s · \$0\.0010 · reviews: 2 refused · BLOCKED\nCheck: the delivery settled BLOCKED/,
+    /^Request health: 1 model call · tokens unknown · 1 s · \$0\.0010 · reviews: 2 refused · BLOCKED\nCheck: the delivery settled BLOCKED/,
   );
 
   const one = requestHealth(
@@ -153,7 +157,16 @@ test("a zero without the provider's own figure is no price: the line says unknow
   assert.equal(partly.costIncomplete, true, "a delegation result without usage spent what nothing recorded");
   assert.match(healthLine(partly), / · at least \$0\.5000 · /);
   const daddy = requestHealth(
-    [assistant(priced(0.5)), custom(MODEL_USAGE_ENTRY, { kind: "call", call: "c", usageUnavailable: "none" })],
+    [
+      assistant(priced(0.5)),
+      custom(MODEL_USAGE_ENTRY, {
+        v: 1,
+        kind: "call",
+        call: "c",
+        purpose: "classifier-test",
+        usageUnavailable: "none",
+      }),
+    ],
     0,
   );
   assert.equal(daddy.costIncomplete, true);
@@ -181,7 +194,10 @@ test("recording: the entry and the event always, the chat and stderr only when s
     calls.map((c) => c.kind),
     ["entry:" + REQUEST_HEALTH_ENTRY, "event:" + REQUEST_HEALTH_EVENT],
   );
-  assert.equal((calls[0]!.value as { line: string }).line, "1 model call · 0.5 s · $0.0010 · reviews: none");
+  assert.equal(
+    (calls[0]!.value as { line: string }).line,
+    "1 model call · tokens unknown · 0.5 s · $0.0010 · reviews: none",
+  );
   assert.deepEqual(written, []);
 
   calls.length = 0;
@@ -346,4 +362,18 @@ test("the verify reviews on the line are the ones the gate counted, read before 
   } finally {
     await closeSessionAutoMode(session);
   }
+});
+
+test("dashboard resume stops as soon as its bounded page is full", () => {
+  const older = {
+    get type() {
+      throw Error("old history read");
+    },
+  };
+  const record = (line: string) => ({ type: "custom", customType: REQUEST_HEALTH_ENTRY, data: { line, flags: [] } });
+  assert.deepEqual(
+    healthHistory([older, record("a"), assistant(), record("b")], 2).map((h) => h.line),
+    ["a", "b"],
+  );
+  assert.deepEqual(healthHistory([older], 0), []);
 });

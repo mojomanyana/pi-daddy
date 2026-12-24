@@ -55,6 +55,21 @@ async function fixture(depth = 0) {
     close,
     directory,
     controller,
+    preview(sessionId = host.sessionId) {
+      let probe!: () => Promise<boolean>;
+      events.emit("pi.task-dispatch.v1.bind", {
+        version: 1,
+        owner: "pi-daddy",
+        sessionId,
+        cwd: host.cwd,
+        preview: (fn: typeof probe) => {
+          probe = fn;
+        },
+        accept: () => assert.fail("a preview cannot receive the admission capability"),
+      });
+      assert.ok(probe);
+      return probe;
+    },
     get(sessionId = host.sessionId, cwd = host.cwd) {
       let context: Context | undefined;
       events.emit("pi-daddy:delivery-task:v1", {
@@ -118,4 +133,33 @@ test("continuation rejects a wrong owner, a same-ID selection revision change, a
   f.close?.();
   assert.equal(f.get(), undefined);
   assert.equal((await fixture(1)).get(), undefined, "a governed child has no parent continuation bridge");
+});
+
+test("a delegation preview follows only its original task and never spends or opens a reserved review", async () => {
+  const f = await fixture();
+  f.select("ticket", 1);
+  const check = f.preview();
+  assert.equal(await check(), true);
+  assert.equal(await f.preview("other")(), false);
+  assert.deepEqual(await readdir(f.directory), []);
+  const { projectId, taskId, selectionRevision, revision } = (await f.controller.snapshot())!;
+  await f.controller.change(
+    { action: "budget", owner: "with-review", limit: 1, expected: { projectId, taskId, selectionRevision, revision } },
+    () => {},
+  );
+  assert.equal(await check(), false);
+  await f.get()!.assertMayContinue();
+  assert.equal((await f.controller.snapshot())!.admitted, 0);
+  f.select("different", 2);
+  assert.equal(await check(), false);
+  const second = f.preview();
+  assert.equal(await second(), true);
+  f.duringSelectionCheck(async () => {
+    throw Error("private selection error");
+  });
+  assert.equal(await second(), false);
+  f.duringSelectionCheck(async () => {});
+  f.controller.close();
+  assert.equal(await second(), false);
+  f.close();
 });

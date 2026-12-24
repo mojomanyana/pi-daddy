@@ -58,7 +58,7 @@ export interface PublicFinalEvidence {
 }
 export interface PublicEvidenceInput {
   toolCallId: string;
-  tool: "delegate_describe" | "delegate" | "delegate_all" | "delegate_chain";
+  tool: "delegate_describe" | "delegate" | "delegate_all";
   response: { isError: boolean; content: readonly { type: "text"; text: string }[] };
   requested: readonly PublicEvidenceRequest[];
   runtimeEvidence: unknown;

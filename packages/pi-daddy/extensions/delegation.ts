@@ -26,7 +26,7 @@ import {
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { validWindow, inspectionToken } from "./inspection.ts";
+import { pinInspection, inspectionToken } from "./inspection.ts";
 import { maySpawnDefinition } from "../src/kernel/delegate.ts";
 import { ceilingForDefinition } from "../src/kernel/definitions.ts";
 import { OPTIONAL_RUNTIME_TOOLS, childToolDeliveryRefusal, type ChildToolSource } from "../src/kernel/child-tools.ts";
@@ -353,12 +353,9 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       await session.ensureDefinitions?.();
       if (
         params.inspection !== undefined &&
-        (!validWindow(params.inspection) ||
-          params.agent ||
+        (params.agent ||
           params.definitionId ||
           params.workspace ||
-          params.model ||
-          params.thinking ||
           params.attachedBriefs ||
           params.context?.mode !== "none" ||
           !params.operation_id ||
@@ -367,6 +364,8 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
           !session.observerExtensionPath)
       )
         throw new Error("Only isolated read-only assignments support pinned inspection.");
+      const inspection =
+        params.inspection === undefined ? undefined : pinInspection(params, ctx, session.currentThinking);
       const bound = bindDescribedDefinitions(session, [params]);
       const [spec] = bound.specs;
       if (!spec.workspace) noteReviewRequest(session, spec.agent, ctx.cwd);
@@ -424,7 +423,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
           definitionBinding,
           onProgress: progress.sink(0),
           standalone: true,
-          inspection: params.inspection,
+          inspection,
           toolCallId: _toolCallId,
           onDefinition: (definition) => capture.selected(0, definition),
         },

@@ -1,3 +1,4 @@
+import type { RequestUsage } from "../src/governance/task-usage.ts";
 /**
  * One line per request of the owning parent: what it cost and how its reviews went, read from the records pi-daddy
  * and Pi already write (AGENTS.md decision of 2026-12-05). It is recorded for every request, shown on the dashboard,
@@ -18,7 +19,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { WorkerReport } from "../src/executors/worker-metrics.ts";
 import { workerLines } from "./worker-usage.ts";
 import { contextLines, type ContextStats } from "./context-efficiency.ts";
-import { countScout, type ScoutUsage } from "./scout-usage.ts";
+import { requestUsage, tokenLine, priced } from "./request-usage.ts";
+import { countScout, mergeScout, type ScoutUsage } from "./scout-usage.ts";
 import type { ContractSummary } from "./request-contract.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
 import { MODEL_SILENCE_ENTRY } from "./model-silence.ts";
@@ -43,7 +45,7 @@ const REFUSALS_FLAGGED = 2;
 const VERIFY_NUDGES_FLAGGED = 2;
 const TOOL_ERRORS_FLAGGED = 5;
 
-export interface RequestHealth {
+export interface RequestHealth extends RequestUsage {
   v: 1;
   wallMs: number;
   /** The user stopped the request: recorded, never flagged. */
@@ -51,16 +53,11 @@ export interface RequestHealth {
   /** Model calls of the session itself, and those pi-daddy made outside any tool. */
   modelCalls: number;
   daddyCalls: number;
-  reportedTokens?: number;
   contextStats?: ContextStats;
   workers?: WorkerReport;
   scout?: ScoutUsage;
   /** Delegation calls that started children. */
   delegations: number;
-  /** Recorded cost: the session's calls, tool results that report usage, pi-daddy's own calls. */
-  costUsd: number;
-  /** Some cost was not recorded, so `costUsd` is a lower bound. */
-  costIncomplete: boolean;
   /** Verify reviews the gate counted (final-review.ts), and calls Daddy's limits refused. */
   reviews: { signoff: number; refused: number };
   outcome: "passed" | "blocked" | "unconfirmed" | "none";
@@ -90,12 +87,6 @@ type Entry = {
   };
 };
 
-const cost = (usage: unknown): number | undefined => {
-  const figure = (usage as { cost?: { total?: unknown; totalFromProvider?: unknown } } | undefined)?.cost;
-  const total = figure?.total;
-  if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return undefined;
-  return total > 0 || figure?.totalFromProvider === true ? total : undefined;
-};
 /** Daddy's own limits refuse a call with a reason that starts so (src/kernel/work-mode.ts, review-budget.ts). */
 const REFUSAL = /^\s*[a-z_]+ did not run:/;
 const text = (content: unknown): string =>
@@ -120,7 +111,7 @@ export type ScoutCounters = { scout?: ScoutUsage; costIncomplete: boolean };
 // and identify nested calls by the parent tool's persisted nestedCalls at settlement.
 export function scoutCounters(result: { details?: unknown; usage?: { totalTokens?: number } } | undefined) {
   const summary: ScoutCounters = { costIncomplete: false };
-  countScout(summary, result?.details, result?.usage?.totalTokens, cost(result?.usage) !== undefined);
+  countScout(summary, result?.details, result?.usage, priced(result?.usage));
   return summary;
 }
 
@@ -138,7 +129,6 @@ export function requestHealth(
   snapshotFailed = false,
   observed?: ReadonlyMap<string, ScoutCounters>,
 ): RequestHealth {
-  let costKnown = false;
   const health: RequestHealth = {
     v: 1,
     wallMs,
@@ -155,58 +145,45 @@ export function requestHealth(
     ...(contract ? { contract } : {}),
     flags: [],
   };
-  const add = (value: number | undefined) => {
-    if (value === undefined) health.costIncomplete = true;
-    else {
-      health.costUsd += value;
-      costKnown = true;
-    }
-  };
+  const meter = requestUsage(health);
   const pending = new Map(observed);
-  const tokens = (value: unknown) => {
-    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
-      health.reportedTokens = (health.reportedTokens ?? 0) + value;
-  };
+  const included = new Set<string>();
   for (const raw of entries) {
     const entry = raw as Entry;
     const message = entry?.message;
     if (entry?.type === "message" && message?.role === "assistant") {
-      tokens(message.usage?.totalTokens);
+      meter.charge(message.usage);
       health.modelCalls++;
-      add(cost(message.usage));
     } else if (entry?.type === "message" && message?.role === "toolResult") {
+      if (!meter.result(message.toolCallId, message.usage !== undefined, message.nestedCalls?.calls)) continue;
+      const delegation = DELEGATION_TOOLS.has(String(message.toolName));
+      if (delegation) meter.child(message.details);
       if (message.toolName === "scout_research") {
-        tokens(countScout(health, message.details, message.usage?.totalTokens, cost(message.usage) !== undefined));
+        const report = countScout(health, message.details, message.usage, priced(message.usage));
+        if (report) meter.charge(message.usage, report);
         if (message.toolCallId) pending.delete(message.toolCallId);
       } else {
-        tokens(message.usage?.totalTokens);
+        if (message.usage !== undefined) meter.charge(message.usage);
+        else if (delegation && !message.isError) meter.gap();
         const nested = message.nestedCalls?.calls;
         if (Array.isArray(nested))
           for (const call of nested) {
-            if (call?.name !== "scout_research" || !call.id) continue;
+            if (call?.name !== "scout_research" || !call.id || included.has(call.id)) continue;
+            included.add(call.id);
             const measured = pending.get(call.id);
-            if (!measured && call.status !== "error") health.costIncomplete = true;
+            if (!measured && call.status !== "error") meter.gap();
             if (measured?.scout && message.usage?.totalTokens === undefined) {
-              tokens(measured.scout.tokens);
-              if (measured.scout.calls) health.costIncomplete = true;
+              meter.tokens({ totalTokens: measured.scout.tokens });
+              if (measured.scout.calls) meter.gap();
             }
           }
       }
-      const delegation = DELEGATION_TOOLS.has(String(message.toolName));
-      // A delegation result reports its children's spend; one without it spent what nothing recorded.
-      if (message.usage !== undefined || (delegation && !message.isError)) add(cost(message.usage));
       if (message.isError) {
         if (REFUSAL.test(text(message.content))) health.reviews.refused++;
         else health.toolErrors++;
       } else if (delegation) health.delegations++;
     } else if (entry?.type === "custom" && entry.customType === MODEL_USAGE_ENTRY) {
-      const data = entry.data ?? {};
-      // Calls inside a tool are in that tool's result usage; only those outside any tool are added here.
-      if (data.kind === "call" && data.toolCallId === undefined) {
-        health.daddyCalls++;
-        if (!data.usageUnavailable) tokens((data.usage as { totalTokens?: number } | undefined)?.totalTokens);
-        add(data.usageUnavailable ? undefined : cost(data.usage));
-      }
+      if (meter.own(entry.data ?? {})) health.daddyCalls++;
     } else if (entry?.type === "custom" && entry.customType === MODEL_SILENCE_ENTRY) {
       health.silenceStops = (health.silenceStops ?? 0) + 1;
     } else if (entry?.type === "custom" && entry.customType === FINAL_REVIEW_PASSED_ENTRY) {
@@ -220,18 +197,13 @@ export function requestHealth(
   }
   // Nested results are absent from the transcript. Pi folds their spend into
   // the parent, so merge their breakdown only, never charge a second time.
-  for (const part of pending.values()) {
+  for (const [id, part] of pending) {
+    if (part.scout?.calls && !included.has(id)) meter.gap();
     if (part.costIncomplete) health.costIncomplete = true;
-    const s = part.scout;
-    if (!s) continue;
-    const total = (health.scout ??= { calls: 0, tokens: 0, unmeasured: 0, partial: 0, stopped: 0 });
-    total.calls += s.calls;
-    total.tokens += s.tokens;
-    total.unmeasured += s.unmeasured;
-    total.partial += s.partial;
-    total.stopped += s.stopped;
+    if (part.scout) mergeScout(health, part.scout);
   }
-  if (!costKnown) health.costIncomplete = true;
+  if (health.scout?.unmeasured) meter.gap();
+  meter.finish();
   const flags = health.flags;
   if (health.outcome === "blocked") flags.push("the delivery settled BLOCKED");
   if (health.outcome === "unconfirmed") flags.push("the verify review could not confirm everything");
@@ -287,9 +259,11 @@ export function healthLine(health: RequestHealth): string {
         .filter(Boolean)
         .join(", ")
     : "";
+  const tokens = tokenLine(health);
   return [
     calls,
-    ...(research ? [research, (health.reportedTokens ?? 0) + " reported tokens"] : []),
+    ...(research ? [research] : []),
+    ...(tokens ? [tokens] : []),
     `${seconds} s`,
     money,
     ...(health.delegations ? [plural(health.delegations, "delegation")] : []),
@@ -340,13 +314,13 @@ const HEALTH_SHOWN = 5;
 /** The last `max` health records on a branch, oldest first: the dashboard's card after a resume or tree move. */
 export function healthHistory(entries: readonly unknown[], max = HEALTH_SHOWN): HealthView[] {
   const found: HealthView[] = [];
-  for (const raw of entries) {
-    const entry = raw as { type?: string; customType?: string; timestamp?: unknown; data?: unknown };
+  for (let i = entries.length - 1; i >= 0 && found.length < max; i--) {
+    const entry = entries[i] as { type?: string; customType?: string; timestamp?: unknown; data?: unknown };
     if (entry?.type !== "custom" || entry.customType !== REQUEST_HEALTH_ENTRY) continue;
     const item = healthItem(entry.data, typeof entry.timestamp === "string" ? entry.timestamp : undefined);
     if (item) found.push(item);
   }
-  return found.slice(-max);
+  return found.reverse();
 }
 
 /** A record (an entry's data or the event's payload) as the dashboard shows it; undefined when it is not one. */

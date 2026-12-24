@@ -230,6 +230,12 @@ try {
   const INST_SCOUT = join(nm, "pi-scout-research");
   const INST_BOOKIE = join(nm, "pi-bookie");
   const INST_HARNESS = join(nm, "skill-harness");
+  const sManifest = JSON.parse(readFileSync(join(INST_SCOUT, "package.json"), "utf8"));
+  const scoutEntries = sManifest.pi.extensions.map((file) => {
+    const path = realpathSync(resolve(INST_SCOUT, file));
+    assert.equal(dirname(path), realpathSync(join(INST_SCOUT, "extension")));
+    return path;
+  });
 
   // Load real Pi 1.6.1 extension loader to prove the INSTALLED candidate extensions actually load cleanly in Pi 1.6.1!
   const { loadExtensions, createExtensionRuntime } = await import(
@@ -257,9 +263,7 @@ try {
         join(INST_DADDY, "extensions", "grants.ts"),
         join(INST_PRINCIPAL, "extensions", "bootstrap.ts"),
         join(INST_PRINCIPAL, "extensions", "verify-before-settle.ts"),
-        join(INST_SCOUT, "extension", "index.ts"),
-        join(INST_SCOUT, "extension", "worker.ts"),
-        join(INST_SCOUT, "extension", "briefs.ts"),
+        ...scoutEntries,
         join(INST_BOOKIE, "src", "index.ts"),
         join(INST_HARNESS, "dist", "index.js"),
       ];
@@ -280,12 +284,17 @@ try {
           );
         }
       }
-      const allToolNames = new Set(loadedExts.extensions.flatMap((e) => [...e.tools.keys()]));
+      const tools = loadedExts.extensions.flatMap((e) => [...e.tools.keys()]);
+      const allToolNames = new Set(tools);
+      assert.equal(tools.length, allToolNames.size, "duplicate tool registration");
       for (const expected of [
         "delegate_tournament",
         "quick_review",
         "scout_research",
         "scout_brief_read",
+        "research_read",
+        "research_brief",
+        "research_sources",
         "bookie_search",
         "bookie_read",
         "bookie_remember",
@@ -319,7 +328,6 @@ try {
 
   await check("2. Installed candidate discovery: 12 Principal roles (1 Architect) + scout-public + 3 inline skills", async () => {
     const pManifest = JSON.parse(readFileSync(join(INST_PRINCIPAL, "package.json"), "utf8"));
-    const sManifest = JSON.parse(readFileSync(join(INST_SCOUT, "package.json"), "utf8"));
     assert.ok(sManifest.pi.skills.includes("./scout-public"), "installed Scout must register ./scout-public");
     const commands = [
       ...pManifest.pi.skills.map((s) => {
@@ -396,14 +404,10 @@ try {
       const runtime = createExtensionRuntime();
       const entries = [];
       runtime.appendEntry = (customType, data) => entries.push({ type: "custom", customType, data });
-      const loaded = await loadExtensions(
-        [join(INST_SCOUT, "extension", "index.ts"), join(INST_SCOUT, "extension", "briefs.ts")],
-        root,
-        scoutBus,
-        runtime,
-      );
+      const loaded = await loadExtensions(scoutEntries, root, scoutBus, runtime);
       assert.deepEqual(loaded.errors, []);
-      const [localExt, briefsExt] = loaded.extensions;
+      const localExt = loaded.extensions.find((ext) => ext.tools.has("research_brief"));
+      assert.ok(localExt);
       const primary = { provider: "google", id: "gemini-flash-latest", api: "google", baseUrl: "https://generativelanguage.googleapis.com" };
       const local = { provider: "ollama", id: "qwen3:32b", api: "openai", baseUrl: "http://127.0.0.1:11434/v1" };
       const ctx = {
@@ -416,7 +420,9 @@ try {
         },
         sessionManager: { getSessionId: () => "scout-e2e-session", getBranch: () => entries },
       };
-      for (const h of briefsExt.handlers.get("session_start") ?? []) await h({}, ctx);
+      for (const ext of loaded.extensions) {
+        for (const h of ext.handlers.get("session_start") ?? []) await h({}, ctx);
+      }
       const saved = (
         await localExt.tools.get("research_brief").definition.execute(
           "b1",

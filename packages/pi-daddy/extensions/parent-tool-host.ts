@@ -3,7 +3,7 @@
  *
  * The rules are the kernel's (`src/kernel/parent-tools.ts`) and the transport is the owner socket
  * (`src/governance/parent-tool-calls.ts`). What is genuinely about Pi lives here: reading the host's tool
- * inventory, and calling `ctx.executeTool` from inside the `delegate`, `delegate_all` or `delegate_chain` call
+ * inventory, and calling `ctx.executeTool` from the delegation
  * that is waiting on the child. That call goes through Pi's ordinary tool pipeline, so the parent's own hooks and
  * permission prompts decide it exactly as they decide a call the parent's model made, and it is recorded as a
  * nested call of that delegation.

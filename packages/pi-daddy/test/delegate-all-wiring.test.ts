@@ -1,3 +1,4 @@
+import { sessionHooks } from "./session-hooks.ts";
 import {
   activityTaskKey,
   defaultActivityTimelinePath,
@@ -8,7 +9,7 @@ import { ENV_PUBLIC_EVIDENCE_DIR } from "../src/kernel/env-names.ts";
 import { evidenceFromProvider } from "./execution-evidence-fixture.ts";
 import { executionEvidenceSummary } from "../extensions/execution-evidence.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { parseAutoModeRef } from "../src/kernel/auto-mode.ts";
 import { connectAutoMode } from "../src/governance/auto-mode-policy.ts";
 /**
@@ -25,8 +26,8 @@ import { connectAutoMode } from "../src/governance/auto-mode-policy.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import grantsExtension from "../extensions/grants.ts";
 import { MAX_CHILDREN_PER_CALL } from "../src/kernel/fanout.ts";
@@ -103,8 +104,7 @@ async function harness(env: Record<string, string>, existingDir?: string, durabl
   const tools = new Map<string, ToolSpec>(),
     commands = new Map<string, any>(),
     activeTools = new Set(["read", "grep", "write"]);
-  const hooks = new Map<string, (e: unknown, c: unknown) => unknown>();
-  const shutdownHandlers: Array<(event: unknown, context: unknown) => unknown> = [];
+  const hooks = sessionHooks();
   const ctx = {
     ...(durable ? { sessionManager: { getSessionId: () => `fixture:${dir}` } } : {}),
     cwd: dir,
@@ -127,10 +127,7 @@ async function harness(env: Record<string, string>, existingDir?: string, durabl
           },
         }
       : {}),
-    on: (name: string, handler: (e: unknown, c: unknown) => unknown) => {
-      if (name === "session_shutdown") shutdownHandlers.push(handler);
-      else hooks.set(name, handler);
-    },
+    on: hooks.on,
     registerTool: (spec: ToolSpec) => void tools.set(spec.name, spec),
     registerCommand: (name: string, spec: any) => void commands.set(name, spec),
     getAllTools: () => toolSources([...toolSources().map(({ name }) => name), "scout_research"]),
@@ -141,10 +138,8 @@ async function harness(env: Record<string, string>, existingDir?: string, durabl
     },
   } as never);
 
-  await hooks.get("session_start")!({}, ctx);
-  const shutdown = async () => {
-    for (const handler of shutdownHandlers) await handler({ reason: "shutdown" }, ctx);
-  };
+  await hooks.get("session_start")({}, ctx);
+  const shutdown = () => hooks.get("session_shutdown")({ reason: "quit" }, ctx);
   return { dir, tools, commands, ctx, activeTools, hooks, shutdown };
 }
 
@@ -193,15 +188,12 @@ test("delegate_all is registered when the session may delegate", async () => {
 test("unsupported child delivery refuses a single child without prompts while a valid fan-out sibling completes", async () => {
   const bin = await tempDir("grants-delivery-shim-");
   const started = join(bin, "started.jsonl");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(
-      `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(started)},JSON.stringify(process.argv.at(-1))+'\\n');console.log('valid sibling completed');\n`,
-    ),
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node\nrequire('node:fs').appendFileSync(${JSON.stringify(started)},JSON.stringify(process.argv.at(-1))+'\\n');console.log('valid sibling completed');\n`,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, hooks, ctx } = await harness({
       [ENV_GRANT]: "tool:read,tool:write,tool:scout_research,tool:delegate",
@@ -213,7 +205,7 @@ test("unsupported child delivery refuses a single child without prompts while a 
       prompts++;
       return undefined;
     };
-    await hooks.get("before_provider_request")!(
+    await hooks.get("before_provider_request")(
       { payload: { tools: [{ name: "read" }, { name: "write" }, { name: "scout_research" }, { name: "delegate" }] } },
       ctx,
     );
@@ -308,10 +300,9 @@ test("every child is reported, and an all-failed fan-out throws rather than retu
 
 test("a progress renderer failure cannot kill a process child", async () => {
   const bin = await tempDir("grants-progress-failure-shim-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nconsole.log('child completed')\n"));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nconsole.log('child completed')\n");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({
       [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("public-evidence-wiring-"),
@@ -330,11 +321,13 @@ test("a progress renderer failure cannot kill a process child", async () => {
     )) as any;
     assert.match(result.content[0]?.text ?? "", /child completed/);
     // Owner decision 2026-11-17: complete receipts are read from the capture; the model saw their summary.
-    const evidence = (await assertPublicCapture(result, "delegate", 1)).runtimeEvidence;
-    assert.equal(evidence.tool, "delegate");
-    assert.equal(evidence.outcomes[0].final.sha256, createHash("sha256").update(result.details.text).digest("hex"));
-    assert.deepEqual(evidence.outcomes[0].cleanup, result.details.cleanup);
-    assert.equal(evidence.outcomes[0].cleanup.receipt.reapedAll, true);
+    const evidence = (await assertPublicCapture(result, "delegate", 1))?.runtimeEvidence;
+    if (process.platform === "linux") {
+      assert.equal(evidence.tool, "delegate");
+      assert.equal(evidence.outcomes[0].final.sha256, createHash("sha256").update(result.details.text).digest("hex"));
+      assert.deepEqual(evidence.outcomes[0].cleanup, result.details.cleanup);
+      assert.equal(evidence.outcomes[0].cleanup.receipt.reapedAll, true);
+    }
     assert.equal(result.content[0].text, result.details.text, "authored final stays byte-identical");
     assert.ok(updates >= 2, "the final frame should still be attempted after a failed interim frame");
   } finally {
@@ -344,10 +337,9 @@ test("a progress renderer failure cannot kill a process child", async () => {
 
 test("mixed all-failed fan-out does not assign one child's refusal code to the aggregate", async () => {
   const bin = await tempDir("grants-mixed-failure-shim-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nprocess.exit(1)\n"));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nprocess.exit(1)\n");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({
       [ENV_PUBLIC_EVIDENCE_DIR]: await tempDir("public-evidence-wiring-"),
@@ -373,15 +365,17 @@ test("mixed all-failed fan-out does not assign one child's refusal code to the a
     assert.equal(result.details.outcomes[1].work, "failed");
     assert.equal(result.details.outcomes[1].cleanup.state, "settled");
     // Owner decision 2026-11-17: complete receipts are read from the capture; the model saw their summary.
-    const evidence = (await assertPublicCapture(result, "delegate_all", 2)).runtimeEvidence;
-    assert.equal(evidence.tool, "delegate_all");
-    assert.deepEqual(
-      evidence.outcomes.map((outcome: any) => outcome.ordinal),
-      [1, 2],
-    );
-    assert.equal(evidence.outcomes[0].cleanup, null, "pre-launch refusal has no invented receipt");
-    assert.equal(evidence.outcomes[1].work, "failed");
-    assert.deepEqual(evidence.outcomes[1].cleanup, result.details.outcomes[1].cleanup);
+    const evidence = (await assertPublicCapture(result, "delegate_all", 2))?.runtimeEvidence;
+    if (process.platform === "linux") {
+      assert.equal(evidence.tool, "delegate_all");
+      assert.deepEqual(
+        evidence.outcomes.map((outcome: any) => outcome.ordinal),
+        [1, 2],
+      );
+      assert.equal(evidence.outcomes[0].cleanup, null, "pre-launch refusal has no invented receipt");
+      assert.equal(evidence.outcomes[1].work, "failed");
+      assert.deepEqual(evidence.outcomes[1].cleanup, result.details.outcomes[1].cleanup);
+    }
   } finally {
     process.env.PATH = oldPath;
   }
@@ -588,7 +582,7 @@ test("a definition whose tools no governed child can load is not advertised, tho
   assertAdvertised("once session_start has loaded the definitions");
   // The first provider request tightens the grant and teaches the catalog `scout_research`; the list is
   // refreshed there too, and must not regain the name once the session demonstrably holds the tool.
-  await hooks.get("before_provider_request")!(
+  await hooks.get("before_provider_request")(
     { payload: { tools: ["read", "scout_research", "delegate", "delegate_all"].map((name) => ({ name })) } },
     ctx,
   );
@@ -616,9 +610,9 @@ test("ADR-0032: delegate_all paints DURING the run, one block covering every chi
   // final-only updates cannot release either child; the bounded fixture deadline fails the execution.
   const bin = await tempDir("grants-fanout-progress-shim-");
   const release = join(bin, "release");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const { existsSync } = require('node:fs');
 const task = process.argv.at(-1).trim();
 if (!['one', 'two'].includes(task)) throw new Error('unexpected fixture task');
@@ -630,11 +624,10 @@ const poll = setInterval(() => {
   clearTimeout(deadline);
   process.stdout.write('child-' + task + '-done\\n');
 }, 10);
-`),
+`,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath ?? ""}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath ?? ""}`;
   try {
     const frames: string[] = [];
     let combinedWhileRunning: string | undefined;
@@ -775,9 +768,9 @@ test("delegate_all takes turns for same-copy writers while a reader and separate
   }
   const starts = join(bin, "starts");
   const release = join(bin, "release");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`
+  await installPiFixture(
+    bin,
+    `
     const fs = require("node:fs");
     const task = process.argv.at(-1).trim();
     fs.appendFileSync(${JSON.stringify(starts)}, JSON.stringify({ task, cwd: process.cwd() }) + "\\n");
@@ -787,11 +780,10 @@ test("delegate_all takes turns for same-copy writers while a reader and separate
         process.stdout.write(task);
       }
     }, 10);
-  `),
+  `,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   t.after(() => {
     process.env.PATH = oldPath;
   });
@@ -862,14 +854,13 @@ test("delegate_all takes turns for same-copy writers while a reader and separate
 test("an unresolved model is ledgered and starts no child process", async () => {
   const bin = await tempDir("grants-model-preflight-");
   const marker = join(bin, "started");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started')\n`),
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started')\n`,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const ledger = join(bin, "ledger.jsonl");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate", [ENV_LEDGER]: ledger });
     await assert.rejects(
@@ -892,16 +883,12 @@ test("an unresolved model is ledgered and starts no child process", async () => 
 
 test("BLOCKED_CRITICAL_ASSURANCE from a child remains a failed delegation and the token is unchanged", async () => {
   const bin = await tempDir("grants-pi-blocked-shim-");
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(
-      "#!/usr/bin/env node\nprocess.stdout.write('BLOCKED_CRITICAL_ASSURANCE\\nMissing controls:\\n- review');process.exit(3)\n",
-    ),
+  await installPiFixture(
+    bin,
+    "#!/usr/bin/env node\nprocess.stdout.write('BLOCKED_CRITICAL_ASSURANCE\\nMissing controls:\\n- review');process.exit(3)\n",
   );
-  await chmod(shim, 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
     await assert.rejects(
@@ -918,18 +905,16 @@ test("BLOCKED_CRITICAL_ASSURANCE from a child remains a failed delegation and th
 
 test("fan-out cannot turn one BLOCKED_CRITICAL_ASSURANCE child into partial success", async () => {
   const bin = await tempDir("grants-pi-partial-blocked-shim-");
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const blocked=process.argv.join(' ').includes('BLOCKME');
 process.stdout.write(blocked?'BLOCKED_CRITICAL_ASSURANCE\\nMissing controls:\\n- review':'OK');
 process.exit(blocked?3:0);
-`),
+`,
   );
-  await chmod(shim, 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
     for (const [name, args] of [
@@ -958,11 +943,9 @@ process.exit(blocked?3:0);
 
 test("a correlated session approval cannot replay for a different task", async () => {
   const bin = await tempDir("grants-pi-binding-shim-");
-  const shim = join(bin, "pi");
-  await writeFile(shim, piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('OK')\n"));
-  await chmod(shim, 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nprocess.stdout.write('OK')\n");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({ [ENV_GRANT]: "tool:bash,tool:delegate" });
     let prompts = 0;
@@ -1001,11 +984,10 @@ test("a failed always-store write is ledgered as session-only with no fake expir
   );
   const ledger = join(dir, "ledger.jsonl");
   const bin = await tempDir("grants-persist-downgrade-bin-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('OK')\n"));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nprocess.stdout.write('OK')\n");
   const oldPath = process.env.PATH;
   const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   const agentDir = await tempDir("grants-persist-downgrade-agent-");
   process.env.PI_CODING_AGENT_DIR = agentDir;
   // Fail only the approval-cache write. Making the entire agent directory unreadable also disables
@@ -1096,16 +1078,12 @@ test("a write-capable child cannot underdeclare read access to bypass a writer c
 test("a governed process starts in the validated workspace with the same effective --tools", async () => {
   const { dir, registry, leaseDir } = await registeredWorkspaceFixture();
   const bin = await tempDir("grants-pi-shim-");
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(
-      `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({cwd:process.cwd(),argv:process.argv.slice(2)}))\n`,
-    ),
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({cwd:process.cwd(),argv:process.argv.slice(2)}))\n`,
   );
-  await chmod(shim, 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness(
       {
@@ -1147,16 +1125,12 @@ test("ADR-0042: a delegated child inherits a NARROWED destination pin on the spa
   // Breaks by: removing the `workspacePinEnv` call from `delegate.ts`, or letting it pass the unnarrowed map.
   const { dir, registry, leaseDir } = await registeredWorkspaceFixture();
   const bin = await tempDir("grants-pin-shim-");
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(
-      `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({pin:process.env.PI_DADDY_WORKSPACE_PIN}))\n`,
-    ),
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify({pin:process.env.PI_DADDY_WORKSPACE_PIN}))\n`,
   );
-  await chmod(shim, 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness(
       {
@@ -1245,10 +1219,9 @@ const briefReason = (text: string) =>
 // drops a child's settled cleanup or execution identity from the summary, or stops returning the receipt in details.
 test("without capture, both tools show the model a summary while details keep every complete receipt", async () => {
   const bin = await tempDir("grants-evidence-summary-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('summary final');"));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nprocess.stdout.write('summary final');");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate", [ENV_FANOUT]: "8" });
     const read = (n: number) => ({ task: `inspect ${n}`, tools: ["read"] });
@@ -1304,10 +1277,9 @@ test("without capture, both tools show the model a summary while details keep ev
 // retained operation record that `pi-daddy:operation-status:v1` and `operation-history:v1` serve.
 test("a stable operation shows its ID to the model while Daddy's records keep the complete receipt", async () => {
   const bin = await tempDir("grants-evidence-operation-");
-  await writeFile(join(bin, "pi"), piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('operation final');"));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nprocess.stdout.write('operation final');");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   try {
     const { tools, ctx, dir } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" }, undefined, true);
     const spec = { operation_id: "build:compact-evidence", task: "inspect", tools: ["read"] };
@@ -1331,16 +1303,21 @@ test("a stable operation shows its ID to the model while Daddy's records keep th
     assert.equal(outcome.operation.executionId, identity.executionId);
     assert.deepEqual(JSON.parse(await readFile(identity.receiptPath, "utf8")), receipt);
     const journals = join(dir, "pi-daddy", "runtime-settlement");
-    const [journal] = (await readdir(journals)).filter((name) => name.endsWith(".json"));
-    const entry = JSON.parse(await readFile(join(journals, journal), "utf8")).executions.find(
-      (execution: any) => execution.id === identity.executionId,
-    );
-    assert.deepEqual(entry, {
-      id: identity.executionId,
-      state: "settled",
-      identity,
-      receiptSha256: createHash("sha256").update(JSON.stringify(receipt)).digest("hex"),
-    });
+    if (process.platform === "win32") {
+      // This host retains the result and cleanup receipt without a Linux settlement journal.
+      await assert.rejects(readdir(journals), { code: "ENOENT" });
+    } else {
+      const [journal] = (await readdir(journals)).filter((name) => name.endsWith(".json"));
+      const entry = JSON.parse(await readFile(join(journals, journal), "utf8")).executions.find(
+        (execution: any) => execution.id === identity.executionId,
+      );
+      assert.deepEqual(entry, {
+        id: identity.executionId,
+        state: "settled",
+        identity,
+        receiptSha256: createHash("sha256").update(JSON.stringify(receipt)).digest("hex"),
+      });
+    }
     const record = JSON.parse(await readFile(outcome.operation.artifact.manifest.path, "utf8"));
     assert.equal(record.operation.operationId, "build:compact-evidence");
     assert.deepEqual(record.operation.runtime.cleanup, {
@@ -1357,6 +1334,12 @@ test("a stable operation shows its ID to the model while Daddy's records keep th
 
 async function assertPublicCapture(result: any, tool: string, requested: number) {
   const status = JSON.parse(result.content.at(-1).text.slice("Public evidence capture: ".length));
+  if (process.platform !== "linux") {
+    assert.equal(status.status, "failed");
+    assert.equal(status.ref, undefined);
+    assert.match(status.reason, /Linux directory/);
+    return;
+  }
   assert.equal(status.status, "captured");
   const bytes = await readFile(status.ref.path);
   assert.equal(createHash("sha256").update(bytes).digest("hex"), status.ref.sha256);
@@ -1396,17 +1379,16 @@ test("an occupied child is reused across delegate and fanout without another pro
   const bin = await tempDir("operation-child-"),
     started = join(bin, "started"),
     release = join(bin, "release");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const fs = require('node:fs');
 fs.appendFileSync(${JSON.stringify(started)}, 'started\\n');
 const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) { clearInterval(timer); console.log('qualified final'); } }, 10);
-`),
+`,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   let original: Promise<any> | undefined;
   try {
     const { tools, ctx } = await harness(
@@ -1478,16 +1460,15 @@ test("operation owner loss after launch preserves the native final and settlemen
   const bin = await tempDir("operation-owner-loss-"),
     started = join(bin, "started"),
     release = join(bin, "release");
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(started)}, 'started');
 const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)})) { clearInterval(timer); console.log('preserved native final'); } }, 10);
-`),
+`,
   );
-  await chmod(join(bin, "pi"), 0o755);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
   let pending: Promise<any> | undefined;
   try {
     const { tools, ctx, shutdown } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" }, undefined, true);
@@ -1528,11 +1509,9 @@ const timer = setInterval(() => { if (fs.existsSync(${JSON.stringify(release)}))
 
 test("single and parallel delegates bind only the display purpose to the actual child's execution", async () => {
   const bin = await tempDir("grants-dashboard-purpose-");
-  const executable = join(bin, "pi");
-  await writeFile(executable, piFixtureScript("#!/usr/bin/env node\nprocess.stdout.write('fixture complete');"));
-  await chmod(executable, 0o755);
+  await installPiFixture(bin, "#!/usr/bin/env node\nprocess.stdout.write('fixture complete');");
   const oldPath = process.env.PATH;
-  process.env.PATH = `${bin}:${oldPath ?? ""}`;
+  process.env.PATH = `${bin}${delimiter}${oldPath ?? ""}`;
   try {
     const { tools, dir, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
     const one = (n: number) => ({

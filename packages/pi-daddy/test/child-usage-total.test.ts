@@ -1,7 +1,8 @@
+import { sessionHooks } from "./session-hooks.ts";
 /**
  * Child model usage reaches the delegating Pi session once (owner decision 2026-11-17).
  *
- * `delegate` and `delegate_all` (and `delegate_chain` until 2.0.0) report their children's observed usage in Pi's
+ * `delegate` and `delegate_all` report their children's observed usage in Pi's
  * tool-result `usage` field, which Pi adds to that session's totals. The reader keeps a child's own calls (the ledger's figure)
  * apart from what its own delegation results reported, so a two-level tree reaches the root once. Children run as
  * inert `pi` scripts writing a real session file (`pi-fixture.ts`); no model and no network.
@@ -13,8 +14,8 @@
  * stop saying the usage is already included.
  */
 import assert from "node:assert/strict";
-import { chmod, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import grantsExtension from "../extensions/grants.ts";
@@ -44,7 +45,7 @@ import { ENV_REPLAY_RETRY } from "../src/kernel/env-names.ts";
 import { renderDashboard } from "../src/products/dashboard-render.ts";
 import { renderEpisodeReport, reportEpisodes } from "../src/products/episode-report.ts";
 import { evidenceFromProvider, providerToolOutput } from "./execution-evidence-fixture.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 
@@ -135,6 +136,27 @@ test("a child's own calls are read apart from what its delegation results report
   assert.deepEqual(observedChildUsage(observed), { usage: plus(C1, C2, G), measured: 3, unmeasured: 1 });
 });
 
+test("a replayed delegation cannot charge its descendants twice or claim complete coverage", async () => {
+  const manager = SessionManager.inMemory();
+  const result = toolResult("delegate", "g", G, {
+    childUsage: { reported: true, measured: 1, unmeasured: 0, coverage: "complete" },
+  });
+  manager.appendMessage(user());
+  manager.appendMessage(assistant(C1, "g"));
+  manager.appendMessage(result);
+  manager.appendMessage(result);
+  const seen = observedChildUsage(await observe(manager));
+  assert.equal(seen.usage?.cost.total, G.cost.total);
+  assert.equal(seen.unmeasured, 1);
+  const row = { type: "message", message: result };
+  assert.equal(childUsageInSession([row, row]), undefined);
+  assert.deepEqual(childUsageInSession([row, { type: "message", message: user() }, row]), {
+    results: 2,
+    recorded: 2,
+    cost: 2 * G.cost.total,
+  });
+});
+
 test("a delegation result without a record, or whose usage the host dropped, counts its children as unmeasured", async () => {
   const manager = SessionManager.inMemory();
   manager.appendMessage(user());
@@ -147,7 +169,7 @@ test("a delegation result without a record, or whose usage the host dropped, cou
   );
   // A reused operation: nothing ran, nothing to count.
   manager.appendMessage(
-    toolResult("delegate_chain", "call-3", undefined, { childUsage: { reported: false, measured: 0, unmeasured: 0 } }),
+    toolResult("delegate_all", "call-3", undefined, { childUsage: { reported: false, measured: 0, unmeasured: 0 } }),
   );
   manager.appendMessage(assistant(C2));
   const observed = await observe(manager);
@@ -282,10 +304,9 @@ test("a fan-out child that ran and then threw keeps its observed usage, also ins
 
 test("a child whose execution throws after it ran keeps its observed usage on the error", async () => {
   const dir = await tempDir("child-usage-throw-");
-  await writeFile(join(dir, "pi"), piFixtureScript(`__piFixture.usage = ${JSON.stringify(C1)}; console.log("ran");`));
-  await chmod(join(dir, "pi"), 0o755);
+  await installPiFixture(dir, `__piFixture.usage = ${JSON.stringify(C1)}; console.log("ran");`);
   const oldPath = process.env.PATH;
-  process.env.PATH = `${dir}:${oldPath}`;
+  process.env.PATH = `${dir}${delimiter}${oldPath}`;
   try {
     const executionId = "exec:00000000-0000-4000-8000-0000000000d1";
     let caught: unknown;
@@ -407,7 +428,7 @@ test("the owning session's dashboard snapshot reads its own record; an unreadabl
   let entries: () => unknown[] = () => [
     { type: "message", message: assistant(R1, "c") },
     { type: "message", message: toolResult("delegate", "c", C1, record) },
-    { type: "message", message: toolResult("delegate_chain", "d", undefined, record) },
+    { type: "message", message: toolResult("delegate_all", "d", undefined, record) },
   ];
   const session = {
     episodeId: newEpisodeId(),
@@ -457,7 +478,7 @@ test("only this turn's delegation calls left without a result count, each call o
   manager.appendMessage(assistant(R1, "earlier-turn")); // A previous turn's call is not this turn's work.
   manager.appendMessage(user());
   manager.appendMessage(
-    calling(C1, ["delegate_all", "a"], ["delegate_chain", "b"], ["read", "c"], ["delegate", "d"], ["delegate", "d"]),
+    calling(C1, ["delegate_all", "a"], ["delegate_all", "b"], ["read", "c"], ["delegate", "d"], ["delegate", "d"]),
   );
   manager.appendMessage(
     toolResult("delegate_all", "a", G, { childUsage: { reported: true, measured: 1, unmeasured: 0 } }),
@@ -640,8 +661,7 @@ type Tool = {
 /** The extension as Pi loads it, with `pi` on PATH replaced by an inert script. */
 async function harness(script: string, env: Record<string, string> = {}) {
   const dir = await tempDir("child-usage-wiring-");
-  await writeFile(join(dir, "pi"), piFixtureScript(script));
-  await chmod(join(dir, "pi"), 0o755);
+  await installPiFixture(dir, script);
   for (const key of [...KEYS, "PATH", "PI_CODING_AGENT_DIR", ENV_CHILD_IDLE_TIMEOUT])
     if (!saved.has(key)) saved.set(key, process.env[key]);
   for (const key of KEYS) delete process.env[key];
@@ -651,11 +671,11 @@ async function harness(script: string, env: Record<string, string> = {}) {
     [ENV_FANOUT]: "4",
     [ENV_LEDGER]: ledger,
     PI_CODING_AGENT_DIR: dir,
-    PATH: `${dir}:${process.env.PATH}`,
+    PATH: `${dir}${delimiter}${process.env.PATH}`,
     ...env,
   });
   const tools = new Map<string, Tool>(),
-    hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>(),
+    hooks = sessionHooks(),
     active = new Set(["read"]);
   const ctx = {
     cwd: dir,
@@ -664,20 +684,7 @@ async function harness(script: string, env: Record<string, string> = {}) {
     modelRegistry: { find: () => undefined },
   };
   grantsExtension({
-    on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
-      const earlier = hooks.get(name);
-      // Pi's runner (`emitToolResult`) gives each handler the event as the handlers before it left it.
-      hooks.set(
-        name,
-        name === "tool_result" && earlier
-          ? async (event, ctx) => {
-              const first = (await earlier(event, ctx)) as object | undefined;
-              const second = (await handler({ ...(event as object), ...first }, ctx)) as object | undefined;
-              return first || second ? { ...first, ...second } : undefined;
-            }
-          : handler,
-      );
-    },
+    on: hooks.on,
     registerTool: (spec: Tool & { name: string }) => void tools.set(spec.name, spec),
     registerCommand: () => {},
     getAllTools: () => toolSources(),
@@ -687,10 +694,10 @@ async function harness(script: string, env: Record<string, string> = {}) {
       names.forEach((name) => active.add(name));
     },
   } as never);
-  await hooks.get("session_start")!({}, ctx);
+  await hooks.get("session_start")({}, ctx);
   const run = (tool: string, id: string, params: unknown) =>
     tools.get(tool)!.execute(id, params, undefined, undefined, ctx);
-  const toolResult = (event: object) => hooks.get("tool_result")!({ type: "tool_result", ...event }, ctx) as any;
+  const toolResult = (event: object) => hooks.get("tool_result")({ type: "tool_result", ...event }, ctx) as any;
   /**
    * As Pi 1.0.4 and 1.5.2 run a tool (`agent-loop.js` `executePreparedToolCall` and `finalizeExecutedToolCall`): a
    * throw becomes a bare error result, then the `tool_result` handler runs on every result, and its `usage` and

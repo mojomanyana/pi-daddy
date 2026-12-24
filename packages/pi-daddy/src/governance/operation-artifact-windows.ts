@@ -64,19 +64,31 @@ export function inspectWindowsWorkerEntry(path: string, directory = false) {
 type Identity = { dev: bigint; ino: bigint };
 const same = (a: Identity, b: Identity) => a.dev === b.dev && a.ino === b.ino;
 const hashName = /^[0-9a-f]{64}$/;
-export function windowsArtifactDirectory(path: string, create = false) {
+// A task journal has one hashed owner and numbered records. Keep this
+// allowlist disjoint from operation artifacts, including their file names.
+function layout(path: string) {
   if (!localOperationPath(path)) throw Error("Local canonical operation directory required");
-  // Only these paths exist: <agent>/pi-daddy/operation-results[/<owner-hash>[/<operation-hash>]].
-  let root = path;
+  const usage = basename(path) === "usage-v4";
+  let root = usage ? dirname(path) : path;
   const chain: string[] = [];
   while (hashName.test(basename(root)) && chain.length < 2) {
     chain.unshift(root);
     root = dirname(root);
   }
-  const parent = dirname(root),
+  const kind = basename(root),
+    parent = dirname(root),
     agent = dirname(parent);
-  if (basename(root) !== "operation-results" || basename(parent) !== PROJECT_STATE_DIRNAME)
+  const journal = kind === "task-dispatch" || (kind === "task-writers" && !usage);
+  if (
+    basename(parent) !== PROJECT_STATE_DIRNAME ||
+    (journal ? chain.length !== 1 : kind !== "operation-results" || usage)
+  )
     throw Error("Unknown operation store layout");
+  if (usage) chain.push(path);
+  return { parent, root, agent, chain, journal };
+}
+export function windowsArtifactDirectory(path: string, create = false) {
+  const { parent, root, agent, chain } = layout(path);
   inspect(agent, true);
   let id: Identity | undefined;
   for (const part of [parent, root, ...chain]) {
@@ -92,13 +104,17 @@ export function windowsArtifactDirectory(path: string, create = false) {
   return id!;
 }
 const allowed = /^(?:admission\.json|scope\.json|result\.json|automatic-retry\.json|final\.txt|partial\.txt)$/;
+function allowedFile(root: string, name: string) {
+  if (!layout(root).journal) return allowed.test(name);
+  return /^[1-9][0-9]{0,15}\.json$/.test(name) && Number.isSafeInteger(Number(name.slice(0, -5)));
+}
 export function checkWindowsArtifact(path: string, root: string) {
-  if (!localOperationPath(path) || dirname(path) !== root || !allowed.test(basename(path)))
+  if (!localOperationPath(path) || dirname(path) !== root || !allowedFile(root, basename(path)))
     throw Error("Unexpected operation file");
   return inspect(path, false);
 }
 export function publishWindowsArtifact(path: string, name: string, text: string) {
-  if (!allowed.test(name)) throw Error("Unexpected operation filename");
+  if (!allowedFile(path, name)) throw Error("Unexpected operation filename");
   const directory = windowsArtifactDirectory(path),
     dest = join(path, name),
     temp = dest + "." + randomUUID() + ".tmp";

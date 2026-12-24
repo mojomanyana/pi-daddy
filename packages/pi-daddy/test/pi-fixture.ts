@@ -1,3 +1,13 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+// The same inert child under the platform's real launcher. Refuse a shell fallback.
+export async function installPiFixture(dir: string, source: string) {
+  const win = process.platform === "win32";
+  await writeFile(join(dir, win ? "pi.cjs" : "pi"), piFixtureScript(source), { mode: 0o755, flag: "wx" });
+  if (win) await writeFile(join(dir, "pi.cmd"), '@rem "%dp0%\\pi.cjs"\r\n@exit /b 1\r\n', { flag: "wx" });
+}
+
 /** Inert Node child scripts emitting Pi 1.0.4 protocol and matching persisted session.
  * Real CLI/SDK qualification lives in test-integration/pi-sdk; this fixture tests runtime wiring only.
  */

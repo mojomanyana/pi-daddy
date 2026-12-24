@@ -260,6 +260,12 @@ export function signoffPassed(session: GrantsSession): boolean {
   return Boolean(requests.get(session)?.passed);
 }
 
+// A claimed call may itself be the last allowed. Check again just before admission.
+function canReview(request: ReviewedRequest) {
+  const limit = signoffLimit(request);
+  return request.continuations > 0 && !request.receipt && request.signoffs < limit && request.signoffCalls <= limit;
+}
+
 /**
  * Only the single-child delegate selected by the runtime after a settle hold may issue an acceptance receipt. After
  * a complete sign-off review reported blockers, the next one checks the fix: it covers the files changed since.
@@ -268,11 +274,7 @@ export function signoffPassed(session: GrantsSession): boolean {
  */
 export function finalReviewAssignment(session: GrantsSession, agent: string | undefined, cwd: string, callId?: string) {
   const request = requests.get(session);
-  if (agent !== "review" || !request || !request.continuations || request.receipt) return undefined;
-  // The claimed call itself may be the last one allowed: only calls beyond it and verdicts close the hold here.
-  const limit = signoffLimit(request);
-  if (canonical(cwd) !== request.cwd || request.signoffs >= limit) return undefined;
-  if (request.signoffCalls > limit) return undefined;
+  if (agent !== "review" || !request || !canReview(request) || canonical(cwd) !== request.cwd) return undefined;
   const findings = request.findings;
   let base = findings?.base ?? request.base;
   let files = finalReviewFiles(request.cwd, base);
@@ -288,6 +290,7 @@ export function finalReviewAssignment(session: GrantsSession, agent: string | un
   const contract = contractReviewText(session);
   return {
     request,
+    epoch: request.epoch,
     base,
     files,
     ...(diff !== undefined ? { diff } : {}),
@@ -369,6 +372,21 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
     ].join("\n\n") + "\n"
   );
 }
+function readOnlyReview(capabilities: readonly Capability[]) {
+  return capabilities.includes("tool:read") && capabilities.every((c) => READ_TOOLS.has(c));
+}
+
+/** Only the owning parent's still-open claim may use the task's saved attempt. */
+export function currentSignoff(
+  session: GrantsSession,
+  assignment: NonNullable<ReturnType<typeof finalReviewAssignment>>,
+  capabilities: readonly Capability[],
+): boolean {
+  const { request, callId, epoch, files } = assignment;
+  if (!callId || !files || !readOnlyReview(capabilities) || requests.get(session) !== request) return false;
+  return request.epoch === epoch && canReview(request) && request.claims.get(callId) === false;
+}
+
 /** Called at the governed attempt, never by a provider tool/event with self-reported receipts. */
 export function startIndependentReview(
   session: GrantsSession,
@@ -383,7 +401,7 @@ export function startIndependentReview(
   if (!request || canonical(cwd) !== request.cwd) return;
   armByReview(session, request);
   if (!assignment || assignment.request !== request || agent !== "review") return;
-  const eligible = capabilities.includes("tool:read") && capabilities.every((c) => READ_TOOLS.has(c));
+  const eligible = readOnlyReview(capabilities);
   const start = eligible ? reviewCandidateObservation(request.cwd) : undefined;
   const reviewed = start ? captureWorkingTree(request.cwd)?.tree : undefined;
   const epoch = request.epoch;
@@ -526,17 +544,45 @@ export function signoffProbeRound(probes: string): string {
   );
 }
 
-export function settleReviewedRequest(
-  session: GrantsSession,
-  event: AgentBeforeSettleEvent,
-  terminalBlocker?: string,
-): AgentBeforeSettleEventResult | undefined {
+function pendingReview(session: GrantsSession, event: AgentBeforeSettleEvent) {
   const request = requests.get(session);
   if (!request || event.continue) return;
   armByDelivery(session, request, event);
-  if (!request.applicable) return;
-  // A review of an untouched checkout is that request's answer, not a sign-off obligation.
-  if (deliveredNothing(request)) return;
+  if (request.applicable && !deliveredNothing(request)) return request;
+}
+
+export function settleReviewedRequest(session: GrantsSession, event: AgentBeforeSettleEvent, terminalBlocker?: string) {
+  const request = pendingReview(session, event);
+  if (request) return decision(request, event, terminalBlocker);
+}
+
+/** Avoid another model turn for an unavailable review. Actual admission still checks the live policy. */
+export async function settleTaskReview(session: GrantsSession, event: AgentBeforeSettleEvent) {
+  const request = pendingReview(session, event);
+  if (!request) return;
+  const hold = event.outcome === "completed" ? await session.taskDispatch?.reviewBlock() : undefined;
+  if (requests.get(session) !== request)
+    return {
+      continue: false,
+      entries: [
+        ...(event.entries ?? []),
+        {
+          type: "custom_message" as const,
+          customType: FINAL_REVIEW_BLOCKED_MESSAGE,
+          display: true,
+          content: "BLOCKED - The review request changed while checking the task allowance. Check the current task.",
+        },
+      ],
+    };
+  return decision(request, event, undefined, hold);
+}
+
+function decision(
+  request: ReviewedRequest,
+  event: AgentBeforeSettleEvent,
+  terminalBlocker?: string,
+  reviewBlock?: string,
+): AgentBeforeSettleEventResult {
   const entries = event.entries ?? [];
   const candidate = reviewCandidateIdentity(request.cwd);
   const receipt = request.receipt;
@@ -561,6 +607,8 @@ export function settleReviewedRequest(
       ],
     };
   }
+  // A finished verdict needs no new admission, even at the cap.
+  if (!terminalBlocker && reviewBlock) terminalBlocker = reviewBlock;
   const limit = signoffLimit(request);
   const spent = request.signoffs >= limit || request.signoffCalls >= limit;
   // Sign-off review calls that launched nothing closed the hold: the request settles naming what the last was told.

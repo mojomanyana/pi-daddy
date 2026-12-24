@@ -18,11 +18,16 @@ export function createClassifierSettings(
   recorder?: Pick<ExtensionAPI, "appendEntry">,
 ) {
   let catalog = new Set<string>();
-  let shadowModel: string | undefined;
+  async function refresh(ctx: ExtensionContext) {
+    const previous = catalog;
+    const result = await classifierCatalog(ctx.modelRegistry);
+    if (previous !== catalog || !isRoot() || getContext() !== ctx)
+      throw Error("Refresh the classifier settings for this session.");
+    catalog = new Set(result.models);
+    return result;
+  }
   return {
-    shadowModel: () => shadowModel,
     reset() {
-      shadowModel = undefined;
       catalog = new Set();
     },
     async action(input: Record<string, unknown>) {
@@ -30,9 +35,16 @@ export function createClassifierSettings(
       if (!isRoot() || !ctx) throw Error("Classifier settings require the root session.");
       const config = readEcosystemConfig() ?? {};
       const harvest = config.harvest ?? {};
+      if (input.action === "mode") {
+        const mode = input.mode;
+        if (Object.keys(input).length !== 2 || (mode !== "auto" && mode !== "suggest" && mode !== "off"))
+          throw Error("Invalid Harvest mode.");
+        const changed = mode !== (harvest.mode ?? "auto");
+        if (changed) saveEcosystemConfig({ ...config, harvest: { ...harvest, mode } });
+        return { mode, changed };
+      }
       if (input.action === "list") {
-        const result = await classifierCatalog(ctx.modelRegistry);
-        catalog = new Set(result.models);
+        const result = await refresh(ctx);
         const ids = [...catalog];
         if (harvest.classifier && !catalog.has(harvest.classifier)) ids.push(harvest.classifier);
         return {
@@ -40,28 +52,18 @@ export function createClassifierSettings(
           selected: harvest.classifier ?? "",
           recovery:
             harvest.classifier && !catalog.has(harvest.classifier) ? classifierRecovery(harvest.classifier) : "",
-          currentMode: harvest.mode ?? "auto",
-          shadow: Boolean(shadowModel && shadowModel === harvest.classifier),
           thresholds: Object.fromEntries(ids.map((id) => [id, thresholdFor(harvest, id)])),
-          legacyThreshold: harvest.minConfidence ?? 0.75,
+          defaultThreshold: harvest.minConfidence ?? 0.75,
         };
       }
-      const model = input.model;
       if (
-        typeof model === "string" &&
-        model &&
-        catalog.size === 0 &&
-        !(input.action === "save" && input.mode === "off" && model === harvest.classifier)
-      ) {
-        const result = await classifierCatalog(ctx.modelRegistry);
-        catalog = new Set(result.models);
-      }
-      if (
-        typeof model !== "string" ||
-        (model &&
-          !catalog.has(model) &&
-          !(input.action === "save" && input.mode === "off" && model === harvest.classifier))
+        (input.action !== "save" && input.action !== "test") ||
+        Object.keys(input).some((k) => k !== "action" && k !== "model" && k !== "threshold")
       )
+        throw Error("Invalid classifier settings.");
+      const model = input.model;
+      if (typeof model === "string" && model && catalog.size === 0) await refresh(ctx);
+      if (typeof model !== "string" || (model && !catalog.has(model)))
         throw Error(
           typeof model === "string" && model
             ? "Classifier unavailable: " + model + ". " + classifierRecovery(model)
@@ -79,24 +81,17 @@ export function createClassifierSettings(
         const answer = await harvestProbability(registry, model, digest, AbortSignal.timeout(15000));
         return { ...answer, save: answer.probability >= threshold, latencyMs: Math.round(performance.now() - start) };
       }
-      const mode = input.mode;
-      if (
-        input.action !== "save" ||
-        (mode !== "auto" && mode !== "suggest" && mode !== "off") ||
-        typeof input.shadow !== "boolean"
-      )
-        throw Error("Invalid classifier settings.");
-      if (input.shadow) throw Error("Background comparisons are disabled.");
-      const next: EcosystemHarvestConfig = { ...harvest, mode };
+      // A catalog lookup can finish after a settings change in another panel.
+      const latest = readEcosystemConfig() ?? {};
+      const next: EcosystemHarvestConfig = { ...latest.harvest };
       if (model) {
         next.classifier = model;
-        next.thresholds = { ...harvest.thresholds, [model]: threshold };
+        next.thresholds = { ...next.thresholds, [model]: threshold };
       } else {
         delete next.classifier;
         next.minConfidence = threshold;
       }
-      saveEcosystemConfig({ ...config, harvest: next });
-      shadowModel = undefined;
+      saveEcosystemConfig({ ...latest, harvest: next });
       return { saved: true };
     },
   };

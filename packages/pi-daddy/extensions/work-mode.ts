@@ -2,6 +2,7 @@ import {
   beginReviewedRequest,
   forgetReviewedRequest,
   settleReviewedRequest,
+  settleTaskReview,
   signoffReviewsRun,
   type VerifyRule,
 } from "./final-review.ts";
@@ -266,7 +267,9 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   let sentOnForRequest = false;
   // Where and when the owning parent's request began, for its health line (request-health.ts, 2026-12-05).
   let efficiency: ReturnType<typeof beginEfficiency>;
-  let requestStart: { index: number; at: number; research: Map<string, ScoutCounters> } | undefined;
+  type Capture = ReturnType<NonNullable<GrantsSession["taskDispatch"]>["captureUsage"]>;
+  let requestStart:
+    { usage?: Capture | null; index: number; at: number; research: Map<string, ScoutCounters> } | undefined;
   // Per-request review budget, by the size the model or prompt stated (review-budget.ts).
   const budget = createReviewBudget(session);
   pi.events?.on?.("pi-daddy:review-availability-v1", (request: unknown) => {
@@ -537,7 +540,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
 
   pi.on("agent_before_settle", async (event, ctx) => {
     const decision =
-      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? settleReviewedRequest(session, event);
+      sendOnUnstartedPlan(event) ?? (await assessBeforeSettle(event, ctx)) ?? (await settleTaskReview(session, event));
     const entry = decision?.entries?.at(-1);
     // A verify review that reported blockers is a signal for session harvesting (web-dashboard.ts).
     const details = entry?.type === "custom_message" ? (entry.details as { reason?: unknown } | undefined) : undefined;
@@ -562,9 +565,22 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     return decision;
   });
 
+  // All before_agent_start hooks, including Bookie's task selection, have completed here.
+  pi.on("agent_start", (_event, ctx) => {
+    if (!requestStart || requestStart.usage !== undefined) return;
+    requestStart.usage = null;
+    try {
+      if (ctx?.mode === "tui" && ctx.hasUI && ctx.isProjectTrusted?.())
+        requestStart.usage = session.taskDispatch?.captureUsage?.() ?? null;
+    } catch {
+      /* A missing observer cannot change the task or permissions. */
+    }
+  });
+
   pi.on("agent_settled", (event, ctx) => {
     // A run Daddy stopped for a silent model call is not the end of the request: a continuation follows.
     if (event?.aborted && silenceContinuation(session)) return;
+    let observation: Promise<void> | undefined;
     // Recorded once the request is over, whichever extension's settle hook spoke last (decision 2026-12-05).
     if (requestStart) {
       const entries = ctx?.sessionManager?.getBranch?.()?.slice(requestStart.index) ?? [];
@@ -579,6 +595,13 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       if (efficiency) health.contextStats = { ...efficiency.stats };
       const workers = currentWorkers(session);
       if (workers) health.workers = workers;
+      if (requestStart.usage && ctx?.mode === "tui" && ctx.hasUI && ctx.isProjectTrusted?.()) {
+        observation = requestStart
+          .usage({ ...health, ...(event?.aborted ? { aborted: true as const } : {}) })
+          .catch(() => {
+            console.warn("pi-daddy: the selected task could not confirm request usage.");
+          });
+      }
       recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
       clearWorkers(session);
     }
@@ -590,8 +613,10 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     forgetRequestSnapshot(session);
     forgetReviewEvidence(session);
     finishWorkModeRequest(session);
+    return observation;
   });
   pi.on("session_tree", (_event, ctx) => {
+    if (requestStart) requestStart.usage = null;
     efficiency = undefined;
     clearEfficiency(session);
     clearWorkers(session);
