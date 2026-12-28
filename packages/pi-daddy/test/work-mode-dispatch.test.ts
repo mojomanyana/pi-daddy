@@ -1,7 +1,7 @@
 /** Inert Pi protocol fixtures only: observe real child argv/env and retry boundaries without providers. */
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import grantsExtension from "../extensions/grants.ts";
@@ -11,7 +11,7 @@ import { newDelegationOccurrence } from "../extensions/execution-occurrence.ts";
 import { beginWorkModeRequest, finishWorkModeRequest, setWorkMode } from "../extensions/work-mode.ts";
 import { ENV_WORK_MODE, type WorkModeSelection } from "../src/kernel/work-mode.ts";
 import { GOVERNANCE_ENV_KEYS } from "../src/kernel/env-names.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 
@@ -30,7 +30,9 @@ test("dispatch captures before its first await, preserves one retry, and isolate
   await mkdir(bin);
   const launchFile = join(directory, "launches");
   const releaseFile = join(directory, "release");
-  const child = piFixtureScript(`
+  await installPiFixture(
+    bin,
+    `
 const fs = require("node:fs");
 const log = ${JSON.stringify(launchFile)}, release = ${JSON.stringify(releaseFile)};
 const task = process.argv.at(-1).trim();
@@ -39,9 +41,8 @@ const first = !fs.existsSync(log);
 fs.appendFileSync(log, JSON.stringify({task, prompts, mode:process.env.${ENV_WORK_MODE}}) + "\\n");
 if (task === "retry the read" && first) setInterval(() => fs.existsSync(release) && process.exit(1), 10);
 else process.stdout.write("read complete");
-`);
-  await writeFile(join(bin, "pi"), child);
-  await chmod(join(bin, "pi"), 0o755);
+`,
+  );
   const keys = [...GOVERNANCE_ENV_KEYS, "PATH", "PI_CODING_AGENT_DIR"];
   const saved = new Map(keys.map((key) => [key, process.env[key]]));
   const tools = new Map<string, any>();
@@ -51,7 +52,7 @@ else process.stdout.write("read complete");
   try {
     for (const key of keys) if (key !== "PATH") delete process.env[key];
     Object.assign(process.env, {
-      PATH: `${bin}:${saved.get("PATH") ?? ""}`,
+      PATH: `${bin}${delimiter}${saved.get("PATH") ?? ""}`,
       PI_DADDY_GRANT: "tool:read,tool:delegate",
       PI_CODING_AGENT_DIR: directory,
     });

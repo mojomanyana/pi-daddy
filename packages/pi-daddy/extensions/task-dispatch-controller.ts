@@ -16,6 +16,30 @@ import {
 } from "../src/governance/runtime-settlement.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+// Counts are alternatives against the same root. Only native admission spends a slot.
+function remaining(view: DispatchView) {
+  const reserve = Number(!!view.reviewReserved);
+  const sharedLeft = view.limit === null ? null : view.limit - view.admitted;
+  const slots = (owner: "pi-daddy" | "scout") => {
+    if (view.state !== "open") return 0;
+    const bucket = view.counts[owner];
+    const shared = sharedLeft === null ? Infinity : sharedLeft - reserve;
+    const own =
+      bucket.limit === null ? Infinity : bucket.limit - bucket.admitted - (owner === "pi-daddy" ? reserve : 0);
+    const left = Math.max(0, Math.min(shared, own));
+    return Number.isFinite(left) ? left : null;
+  };
+  return {
+    state: view.state,
+    sharedLeft,
+    workersLeft: slots("pi-daddy"),
+    scoutLeft: slots("scout"),
+    outstanding: view.outstanding,
+    reviewReserved: !!view.reviewReserved,
+    inherited: !!view.inherited,
+  };
+}
+
 interface TaskScope {
   projectId: string;
   budgetRootTaskId?: string;
@@ -30,7 +54,7 @@ export type AdmittedAttempt = {
   finish(cleanup: "settled" | "not-started" | "unknown"): void;
 };
 export type TaskDispatchAdmission = {
-  (executionId: string, writerFolder?: string, liveReview?: () => boolean): Promise<AdmittedAttempt>;
+  (executionId: string, writerFolder?: string, liveReview?: () => boolean, scoutKey?: string): Promise<AdmittedAttempt>;
   assertAvailable(finalReview?: boolean): Promise<void>;
   reconcile(executionId: string, cleanup: "settled" | "not-started"): Promise<void>;
 };
@@ -126,7 +150,8 @@ export function createTaskDispatchController(
 
   // Count only a participating root. Missing, conflicting or private listeners opt out.
   let closed = false;
-  function observing() {
+  type Terminal = { owner: unknown; cwd: string; sessionId: string };
+  function observing(terminal?: Terminal) {
     if (
       closed ||
       process.env.PRINCIPAL_SESSION_PRIVATE ||
@@ -137,14 +162,25 @@ export function createTaskDispatchController(
     let count = 0;
     try {
       bus?.emit?.("principal:observation-check:v1", {
-        allow() {
-          count++;
+        ...terminal,
+        allow(matched?: boolean) {
+          if (!terminal || matched === true) count++;
         },
       });
     } catch {
       return false;
     }
     return count === 1;
+  }
+  function currentUsage(binding: NonNullable<ReturnType<typeof select>>, terminal?: Terminal) {
+    const live = select("usage");
+    return (
+      observing(terminal) &&
+      live?.host === binding.host &&
+      live.store === binding.store &&
+      live.scope.taskId === binding.scope.taskId &&
+      live.scope.revision === binding.scope.revision
+    );
   }
   const controller = {
     // No settlement, reservation, dashboard cache or token history in this preview.
@@ -168,40 +204,48 @@ export function createTaskDispatchController(
         used = true;
         if (!observing()) return;
         await binding.assertCurrent();
-        const live = select("usage");
-        if (
-          !observing() ||
-          live?.host !== binding.host ||
-          live.store !== binding.store ||
-          live.scope.taskId !== binding.scope.taskId ||
-          live.scope.revision !== binding.scope.revision
-        )
-          return;
+        if (!currentUsage(binding)) return;
         binding.store.usage.record(health);
         lastDisplay = undefined;
       };
     },
     /** Capture the current inline scope without enrolling a new execution or spending an attempt. */
-    captureDelivery(): { taskId?: string; assertMayContinue(delegation?: boolean): Promise<void> } {
+    captureDelivery() {
       const host = current();
       try {
         const binding = select();
+        const validate = async () => {
+          if (closed || !host || current() !== host) throw Error("The delivery session changed.");
+          const selected = select();
+          if (
+            selected?.scope.projectId !== binding?.scope.projectId ||
+            selected?.scope.taskId !== binding?.scope.taskId ||
+            selected?.store.taskId !== binding?.store.taskId ||
+            selected?.scope.revision !== binding?.scope.revision
+          )
+            throw Error("The selected delivery task changed.");
+          if (binding) {
+            await binding.assertCurrent();
+            if (closed || current() !== host) throw Error("The delivery session changed.");
+          }
+        };
         return {
           taskId: binding?.scope.taskId,
-          async assertMayContinue(delegation = false) {
-            if (closed || !host || current() !== host) throw Error("The delivery session changed.");
-            const selected = select();
-            if (
-              selected?.scope.projectId !== binding?.scope.projectId ||
-              selected?.scope.taskId !== binding?.scope.taskId ||
-              selected?.store.taskId !== binding?.store.taskId ||
-              selected?.scope.revision !== binding?.scope.revision
-            )
-              throw Error("The selected delivery task changed.");
+          async capacity() {
+            if (!binding || !observing()) return;
+            await validate();
+            if (!closed && current() === host && observing())
+              return remaining(binding.store.snapshot(binding.scope.revision, binding.scope.taskId));
+          },
+          async assertMayContinue(delegation = false, size = 1) {
+            await validate();
             if (binding) {
-              await binding.assertCurrent();
-              if (closed) throw Error("The delivery session changed.");
-              if (delegation) binding.store.assertAvailable("pi-daddy");
+              if (delegation && size > 1) {
+                const left = remaining(
+                  binding.store.snapshot(binding.scope.revision, binding.scope.taskId),
+                ).workersLeft;
+                if (left !== null && left < size) throw Error("The group exceeds the available worker allowance.");
+              } else if (delegation) binding.store.assertAvailable("pi-daddy");
               else binding.store.assertOpen();
             }
           },
@@ -251,6 +295,7 @@ export function createTaskDispatchController(
         executionId: string,
         writerFolder?: string,
         liveReview?: () => boolean,
+        scoutKey?: string,
       ): Promise<AdmittedAttempt> => {
         const { host, scope, store } = binding;
         await binding.assertCurrent();
@@ -273,6 +318,7 @@ export function createTaskDispatchController(
               cwd: host.cwd,
               sessionId: host.sessionId,
               ...(beforeLaunch ? { beforeLaunch } : {}),
+              ...(scoutKey !== undefined ? { scoutKey } : {}),
             },
             writerFolder === undefined ? liveReview : undefined,
           );
@@ -422,7 +468,8 @@ export function createTaskDispatchController(
       cwd?: unknown;
       sessionId?: unknown;
       accept?: (admit: unknown) => void;
-      preview?: (check: () => Promise<boolean>) => void;
+      preview?: (check: (size?: number) => Promise<boolean>) => void;
+      capacity?: (read: () => Promise<ReturnType<typeof remaining> | undefined>) => void;
     };
     if (req?.version !== 1 || typeof req.cwd !== "string" || typeof req.sessionId !== "string") return;
     // A Director preview can only withhold work. The actual delegate owns its admission.
@@ -431,10 +478,18 @@ export function createTaskDispatchController(
       const host = current();
       const scope =
         host?.cwd === req.cwd && host.sessionId === req.sessionId ? controller.captureDelivery() : undefined;
-      req.preview(async () => {
-        if (!scope) return false;
+      if (typeof req.capacity === "function")
+        req.capacity(async () => {
+          try {
+            return await scope?.capacity?.();
+          } catch {
+            return;
+          }
+        });
+      req.preview(async (size = 1) => {
+        if (!scope || !Number.isSafeInteger(size) || size < 1 || size > 8) return false;
         try {
-          await scope.assertMayContinue(true);
+          await scope.assertMayContinue(true, size);
           return !closed && current() === host;
         } catch {
           return false;
@@ -452,9 +507,9 @@ export function createTaskDispatchController(
     if (!admit) return;
     req.accept(
       Object.assign(
-        async (input: { operationId: string }) => {
+        async (input: { operationId: string; scoutKey?: string }) => {
           if (!input || typeof input.operationId !== "string") throw Error("Missing native attempt id");
-          return admit(input.operationId);
+          return admit(input.operationId, undefined, undefined, input.scoutKey);
         },
         {
           reconcile: async (input: { operationId: string; cleanup: "settled" | "not-started" }) => {
@@ -464,6 +519,42 @@ export function createTaskDispatchController(
         },
       ),
     );
+  });
+  // One terminal-only reader. Capture the selected parent now and check it
+  // again at display time. No writer ticket, admission or history on this channel.
+  const stopUsage = bus?.on?.("principal:task-usage:v1", (raw: unknown) => {
+    const q = raw as {
+      version?: unknown;
+      owner?: unknown;
+      cwd?: unknown;
+      sessionId?: unknown;
+      reply?: (v: unknown) => void;
+    };
+    const host = current();
+    if (
+      !host ||
+      q?.version !== 1 ||
+      !q.owner ||
+      typeof q.reply !== "function" ||
+      q.cwd !== host.cwd ||
+      q.sessionId !== host.sessionId
+    )
+      return;
+    const terminal = { owner: q.owner, cwd: host.cwd, sessionId: host.sessionId };
+    if (!observing(terminal)) return;
+    const binding = select("usage");
+    if (!binding || binding.host !== host || binding.scope.taskId !== binding.store.taskId) return;
+    let used = false;
+    q.reply(async () => {
+      if (used || closed) return;
+      used = true;
+      try {
+        await binding.assertCurrent();
+        if (currentUsage(binding, terminal)) return binding.store.usage.snapshot();
+      } catch {
+        return;
+      }
+    });
   });
   const stopReplay = bus?.on?.("pi.task-history.v1.replay", (raw: unknown) => {
     const req = raw as {
@@ -505,6 +596,7 @@ export function createTaskDispatchController(
     close: () => {
       closed = true;
       unsubscribe?.();
+      stopUsage?.();
       stopReplay?.();
     },
   });

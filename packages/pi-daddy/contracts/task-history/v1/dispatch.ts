@@ -6,7 +6,8 @@ export interface DispatchReceipt {
   signal: AbortSignal;
   finish(cleanup: CleanupState): void | Promise<void>;
 }
-type Admit = (request: {operationId: string}) => Promise<DispatchReceipt>;
+/** Optional opaque identity for equivalent Scout work. No source text or URLs. */
+type Admit = (request: {operationId: string; scoutKey?: string}) => Promise<DispatchReceipt>;
 type DispatchBus = { emit?(channel: string, payload: unknown): void };
 type DispatchContext = { cwd: string; sessionManager?: {getSessionId(): string} };
 

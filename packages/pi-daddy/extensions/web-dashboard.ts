@@ -25,7 +25,7 @@ import {
   panelFallbackText,
   splitOpenedText,
 } from "../src/products/terminal-split.ts";
-import { exerciseRunner } from "../src/products/exercise-checks.ts";
+import { createDashboardPracticeEvaluator, registerDashboardLessonHandoff } from "./dashboard-practice.ts";
 import {
   createTurnHarvestTracker,
   exerciseFor,
@@ -108,13 +108,9 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     pi,
   );
   const harvestTracker = createTurnHarvestTracker();
-  const runPractice = exerciseRunner();
+  const runPractice = createDashboardPracticeEvaluator(pi, () => lastCtx, canPropose);
   const evaluateExercise = (saved: ReturnType<typeof saveHarvestedEval>, ctx?: ExtensionContext) => {
-    const detail = runPractice(
-      saved,
-      () => canPropose(ctx),
-      (request) => pi.events.emit("principal:exercise:v1", request),
-    );
+    const detail = runPractice(saved, ctx);
     if (!detail) return;
     if (harvestInfo) harvestInfo = { ...harvestInfo, reason: harvestInfo.reason + " " + detail };
     record("harvest", detail, ctx);
@@ -535,15 +531,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     }
     record("tool:end", `${name}${row.isError ? " (error)" : ""}`, ctx);
   });
-  pi.on("agent_settled", (event, ctx) => {
-    busy = false;
-    record("agent", "settled", ctx);
-    if (!acceptingSignals || event.aborted) {
-      forgetSuggestion();
-      return;
-    }
-    const signals = harvestTracker.snapshot();
-    forgetSuggestion();
+  const proposeExercise = (signals: TurnHarvestSignals, ctx?: ExtensionContext) => {
     try {
       if (!canPropose(ctx)) return;
       const mode = readEcosystemConfig()?.harvest?.mode ?? "auto";
@@ -564,6 +552,23 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     } catch {
       record("harvest", "No exercise saved. Check the local Skill Harness and Harvest settings.", ctx);
     }
+  };
+  registerDashboardLessonHandoff(
+    pi,
+    () => !busy && !acceptingSignals && !pendingHarvestSuggestion,
+    () => lastCtx,
+    proposeExercise,
+  );
+  pi.on("agent_settled", (event, ctx) => {
+    busy = false;
+    record("agent", "settled", ctx);
+    if (!acceptingSignals || event.aborted) {
+      forgetSuggestion();
+      return;
+    }
+    const signals = harvestTracker.snapshot();
+    forgetSuggestion();
+    proposeExercise(signals, ctx);
   });
   pi.on("session_shutdown", async () => {
     privateSession = true;

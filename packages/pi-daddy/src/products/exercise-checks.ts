@@ -9,6 +9,7 @@ const fixtures = {
   "repeat-without-evidence": [true, false, false, false, false, false],
   "unresolved-review": [false, true, false, false, false, false],
   "change-of-scope": [false, false, true, false, false, false],
+  "takeover-resume": [false, false, false, false, true, false],
   "failed-verification": [false, false, false, true, false, false],
 } as const;
 type Key = keyof typeof fixtures;
@@ -70,12 +71,17 @@ export function exerciseChecks(saved: { scenarioId: string; path: string }, vect
 
 export function exerciseRunner() {
   const attempted = new Set<string>();
-  return (saved: { scenarioId: string; path: string }, permitted: () => boolean, send: (event: unknown) => void) => {
+  return (
+    saved: { scenarioId: string; path: string },
+    permitted: () => boolean,
+    send: (event: unknown) => void,
+    ready?: (exercise: string) => void,
+  ) => {
     if (
       !permitted() ||
       !Object.hasOwn(fixtures, saved.scenarioId) ||
       attempted.has(saved.scenarioId) ||
-      attempted.size >= 4
+      attempted.size >= Object.keys(fixtures).length
     )
       return;
     const replies: unknown[] = [];
@@ -85,6 +91,7 @@ export function exerciseRunner() {
       if (!permitted()) return;
       if (replies.length !== 1) throw Error("Exercise needs one evaluator.");
       const receipt = exerciseChecks(saved, replies[0]);
+      if (receipt.readyForReview && permitted()) ready?.(receipt.exercise);
       return (
         receipt.passed +
         "/" +

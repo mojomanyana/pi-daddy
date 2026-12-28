@@ -365,3 +365,136 @@ test("declared tasks consume their root's shared allowance and expose only their
   separate.admit({ owner: "pi-daddy", executionId: "other", sessionId: "s", cwd: dir });
   assert.equal(separate.snapshot(1).admitted, 1);
 });
+
+test("shared preview counts a whole group and Scout against one parent without billing or releasing pending work", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "daddy-share-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const host = { cwd: dir, sessionId: "local" };
+  const bus = new Map<string, (r: any) => void>();
+  const events = {
+    on: (key: string, fn: (r: any) => void) => {
+      bus.set(key, fn);
+      return () => bus.delete(key);
+    },
+    emit: (key: string, r: any) => bus.get(key)?.(r),
+  };
+  let live = true,
+    observe = true,
+    selected = "child";
+  bus.set("principal:observation-check:v1", (r) => {
+    if (observe) r.allow();
+  });
+  bus.set("pi.task-history.v1.scope", (r) => {
+    const taskId = selected;
+    r.accept({
+      projectId: "private-project",
+      taskId,
+      budgetRootTaskId: "parent",
+      revision: 1,
+      async assertCurrent() {
+        if (!live || selected !== taskId) throw Error("revoked");
+      },
+    });
+  });
+  const controller = createTaskDispatchController(
+    events as never,
+    () => host,
+    () => dir,
+  );
+  t.after(() => controller.close());
+  const store = new TaskDispatch(dir, "private-project", "parent");
+  const rev = () => store.snapshot(1).revision;
+  store.change("budget", 4, rev(), "with-review");
+  store.change("budget", 3, rev(), "pi-daddy");
+  store.change("budget", 1, rev(), "scout");
+  let check: any, read: any;
+  events.emit("pi.task-dispatch.v1.bind", {
+    version: 1,
+    ...host,
+    owner: "pi-daddy",
+    preview: (fn: any) => {
+      check = fn;
+    },
+    capacity: (fn: any) => {
+      read = fn;
+    },
+  });
+  assert.equal(await check(3), false);
+  assert.equal(await check(2), true);
+  for (const n of [0, -1, 1.5, 9, NaN, "1", null]) assert.equal(await check(n), false);
+  assert.deepEqual(await read(), {
+    state: "open",
+    sharedLeft: 4,
+    workersLeft: 2,
+    scoutLeft: 1,
+    outstanding: 0,
+    reviewReserved: true,
+    inherited: true,
+  });
+  assert.equal(store.snapshot(1).admitted, 0);
+  const other = new TaskDispatch(dir, "private-project", "parent");
+  other.admit({ ...host, owner: "scout", taskId: "child", executionId: "private-attempt" });
+  const worker = await controller.capture()!("worker");
+  worker.finish("settled");
+  assert.equal(await check(2), false);
+  assert.equal(await check(1), true);
+  assert.deepEqual(await read(), {
+    state: "open",
+    sharedLeft: 2,
+    workersLeft: 1,
+    scoutLeft: 0,
+    outstanding: 1,
+    reviewReserved: true,
+    inherited: true,
+  });
+  other.change("pause", null, rev());
+  assert.equal((await read()).state, "pausing");
+  assert.equal((await read()).workersLeft, 0);
+  assert.equal(await check(), false);
+  assert.equal(store.outstanding().length, 1);
+  other.settle("scout", "private-attempt", "settled", "child");
+  assert.equal((await read()).state, "paused");
+  other.change("resume", null, rev());
+  observe = false;
+  assert.equal(await read(), undefined);
+  observe = true;
+  live = false;
+  assert.equal(await check(1), false);
+  assert.equal(await read(), undefined);
+  live = true;
+  selected = "new-task";
+  assert.equal(await check(1), false);
+  assert.equal(await read(), undefined);
+  assert.equal(store.snapshot(1).admitted, 2);
+});
+
+test("parallel sessions cannot re-admit an unresolved Scout search, even with different call ids", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "daddy-scout-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const task = new TaskDispatch(dir, "project", "selected");
+  task.change("budget", 5, 0, "with-review");
+  const run = promisify(execFile);
+  const url = new URL("../src/governance/task-dispatch.ts", import.meta.url).href;
+  const child = `
+ const [url,dir,id]=process.argv.slice(1);const {TaskDispatch}=await import(url);
+ try{new TaskDispatch(dir,"project","selected").admit({owner:"scout",executionId:id,taskId:"selected",sessionId:id,cwd:dir,scoutKey:"a".repeat(64)});console.log("admitted")}
+ catch(e){if(e.code!=="SCOUT_PENDING")throw e;console.log("held")}`;
+  const result = await Promise.all(
+    ["first", "second"].map((id) => run(process.execPath, ["--input-type=module", "--eval", child, url, dir, id])),
+  );
+  assert.deepEqual(result.map((r) => r.stdout.trim()).sort(), ["admitted", "held"]);
+  const [pending] = task.outstanding();
+  assert.equal(task.snapshot(1).admitted, 1);
+  const again = new TaskDispatch(dir, "project", "selected");
+  const next = { ...pending, executionId: "changed", sessionId: "fresh" };
+  assert.throws(() => again.admit(next), /pending/i);
+  assert.throws(() => again.admit({ ...next, scoutKey: "private" }), /identity/);
+  assert.throws(() => again.admit({ ...next, owner: "jev" }), /identity/);
+  again.admit({ ...next, scoutKey: "b".repeat(64) });
+  assert.equal(again.snapshot(1).outstanding, 2);
+  task.settle("scout", pending.executionId, "settled", "selected");
+  again.admit({ ...next, executionId: "later" });
+  assert.equal(again.snapshot(1).admitted, 3);
+  assert.equal(again.snapshot(1).reviewReserved, true);
+  assert.ok(!JSON.stringify(again.page(0, 10)).includes("a".repeat(64)));
+});

@@ -64,6 +64,7 @@ export function isDispatchEdit(value: unknown): value is DispatchEdit {
 }
 
 type Attempt = {
+  scoutKey?: string;
   beforeLaunch?: import("./runtime-settlement.ts").PrelaunchOwner;
   taskId?: string;
   owner: DispatchOwner;
@@ -76,6 +77,9 @@ type Control =
   | { action: "settle"; taskId?: string; owner: DispatchOwner; executionId: string; cleanup: "settled" | "not-started" }
   | { action: "pause" | "cancel" | "resume" }
   | { action: "budget"; owner: BudgetTarget; limit: number | null };
+const validScoutKey = (a: Attempt) =>
+  a.scoutKey === undefined ||
+  (a.owner === "scout" && typeof a.scoutKey === "string" && /^[a-f0-9]{64}$/.test(a.scoutKey));
 const validText = (v: unknown, max: number): v is string =>
   typeof v === "string" && v.length > 0 && v.length <= max && !/[\x00-\x1f\x7f]/.test(v);
 export const validTaskLimit = (v: unknown): v is number | null =>
@@ -218,6 +222,7 @@ export class TaskDispatch extends TaskJournal<Control> {
 
   admit(attempt: Attempt, liveReview?: () => boolean) {
     if (
+      !validScoutKey(attempt) ||
       (attempt.taskId !== undefined && !validText(attempt.taskId, 160)) ||
       !validText(attempt.executionId, 256) ||
       !validText(attempt.sessionId, 256) ||
@@ -235,6 +240,14 @@ export class TaskDispatch extends TaskJournal<Control> {
         liveReview?.() === true
       )
         entry.finalReview = true;
+      // Recheck inside the append loop so two Pi sessions cannot both win.
+      if (
+        attempt.scoutKey &&
+        [...this.pending.values()].some((p) => p.owner === "scout" && p.scoutKey === attempt.scoutKey)
+      )
+        throw Object.assign(Error("A matching Scout search is pending. Check its original cleanup before retrying."), {
+          code: "SCOUT_PENDING",
+        });
       this.checkSlot(attempt.owner, entry.finalReview === true);
       if (this.exclusive && this.pending.size)
         throw Error(
@@ -357,6 +370,7 @@ export class TaskDispatch extends TaskJournal<Control> {
         const a = event.attempt;
         if (
           !a ||
+          !validScoutKey(a) ||
           (a.taskId !== undefined && !validText(a.taskId, 160)) ||
           !validText(a.executionId, 256) ||
           !validText(a.sessionId, 256) ||
