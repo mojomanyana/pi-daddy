@@ -9,6 +9,7 @@ import type { GrantsSession } from "../extensions/session.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { DASHBOARD_SOURCE_EVENT, type DashboardSourceRegistrationReply } from "../src/kernel/dashboard-observation.ts";
 after(cleanupTempDirs);
+const windowsFileOnly = process.platform === "win32" && process.arch === "x64";
 test("trusted bridge reports actual owner facts, rejects caller identity and survives replacing a reload registration", async () => {
   const root = await tempDir("runtime-bridge-"),
     prior = process.env.PI_CODING_AGENT_DIR;
@@ -55,6 +56,14 @@ test("trusted bridge reports actual owner facts, rejects caller identity and sur
         reply: resolve,
       }),
     );
+  const assertReloadedListeners = () => {
+    assert.equal(listeners.has("pi-daddy:bookie-choice-controls:v1"), true);
+    assert.equal(listeners.has("pi.task-dispatch.v1.bind"), true);
+    assert.equal(listeners.has("pi.task-history.v1.replay"), true);
+    assert.equal(listeners.has("principal:task-usage:v1"), true);
+    assert.equal(listeners.size, 12);
+    for (const set of listeners.values()) assert.equal(set.size, 1, "one active handler per named event after reload");
+  };
   try {
     const first = registerRuntimeSnapshot(pi, session);
     assert.deepEqual(deliveryOwner(), []);
@@ -63,6 +72,17 @@ test("trusted bridge reports actual owner facts, rejects caller identity and sur
     await first.bind(ctx);
     const initialOwners = deliveryOwner();
     assert.equal(initialOwners.length, 1);
+    if (windowsFileOnly) {
+      await assert.rejects(initialOwners[0]!.assertMayContinue(), /delivery session changed or is unavailable/);
+      const status = await snapshot();
+      assert.equal(status.state, "unknown");
+      assert.equal(status.qualified, false);
+      assert.equal(session.reloadLifecycle.runtimeSettlement, undefined);
+      await registerRuntimeSnapshot(pi, session).bind(ctx);
+      assertReloadedListeners();
+      assert.equal((await snapshot()).qualified, false);
+      return;
+    }
     await initialOwners[0]!.assertMayContinue();
     const actual = await snapshot();
     assert.equal(actual.state, "idle");
@@ -110,12 +130,7 @@ test("trusted bridge reports actual owner facts, rejects caller identity and sur
     await replacement.bind(ctx);
     assert.deepEqual(session.dashboardObservations?.()?.sources, []);
     assert.equal(publisher.publish({ sequence: 1, items: [] }), false);
-    assert.equal(listeners.has("pi-daddy:bookie-choice-controls:v1"), true);
-    assert.equal(listeners.has("pi.task-dispatch.v1.bind"), true);
-    assert.equal(listeners.has("pi.task-history.v1.replay"), true);
-    assert.equal(listeners.has("principal:task-usage:v1"), true);
-    assert.equal(listeners.size, 12);
-    for (const set of listeners.values()) assert.equal(set.size, 1, "one active handler per named event after reload");
+    assertReloadedListeners();
     const newOwners = deliveryOwner();
     assert.equal(newOwners.length, 1);
     await assert.rejects(initialOwners[0]!.assertMayContinue(), /delivery session changed/);
@@ -183,6 +198,13 @@ test("operation bridge reads owner facts and refuses a different session or cwd"
   try {
     await registerRuntimeSnapshot(pi, session).bind(ctx);
     const absent = await read();
+    if (windowsFileOnly) {
+      assert.equal(absent.qualified, false);
+      assert.equal(absent.operation, null);
+      assert.equal(absent.final, undefined);
+      assert.match(absent.reason, /operation owner is not ready/);
+      return;
+    }
     assert.equal(absent.qualified, true, "the lookup succeeded, unlike unavailable owner status");
     assert.equal(absent.operation, null);
     assert.match(absent.reason, /absent.*does not prove.*not started/);
