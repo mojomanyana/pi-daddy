@@ -31,11 +31,18 @@ function fixture(t: TestContext) {
   };
   const connect = () => {
     let host = { cwd: dir, sessionId: "SESSION-private" };
+    const owner = {};
+    let summary: ((query: unknown) => void) | undefined;
     const events = {
-      on: () => () => {},
+      on: (key: string, fn: (query: unknown) => void) => {
+        if (key === "principal:task-usage:v1") summary = fn;
+        return () => {
+          if (summary === fn) summary = undefined;
+        };
+      },
       emit(key: string, q: any) {
         if (key === "principal:observation-check:v1") {
-          for (let i = 0; i < policy.visible; i++) q.allow();
+          for (let i = 0; i < policy.visible; i++) q.allow(q.owner === owner);
         }
         if (key === "pi.task-history.v1.scope" && policy.scope)
           q.accept({
@@ -55,6 +62,19 @@ function fixture(t: TestContext) {
     t.after(() => control.close());
     return {
       control,
+      async display(alter = {}) {
+        let result: (() => Promise<import("../src/governance/task-usage.ts").TaskTotals | undefined>) | undefined;
+        summary?.({
+          version: 1,
+          owner,
+          ...host,
+          ...alter,
+          reply: (v: typeof result) => {
+            result = v;
+          },
+        });
+        return result;
+      },
       switchSession: () => {
         host = { ...host };
       },
@@ -242,3 +262,69 @@ test(
     assert.equal(put(op, "result.json", "{}"), true);
   },
 );
+
+test("terminal totals require the original task, owner and visibility until display", async (t) => {
+  const { connect, policy } = fixture(t);
+  const a = connect(),
+    b = connect();
+  const first = await a.display();
+  assert.ok(first);
+  assert.equal(await first(), undefined);
+  await a.control.captureUsage()!(measured);
+  // Reopening the same task shows prior usage without charging another request.
+  const read = await b.display();
+  assert.ok(read);
+  const result = await read();
+  assert.equal(result?.reportedTokens, 23);
+  assert.equal(result?.requests, 1);
+  assert.doesNotMatch(JSON.stringify(result), /private|projectId|taskId|sessionId/);
+  assert.equal(await read(), undefined);
+  assert.equal((await b.control.snapshot())?.admitted, 0);
+  assert.equal(await b.display({ owner: {} }), undefined);
+  assert.equal(await b.display({ sessionId: "unknown" }), undefined);
+  assert.equal(await b.display({ cwd: "other" }), undefined);
+  for (const visible of [0, 2]) {
+    policy.visible = visible;
+    assert.equal(await b.display(), undefined);
+  }
+  policy.visible = 1;
+  const stale = await b.display();
+  policy.revision++;
+  assert.equal(await stale?.(), undefined);
+  const sibling = await b.display();
+  policy.taskId = "CHILD-private";
+  assert.equal(await sibling?.(), undefined);
+  assert.equal(await b.display(), undefined);
+  policy.taskId = policy.budgetRootTaskId;
+  const switched = await b.display();
+  b.switchSession();
+  assert.equal(await switched?.(), undefined);
+  const lost = await b.display();
+  policy.trust = false;
+  assert.equal(await lost?.(), undefined);
+  policy.trust = true;
+  const held = await b.display();
+  policy.visible = 0;
+  assert.equal(await held?.(), undefined);
+  policy.visible = 1;
+  const ended = await b.display();
+  b.control.close();
+  assert.equal(await ended?.(), undefined);
+  assert.equal(await b.display(), undefined);
+});
+
+test("a lost selection or revoked grant during a totals read discloses no earlier report", async (t) => {
+  const { connect, policy } = fixture(t);
+  const session = connect();
+  await session.control.captureUsage()!(measured);
+  let release!: () => void;
+  policy.delay = new Promise<void>((r) => (release = r));
+  const request = (await session.display())?.();
+  policy.trust = false;
+  release();
+  assert.equal(await request, undefined);
+  policy.trust = true;
+  const ready = await session.display();
+  policy.scope = false;
+  assert.equal(await ready?.(), undefined);
+});

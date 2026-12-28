@@ -114,6 +114,24 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       saved,
       () => canPropose(ctx),
       (request) => pi.events.emit("principal:exercise:v1", request),
+      (exercise) => {
+        if (!ctx) return;
+        const cwd = ctx.cwd,
+          owner = ctx.sessionManager.getSessionId();
+        const mode = readEcosystemConfig()?.harvest?.mode ?? "auto";
+        if (!owner || mode === "off") return;
+        pi.events.emit("principal:practice-ready:v1", {
+          version: 1,
+          exercise,
+          current: (folder: string, sessionId: string) =>
+            folder === cwd &&
+            sessionId === owner &&
+            lastCtx?.cwd === cwd &&
+            lastCtx.sessionManager.getSessionId() === owner &&
+            (readEcosystemConfig()?.harvest?.mode ?? "auto") === mode &&
+            canPropose(lastCtx),
+        });
+      },
     );
     if (!detail) return;
     if (harvestInfo) harvestInfo = { ...harvestInfo, reason: harvestInfo.reason + " " + detail };
@@ -535,15 +553,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     }
     record("tool:end", `${name}${row.isError ? " (error)" : ""}`, ctx);
   });
-  pi.on("agent_settled", (event, ctx) => {
-    busy = false;
-    record("agent", "settled", ctx);
-    if (!acceptingSignals || event.aborted) {
-      forgetSuggestion();
-      return;
-    }
-    const signals = harvestTracker.snapshot();
-    forgetSuggestion();
+  const proposeExercise = (signals: TurnHarvestSignals, ctx?: ExtensionContext) => {
     try {
       if (!canPropose(ctx)) return;
       const mode = readEcosystemConfig()?.harvest?.mode ?? "auto";
@@ -564,6 +574,32 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     } catch {
       record("harvest", "No exercise saved. Check the local Skill Harness and Harvest settings.", ctx);
     }
+  };
+  // A review command can finish outside an agent turn. Accept only a fixed
+  // signal and preserve any live turn or earlier dashboard suggestion.
+  pi.events?.on?.("principal:lesson-handoff:v1", (event: unknown) => {
+    if (event !== true || busy || acceptingSignals || pendingHarvestSuggestion) return;
+    proposeExercise(
+      {
+        lessonHandoff: true,
+        reviewBlocker: false,
+        thrashDetected: false,
+        userSteered: false,
+        toolFailedAndEdited: false,
+      },
+      lastCtx,
+    );
+  });
+  pi.on("agent_settled", (event, ctx) => {
+    busy = false;
+    record("agent", "settled", ctx);
+    if (!acceptingSignals || event.aborted) {
+      forgetSuggestion();
+      return;
+    }
+    const signals = harvestTracker.snapshot();
+    forgetSuggestion();
+    proposeExercise(signals, ctx);
   });
   pi.on("session_shutdown", async () => {
     privateSession = true;

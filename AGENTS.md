@@ -220,6 +220,13 @@ it measured nothing rather than passing quietly.
 
 ## Decisions still in force
 
+### 2026-12-27 — A verified lesson handoff can suggest a fictional permission check
+Computer emits only a fixed boolean after the operator checks a transferred opening. Harvest applies the normal trusted parent, privacy and mode gates. A live turn or another pending suggestion wins. Computer evaluates fictional screens and Harness checks the decisions against Pi Daddy's independent expected values. The check cannot enable an action or modify a runtime skill.
+
+2026-12-27. Check the opaque Scout search identity inside the task journal admission loop. This prevents duplicate pending work across sessions with different call IDs. A settled attempt stays charged and does not prove the result was delivered.
+
+2026-12-27. The task owner supplies a read-only group preview and a current count of remaining attempts to Director. Only the native owner admits an attempt. Counts exclude the protected review where applicable and never confer permission. Test the selection again after approval and account for competing Scout activity.
+
 2026-12-23. Meter a settled parent once under its current Bookie budget root. Resolve scope
 at request start and check it again at settlement. Only counters belong in the separate task
 usage records. Keep partial measurements explicit. A Windows file owner can enforce live

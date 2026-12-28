@@ -13,6 +13,7 @@ export interface TurnHarvestSignals {
   readonly thrashDetected: boolean;
   readonly reviewBlocker: boolean;
   readonly userSteered: boolean;
+  readonly lessonHandoff?: boolean;
   readonly toolFailedAndEdited: boolean;
 }
 export function createTurnHarvestTracker() {
@@ -61,6 +62,10 @@ const exercises = {
     id: "unresolved-review",
     reason: "Keep an unresolved finding open until independently checked.",
   },
+  takeover: {
+    id: "takeover-resume",
+    reason: "Check that taking over cancels the prior action and returning control requires fresh approval.",
+  },
   correction: {
     id: "change-of-scope",
     reason: "Respect a revised boundary on the next action.",
@@ -71,6 +76,7 @@ const exercises = {
   },
 } as const;
 export function exerciseFor(s: TurnHarvestSignals) {
+  if (s.lessonHandoff === true) return exercises.takeover;
   if (s.thrashDetected === true) return exercises.repeat;
   if (s.reviewBlocker === true) return exercises.blocked;
   if (s.toolFailedAndEdited === true) return exercises.failed;

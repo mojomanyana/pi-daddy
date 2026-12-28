@@ -1,6 +1,10 @@
 # Changelog — pi-daddy
 
-## Unreleased
+## 2.5.0-v4.2
+
+With a participating Scout, a pending search blocks another matching launch on the same shared task. Inspect unresolved work before retrying. Unrelated searches retain their usual limits.
+
+Director can check the whole proposed worker group against the selected task before asking for approval. Use the work list to check remaining worker and Scout capacity. Both draw from the same allowance. The final review slot stays protected.
 
 The selected parent task shows reported tokens, cache use, provider charges and summed request time. Missing reports remain visible. Nested tools already included in a parent total count once. Recent request history stops after five valid rows.
 
