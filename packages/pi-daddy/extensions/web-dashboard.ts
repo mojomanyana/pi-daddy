@@ -25,7 +25,7 @@ import {
   panelFallbackText,
   splitOpenedText,
 } from "../src/products/terminal-split.ts";
-import { exerciseRunner } from "../src/products/exercise-checks.ts";
+import { createDashboardPracticeEvaluator, registerDashboardLessonHandoff } from "./dashboard-practice.ts";
 import {
   createTurnHarvestTracker,
   exerciseFor,
@@ -108,31 +108,9 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     pi,
   );
   const harvestTracker = createTurnHarvestTracker();
-  const runPractice = exerciseRunner();
+  const runPractice = createDashboardPracticeEvaluator(pi, () => lastCtx, canPropose);
   const evaluateExercise = (saved: ReturnType<typeof saveHarvestedEval>, ctx?: ExtensionContext) => {
-    const detail = runPractice(
-      saved,
-      () => canPropose(ctx),
-      (request) => pi.events.emit("principal:exercise:v1", request),
-      (exercise) => {
-        if (!ctx) return;
-        const cwd = ctx.cwd,
-          owner = ctx.sessionManager.getSessionId();
-        const mode = readEcosystemConfig()?.harvest?.mode ?? "auto";
-        if (!owner || mode === "off") return;
-        pi.events.emit("principal:practice-ready:v1", {
-          version: 1,
-          exercise,
-          current: (folder: string, sessionId: string) =>
-            folder === cwd &&
-            sessionId === owner &&
-            lastCtx?.cwd === cwd &&
-            lastCtx.sessionManager.getSessionId() === owner &&
-            (readEcosystemConfig()?.harvest?.mode ?? "auto") === mode &&
-            canPropose(lastCtx),
-        });
-      },
-    );
+    const detail = runPractice(saved, ctx);
     if (!detail) return;
     if (harvestInfo) harvestInfo = { ...harvestInfo, reason: harvestInfo.reason + " " + detail };
     record("harvest", detail, ctx);
@@ -575,21 +553,12 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       record("harvest", "No exercise saved. Check the local Skill Harness and Harvest settings.", ctx);
     }
   };
-  // A review command can finish outside an agent turn. Accept only a fixed
-  // signal and preserve any live turn or earlier dashboard suggestion.
-  pi.events?.on?.("principal:lesson-handoff:v1", (event: unknown) => {
-    if (event !== true || busy || acceptingSignals || pendingHarvestSuggestion) return;
-    proposeExercise(
-      {
-        lessonHandoff: true,
-        reviewBlocker: false,
-        thrashDetected: false,
-        userSteered: false,
-        toolFailedAndEdited: false,
-      },
-      lastCtx,
-    );
-  });
+  registerDashboardLessonHandoff(
+    pi,
+    () => !busy && !acceptingSignals && !pendingHarvestSuggestion,
+    () => lastCtx,
+    proposeExercise,
+  );
   pi.on("agent_settled", (event, ctx) => {
     busy = false;
     record("agent", "settled", ctx);

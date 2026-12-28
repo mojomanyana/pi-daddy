@@ -113,7 +113,8 @@ test("trusted bridge reports actual owner facts, rejects caller identity and sur
     assert.equal(listeners.has("pi-daddy:bookie-choice-controls:v1"), true);
     assert.equal(listeners.has("pi.task-dispatch.v1.bind"), true);
     assert.equal(listeners.has("pi.task-history.v1.replay"), true);
-    assert.equal(listeners.size, 11);
+    assert.equal(listeners.has("principal:task-usage:v1"), true);
+    assert.equal(listeners.size, 12);
     for (const set of listeners.values()) assert.equal(set.size, 1, "one active handler per named event after reload");
     const newOwners = deliveryOwner();
     assert.equal(newOwners.length, 1);
