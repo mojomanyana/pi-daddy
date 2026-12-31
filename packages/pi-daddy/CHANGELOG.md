@@ -44,7 +44,7 @@ Daddy keeps no second copy of your conversations, and large work is no longer re
 
 ### Reviews
 
-- A request asks for a review when one of its instructions does, such as "review it", "it must be reviewed" or "with tests and a review". One that only mentions the word, such as "add a reviewer field", no longer brings one on. "No review needed", "do not start a reviewer" or "I'll review it myself" turns the review off for that request, also in Ambitious. Daddy knows the usual English and some German wordings. One that it does not know brings no review on, so say it plainly when a review matters: "Have it reviewed."
+- A request asks for a review when one of its instructions does, such as "review it", "it must be reviewed" or "with tests and a review". One that only mentions the word, such as "add a reviewer field", no longer brings one on. "No review needed", "do not start a reviewer" or "I'll review it myself" turns the review off for that request, also in Ambitious. "Not before the tests are green" or "I have no time to review it" does not turn it off. Daddy knows the usual English and some German wordings. One that it does not know brings no review on, so say it plainly when a review matters: "Have it reviewed."
 - On Windows, where Git usually converts line ends (`core.autocrlf`), a review reads only the files that really changed. Before, it had to read every text file of the project, and the delivery could end BLOCKED.
 - The model may start one review of its own for large work, and now also when it did not say how large the work is.
 - The reviewer gets the whole request, every line of a `Done when:` list, the change up to 240,000 characters (24,000 before) and far more of the recorded runs. A long lock file no longer hides what changed in the other files. Your uncommitted work is compared in every file, not in the first 40.
@@ -71,6 +71,7 @@ What was refused or cut before now goes through. Where a text must be shortened,
 - Candidates start with your uncommitted files, up to 256 MiB together. A file over 512 KiB, a renamed one, or one with other than English letters in its name was missing without a word. When changed files that Git knows are larger than that together, the tournament says so before it starts: commit the large file first. A new file that Git does not know and that is too large is left out and named.
 - They keep every new file, except those that begin with a dot or end in `.log`, which the result names. The judge reads up to 240,000 characters of their changes.
 - Started in a folder below the top of the repository, a tournament sees your uncommitted work there and writes the winner to the right place. Before, the winner went to a wrong folder, and the result said "applied".
+- When the winner renamed a file, the old one is gone from your folder too. Before, both were there.
 - Escape stops a tournament in its first seconds too. Before, the candidates worked to the end and the winner was written into your folder.
 - When the winner cannot be written, for example because the disk is full, your files stay and the result says why. Before, your file could be deleted. A file of yours that was too large to copy is not replaced by a candidate's file of the same name.
 

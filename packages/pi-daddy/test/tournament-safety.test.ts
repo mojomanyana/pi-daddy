@@ -107,6 +107,28 @@ test("a winner is not applied after the person stopped the tournament, and its p
   await rm(outcome.preservedPatchesDir!, { recursive: true });
 });
 
+test("a file that the winner renamed is not left behind under its old name", async () => {
+  // Breaks when: git names only the new file of a rename. The old one then stays in the person's folder.
+  for (const committed of [false, true]) {
+    const repo = await makeRepo({ "page.txt": "one\ntwo\nthree\n", "other.txt": "plain\n" });
+    const outcome = await runWorktreeTournament({
+      repoRoot: repo,
+      task: "x",
+      approaches: ["a"],
+      runCandidate: async ({ worktree }) => {
+        gitIn(worktree, "mv", "page.txt", "start.txt");
+        if (committed)
+          gitIn(worktree, "-c", "user.name=C", "-c", "user.email=c@example.invalid", "commit", "-q", "-m", "work");
+        return { ok: true, summary: "" };
+      },
+    });
+    assert.equal(outcome.applied, true, outcome.candidates[0]!.error);
+    assert.deepEqual(outcome.candidates[0]!.changedFiles, ["page.txt", "start.txt"]);
+    assert.equal(existsSync(join(repo, "page.txt")), false, "the old name is gone");
+    assert.equal(await readFile(join(repo, "start.txt"), "utf8"), "one\ntwo\nthree\n");
+  }
+});
+
 test("the person's own file that no candidate saw is never replaced by one of the same name", async () => {
   // Breaks when: a candidate's new file counts as its work although the person has a file of that name, which was too
   // large to copy. Git has no copy of it. The same goes when the candidate commits its own.

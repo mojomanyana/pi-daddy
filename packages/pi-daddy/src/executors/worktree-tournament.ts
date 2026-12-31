@@ -296,7 +296,8 @@ export async function collectWorktreeChanges(
       return false;
     }
   };
-  for (const rel of listed(await git(worktree, ["diff", "--name-only", baseSha])))
+  // `--no-renames`: of a renamed file git otherwise names only the new one, and the old one would stay.
+  for (const rel of listed(await git(worktree, ["diff", "--name-only", "--no-renames", baseSha])))
     // The person has a file of this name that no candidate saw. Git may hold no copy of it, so it is never replaced.
     if (notCopied.includes(rel)) leftOut.push(rel);
     else if (!(await unchangedFromPre(rel))) files.add(rel);

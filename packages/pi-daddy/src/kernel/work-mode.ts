@@ -143,6 +143,8 @@ const THE_WORK =
 const WE = "(?:(?:I|we|it|this(?: one)?|that)(?:['’](?:ll|d)| will| would| could)? )?";
 const NOT = "(?:(?:I|we) )?(?:do not|don['’]?t|never|can(?:not|['’]?t)|must not|nothing|no|nicht)";
 const DELIVER = "(?:merg|commit|push|ship|releas|deploy|deliver|finish|stop)\\w*";
+/** A moment in the work: "when you are done", "before we merge", "once the tests pass". Not "when the amount is over 500". */
+const WORK_MOMENT = `(?:before|after|when|once) (?:\\S+ ){0,3}?(?:I|you|${DELIVER}|done|ready|works?|tests?|build)\\b`;
 /** "fix the login form": a piece of work. Not "show the order", "add a product", "fix cards": those may have a review. */
 const WORK =
   `(?:implement|build|fix|refactor|rework|add|write|create|change|rename|migrate|port|do(?= (?:it|th\\w+) )|${DELIVER}) ` +
@@ -158,7 +160,7 @@ const ASKS = starts([
     "(?: (?!the|my|what|how)[\\w-]+){1,2} (?:is|are|does|has|can|should|must|shows|fails|\\w+n['’]t)\\b)",
   // "do a final review", "it needs review", "finish with a review", "launch a reviewer", "get a second opinion"
   "(?:do(?! (?:I|we|you|they|it)\\b)|run|start|perform|make|get|have|give|request|use|spawn|launch|call|trigger|delegate|order|" +
-    "schedule|arrange|initiate|kick off|carry out|bring in|remember|including|mach|mache|starte|hol|" +
+    "arrange|initiate|kick off|carry out|bring in|remember|including|mach|mache|starte|hol|" +
     `ask (?:${AN_AGENT} )?for|${WE}(?:needs?|want|like|love|appreciate|expect|insist on|use)|` +
     "(?:ich|wir) (?:will|wollen|möchten?|brauchen?)|" +
     `(?:(?:start|(?:double[- ])?check|end|conclude|close|wrap up|follow up|${DELIVER}) ${WORDS})?(?:with|mit)) ${A_REVIEW}`,
@@ -170,7 +172,8 @@ const ASKS = starts([
     "welcome|nötig|notwendig)(?=$| (?:here|too|please|at the end|for (?:it|this))\\b| (?:before|after|when|once) (?:I|we|you|it|\\w+ing)\\b))",
   // "run review-security on it", "send it to a reviewer", "submit this for review"
   "(?:run|use|start|call|launch) (?:the )?review-(?:security|perf)(?![\\w./-])",
-  `(?:send|give|hand|pass|submit|put) ${THE_WORK} (?:\\w+ )?(?:to (?:an?|the|another) (?:[\\w-]+ )?reviewer|for (?:a )?review)${END}`,
+  `(?:send|give|hand|pass|submit|put) ${THE_WORK} (?:\\w+ )?(?:to (?:an?|the|another) (?:[\\w-]+ )?reviewer|for (?:a )?review)` +
+    `(?: ${WORK_MOMENT}|(?! (?:before|after|when|once)\\b)${END})`,
   // "have the change reviewed", "I want this reviewed before I merge", "it's reviewed", "have it checked by a reviewer"
   `${WE}(?:have|get|want|need|let|it['’]s) (?:\\S+ ){0,7}?(?:reviewed${END}|\\w+ed by (?:an?|the|another) (?:[\\w-]+ )?reviewer\\b)`,
   "lass\\w* (?:\\S+ ){1,8}?reviewen",
@@ -181,7 +184,7 @@ const ASKS = starts([
   `(?!the )${AN_AGENT} (?:should|must|has to|needs to) (?:also )?${LOOKS}(?: at| over)? ${THE_WORK}`,
   // "it must be reviewed by another agent"; not "orders must be reviewed", "it must be reviewed by a manager"
   `(?:(?:${THE_WORK}|everything you \\w+) )?(?:must|should|has to|have to|needs? to) (?:be|get) (?:\\w+ )?reviewed(?! ${PRODUCT_MOMENT})(?=$| by ${AN_AGENT}|` +
-    " (?:before|after|when|once|first|again|too|now|here|at the end)\\b)",
+    ` ${WORK_MOMENT}| (?:first|again|too|now|here|at the end)\\b)`,
   "(?:es|das|alles) (?:muss|soll|sollte) (?:\\S+ ){0,5}?(?:ge)?review(?:t|ed) werden",
   // "never merge without a review", "don't stop until a reviewer approves", "don't skip the review"
   `${NOT} (?:\\w+ ){0,3}?(?:(?:skip|forget)(?: about)? ${A_REVIEW}|ohne review|` +
@@ -200,36 +203,45 @@ const ENSURED = starts([
   `${THE_WORK} (?:is|are|gets?|was|has been|have been) (?:\\w+ )?reviewed\\b`,
   `(?!the )${AN_AGENT} (?:has )?(?:${LOOKS}|(?:review|check|approv)ed\\b)(?: at| over)?(?:$| ${THE_WORK})`,
 ]);
+/** What only puts a review off, or leaves it to somebody else: "until the tests are green", "yet", "yourself". */
+const PUT_OFF =
+  "(?:(?:if|unless|until|before) (?!I (?:say|ask|tell|want)\\b)|(?:when|once) (?!(?:(?:you|it|all|everything)(?:['’]| )\\w+ )?(?:done|finished|ready)\\b)|" +
+  "(?:yet|first|yourself)\\b)";
 /** After a review that is turned down. "in the export" or "of the product" makes it a part of the product. */
 const REFUSED_END =
-  `(?! ${PRODUCT_MOMENT})(?=$| (?:first|again|please|bitte|too|now|this|afterwards|here|either|anyway|myself|today|mehr|machen|` +
+  `(?! ${PRODUCT_MOMENT})(?! ${PUT_OFF})(?=$| (?:again|please|bitte|too|now|this|afterwards|here|either|anyway|myself|today|mehr|machen|` +
   "fertig|nötig|notwendig|needed|necessary|required|at (?:all|the end|this|any)|(?:on your own|by yourself)|" +
   "(?:if|unless|until|before|after|when|once) (?:I|you|we|it|this|that|all|everything|the (?:tests?|work|fix|change)|\\w+ing)|" +
-  `(?:of|by|from|for|on|in|with|to) (?:${THE_WORK}|${AN_AGENT}|me|now|parallel))\\b)`;
+  `(?:of|by|from|for|on|in|with|to) (?:${THE_WORK}|${AN_AGENT}|me|now))\\b)`;
 /** What may stand between a "do not" and the review: starting one, never showing or deleting one. */
 const STARTING =
   "(?:(?:need|have|having|has|want|think|to|be|get|getting|let|start|starting|run|running|do|doing|make|request|requesting|perform|launch|spawn|" +
   "trigger|call|use|invoke|order|begin|delegate|schedule|bother|supposed|wait|pay|waste|spend|time|tokens|money|effort|with|about|on|ask|asking|for|" +
   "end|finish|conclude|an?|any|the|this|that|it|them|more|further|another|extra|additional|your|own|code|final|sign-off|" +
-  "independent|full|peer|quick|security|kind|sort|of|you|we|anyone|anybody|someone|(?:sub-?)?agents?|model|even|ever|just) ){0,10}";
+  "independent|full|peer|quick|security|kind|sort|of|you|we|anyone|anybody|someone|(?:sub-?)?agents?|model|even|ever) ){0,10}";
 const REVIEWS = "(?:second opinion|review(?:s|er|ers|ed|ing)?(?: agents?| skill| pass| step)?)";
 /** How a clause starts that turns one down, or in which the user does it. */
 const REFUSES = starts([
-  // "no review needed", "skip the review", "there's no need to have it reviewed", "leave the review to me", "I want no review"
-  `(?:there(?: is|['’]s) |${WE}(?:needs?|want|prefer|have) )?(?:no|skip|leave|drop|forget(?: about)?|never mind|cancel|turn off|hold off on|` +
-    `no (?:need|time|reason|point) (?:for|to|in)) ` +
-    `(?!(?:a )?second (?!opinion))${WORDS}(?:\\w+-)?${REVIEWS}${REFUSED_END}|not a review\\b|stop (?:the )?reviewing`,
+  // "no review needed", "skip the review", "there's no need to have it reviewed", "leave the review to me", "I want no
+  // review"; not "there is no reviewer for this", "no one will review it"
+  `(?!(?:there(?: is|['’]s)|I have|we have) no (?:\\w+ )?review\\w*\\b(?! (?:needed|necessary|required)))` +
+    `(?:there(?: is|['’]s) |${WE}(?:needs?|want|prefer|have) )?(?:no|skip|leave|drop|forget(?: about)?|never mind|cancel|turn off|hold off on|` +
+    `no (?:need|reason|point) (?:for|to|in)|no time for) ` +
+    `(?!(?:a )?second (?!opinion)|one |\\w+ (?:will|can|has)\\b)${WORDS}(?:\\w+-)?${REVIEWS}(?: it)?${REFUSED_END}|not a review\\b|stop (?:the )?reviewing`,
   "(?:(?:ich|wir|das|es|mach\\w*|brauch\\w*|will|wollen|möchten?|starte|hier|heute) ){0,3}(?:keine? (?:\\S+ )?(?:\\w+-)?review|" +
     "nicht reviewen)",
   // "without a review", "fix the typo without a code review"; not "hide the product without a review"
   `(?:\\w+ (?:(?:it|this|that|das|es) )?|${WORK})?(?:without|ohne|with no) ${STARTING}review(?:ed)?${REFUSED_END}`,
   `(?:(?:do|make|fix|finish|commit|merge|push|work|go|proceed|continue|mach) (?:(?:it|this|that|das|the \\w+) )?)?(?:without|ohne|with no) ${STARTING}${REVIEWS}${REFUSED_END}`,
-  // "don't review it", "this doesn't need a review", "you must not launch a reviewer", "avoid reviews"
-  `(?:${WE}|${THE_WORK} )(?:(?:do(?:es)?|should|must|need)(?: not|n['’]?t)|(?:are )?not|never|avoid|under no circumstances|` +
-    `(?:nobody|no one) (?:needs|has)) ${STARTING}${REVIEWS}(?: ${THE_WORK}|${REFUSED_END})`,
+  // "don't review it", "this doesn't need a review", "you must not launch a reviewer", "avoid reviews"; not "I don't have
+  // time to review it", "I will not review it", "don't start with the review", "don't review your own work"
+  "(?!(?:I|we) do(?: not|n['’]?t) (?:(?:want to )?review\\b|have (?!to\\b|(?:\\w+ )?time for\\b)))" +
+    `(?:(?:${WE}|${THE_WORK} )(?:do(?:es)?|should|must|need)(?: not|n['’]?t)|(?:are )?not|never|avoid|under no circumstances|` +
+    `(?:nobody|no one) (?:needs|has to)) (?!(?:start|begin) with\\b)${STARTING}${REVIEWS}(?! your own\\b)` +
+    `(?: ${THE_WORK}(?! ${PUT_OFF})|${REFUSED_END})`,
   // "it isn't necessary to review it", "not worth a review", "this is too small for a review"
   `(?:(?:it|this|that)(?:['’]s| is|(?= isn))? ?)?(?:(?:not|isn['’]?t) (?:necessary|needed|required|worth)|too (?:small|simple|trivial|minor)) ` +
-    `${STARTING}${REVIEWS}(?: ${THE_WORK}|${REFUSED_END})`,
+    `${STARTING}${REVIEWS}(?: ${THE_WORK}(?! ${PUT_OFF})|${REFUSED_END})`,
   // "a review is not necessary", "review not needed", "the review can be skipped", "reviewing it is my job"
   "(?:(?:an?|the|any|code|das|ein) )*review(?:s|er|ers|ing it)? (?:is |are |would be |can be |ist )?(?:really )?(?:(?:not|isn['’]?t|aren['’]?t|nicht) " +
     "(?:needed|necessary|required|worth it|nötig|notwendig)|overkill|unnecessary|unnötig|a waste|skipped|my job|on me|(?:mache|übernehme) ich)" +
@@ -254,6 +266,12 @@ const BEFORE_BARE = {
 };
 /** "a review", "or reviews" */
 const OR_REVIEWS = new RegExp(`^(?:(?:an?|any|the|code) )*${REVIEWS}${REFUSED_END}`, "i");
+/** A clause that lists what to leave out. Not "do not change the API", "with no new packages". */
+const LEAVES_OUT = new RegExp(
+  "^(?:skip|leave|drop|no|without|avoid|ohne|keine?|(?:do not|don['’]?t|never) (?:run|start|use|launch|call|do|need|want))\\b|" +
+    `\\b(?:no|without|ohne|keine?) (?:\\w+ )?${BEFORE_BARE.work.source}`,
+  "i",
+);
 const TURNS_DOWN = /\b(?:no|not|never|without|skip|avoid|neither|don['’]?t|ohne|keine?)\b/i;
 const I_WILL = /^(?:I|we)(?:['’]ll|['’]m going to| will| am going to)\b/i;
 const IN_PRODUCT = new RegExp(`^(?:and |but )?${PRODUCT_MOMENT}`, "i");
@@ -272,7 +290,7 @@ function clauseWish(raw: string, before: string, together: string, contract: boo
   if (BARE.test(clause)) {
     if (/\b(?:please|bitte|then|danach|dann)\b/i.test(lead)) return "asked";
     // "skip the tests and the review"; "skip tests and review" can mean both
-    if (TURNS_DOWN.test(together)) return /^and the\b/i.test(raw) ? "refused" : undefined;
+    if (LEAVES_OUT.test(together.replace(LEAD, ""))) return /^and the\b/i.test(raw) ? "refused" : undefined;
     if (BEFORE_BARE.work.test(before)) return "asked";
     if (/^review$/i.test(clause))
       return BEFORE_BARE.product.test(before) || BEFORE_BARE.noun.test(before) ? undefined : "asked";
@@ -307,7 +325,9 @@ export function reviewWish(text: string): ReviewWish {
       if (wish === "asked") return "asked";
       refused ||= wish === "refused";
       contract ||= /^\W*done when\b/i.test(raw);
-      before = together = raw;
+      before = raw;
+      // "skip the tests, docs and review": a single word goes on with the list
+      if (!together || /\s/.test(raw)) together = raw;
     }
   }
   return refused ? "refused" : "mentioned";
