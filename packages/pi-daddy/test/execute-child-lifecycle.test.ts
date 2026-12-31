@@ -1,6 +1,6 @@
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture, installPiScript } from "./pi-fixture.ts";
 import assert from "node:assert/strict";
-import { chmod, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { appendAfterRuntimeRecord, executePlannedChild } from "../extensions/execute-child.ts";
@@ -58,13 +58,7 @@ test("a SIGTERM-ignoring child is hard-killed by the recorded lifecycle deadline
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    "#!/usr/bin/env node\nprocess.on('SIGTERM', () => {});\nsetInterval(() => {}, 1000);\n",
-    "utf8",
-  );
-  await chmod(shim, 0o755);
+  await installPiScript(bin, "#!/usr/bin/env node\nprocess.on('SIGTERM', () => {});\nsetInterval(() => {}, 1000);\n");
 
   const ledgerPath = join(dir, "ledger.jsonl");
   const oldPath = process.env.PATH;
@@ -107,16 +101,14 @@ test("helper interruption with worker exit zero and settled cleanup never become
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(`
+  await installPiFixture(
+    bin,
+    `
 process.on('SIGTERM',()=>{process.removeAllListeners('exit');process.exit(0)});
 // This fixture's immediate parent is the native owner that just released its gate.
 process.kill(process.ppid,'SIGTERM');setInterval(()=>{},1000);
-`),
+`,
   );
-  await chmod(shim, 0o755);
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath ?? ""}`;
   try {
@@ -147,20 +139,17 @@ test("reported cost never pauses or stops a live child", async () => {
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = process.argv[process.argv.indexOf("--session") + 1];
 const usage = { input: 10, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 11,
   cost: { input: 0.8, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 1 } };
 __piFixture.usage=usage; __piFixture.provider="p"; __piFixture.model="m"; __piFixture.persist();
 setTimeout(() => { console.log("completed despite cost"); }, 1200);
-`),
-    "utf8",
+`,
   );
-  await chmod(shim, 0o755);
   const ledgerPath = join(dir, "ledger.jsonl");
   const oldPath = process.env.PATH;
   const oldTimeout = process.env[ENV_CHILD_TIMEOUT];
@@ -207,9 +196,7 @@ test("PR 3e: a silent child is stopped by the inactivity bound, recorded as idle
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(shim, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n", "utf8");
-  await chmod(shim, 0o755);
+  await installPiScript(bin, "#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n");
   const ledgerPath = join(dir, "ledger.jsonl");
   const oldPath = process.env.PATH,
     oldTimeout = process.env[ENV_CHILD_TIMEOUT],
@@ -258,8 +245,7 @@ test("failed lifecycle observations preserve verified output and dispose tempora
   await mkdir(ownTemp);
   const bin = join(dir, "bin");
   await mkdir(bin);
-  await writeFile(join(bin, "pi"), piFixtureScript("console.log('verified output')"));
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiFixture(bin, "console.log('verified output')");
   const oldPath = process.env.PATH;
   const oldTmpdir = process.env.TMPDIR;
   // Observe only this execution's temporary files, not concurrent tests' active sessions.
@@ -299,16 +285,13 @@ test("a governed child sees exactly the three work-attribution variables", async
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const keys = ${JSON.stringify(["PI_DADDY_EPISODE", "PI_DADDY_DEFINITION", "PI_DADDY_EXECUTION"])};
 console.log(JSON.stringify(Object.fromEntries(keys.map((key) => [key, process.env[key]]))));
-`),
-    "utf8",
+`,
   );
-  await chmod(shim, 0o755);
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath ?? ""}`;
   try {
@@ -344,20 +327,17 @@ test("terminal lifecycle captures child usage before disposing the private sessi
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
-    piFixtureScript(`#!/usr/bin/env node
+  await installPiFixture(
+    bin,
+    `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = process.argv[process.argv.indexOf("--session") + 1];
 const usage = {input:7,output:2,cacheRead:3,cacheWrite:1,reasoning:1,totalTokens:14,cost:{input:0.07,output:0.02,cacheRead:0.01,cacheWrite:0.01,total:0.11}};
 __piFixture.usage=usage; __piFixture.provider="openai-codex"; __piFixture.model="gpt-5.3-codex";
 __piFixture.entries=[{type:"model_change",provider:"openai-codex",modelId:"gpt-5.3-codex"}, {type:"thinking_level_change",thinkingLevel:"high"}, {type:"compaction",usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}}];
 console.log("done");
-`),
-    "utf8",
+`,
   );
-  await chmod(shim, 0o755);
   const ledgerPath = join(dir, "ledger.jsonl");
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath ?? ""}`;
@@ -413,13 +393,10 @@ test("the executor receives only the time remaining on the recorded lifecycle de
   const bin = join(dir, "bin");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(bin);
-  const shim = join(bin, "pi");
-  await writeFile(
-    shim,
+  await installPiScript(
+    bin,
     "#!/usr/bin/env node\nconsole.log(Date.now());\nsetTimeout(() => process.exit(0), 600);\n",
-    "utf8",
   );
-  await chmod(shim, 0o755);
 
   const ledgerPath = join(dir, "ledger.jsonl");
   await writeFile(`${ledgerPath}.lock`, "held by the test\n", "utf8");

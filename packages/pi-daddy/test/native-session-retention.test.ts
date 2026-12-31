@@ -3,6 +3,7 @@ import { after, test } from "node:test";
 import { chmod, mkdir, readFile, writeFile, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ChildFinalCapture, capturedFinalSession } from "../src/executors/child-final.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
 import {
@@ -244,11 +245,10 @@ test("the governed process seam retains actual private SessionManager bytes from
   const bin = join(f.root, "bin");
   await mkdir(bin);
   const module = nativeModule;
-  await writeFile(
-    join(bin, "pi"),
+  await installPiScript(
+    bin,
     `#!${process.execPath}\n(async()=>{const {SessionManager}=await import(${JSON.stringify(module)});const args=process.argv.slice(2);const file=args[args.indexOf('--session')+1];const sm=SessionManager.open(file);const emit=e=>process.stdout.write(JSON.stringify(e)+'\\n');emit(sm.getHeader());emit({type:'agent_start'});const user={role:'user',content:args.at(-1),timestamp:Date.now()};sm.appendMessage(user);emit({type:'message_end',message:user});const final={...${JSON.stringify(assistant())},content:[{type:'text',text:'fixture finished'}]};sm.appendMessage(final);emit({type:'message_end',message:final});emit({type:'agent_end'});emit({type:'agent_settled'});})().catch(()=>process.exit(91));\n`,
   );
-  await chmod(join(bin, "pi"), 0o700);
   const values = { PATH: bin, PI_DADDY_EXECUTION_ARCHIVE: archive, PI_DADDY_NATIVE_SESSION_ROOT: f.root };
   const prior = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
   Object.assign(process.env, values);

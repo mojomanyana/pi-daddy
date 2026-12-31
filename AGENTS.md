@@ -110,6 +110,9 @@ and every one of these was something a fresh session had to guess.
   `^test/[a-zA-Z0-9-]+\.test\.ts$`: `scripts/unit-tests.ts` throws `exact ordinary file inventory required` for
   anything else, which fails the whole suite with a message that does not mention file names. Tests that need a real
   pi process go in `test-integration/` as `<name>.it.ts`.
+- **A stand-in for `pi`** is placed with `installPiScript` or `installPiFixture` (`test/pi-fixture.ts`). Windows passes
+  over a file named just "pi" and starts the installed Pi: on 2026-12-31 a unit test made paid requests that way.
+  `npm test` also hands the tests an empty agent folder and none of the developer's keys.
 - **Module size.** `test/file-size.test.ts` caps a module at 400 statements and any line at 200 characters. Split the
   module rather than raising the cap; several modules here exist because of that rule.
 - **Formatting.** `npm run format` and `npm run format:check`, from the repository root so `.prettierignore` applies.

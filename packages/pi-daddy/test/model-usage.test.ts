@@ -7,16 +7,16 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { MODEL_USAGE_ENTRY, usageMeter } from "../extensions/model-usage.ts";
 import { candidateOutputReader } from "../extensions/tournament-candidate.ts";
 import { registerTournamentTools } from "../extensions/tournament.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
-const posix = process.platform !== "win32";
 
 const usage = (tokens: number, cost: number) => ({
   input: tokens,
@@ -154,7 +154,7 @@ console.log(JSON.stringify({ type: "message_end", message: {
     cost: { input: tokens / 100, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens / 100 } } } }));
 `;
 
-test("a tournament records each candidate process and its judge, and returns their sum", { skip: !posix }, async () => {
+test("a tournament records each candidate process and its judge, and returns their sum", async () => {
   // Breaks if: extensions/tournament-candidate.ts stops running candidates in JSON mode or stops reading their
   // message_end usage (the 300 candidate tokens go missing), the judge's registry is not metered (its 7 tokens go
   // missing), or the tool result's usage stops being the sum Pi adds to the session's totals.
@@ -165,8 +165,7 @@ test("a tournament records each candidate process and its judge, and returns the
   git("add", "-A");
   git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init");
   const bin = await tempDir("tournament-usage-bin-");
-  await writeFile(join(bin, "pi"), JSON_PI);
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiScript(bin, JSON_PI);
   const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
   process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
   process.env.PI_CODING_AGENT_DIR = await tempDir("tournament-usage-agent-");

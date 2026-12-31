@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, before, test } from "node:test";
 import { registerTournamentTools } from "../extensions/tournament.ts";
@@ -18,11 +18,10 @@ import {
   MAX_EXPLORE_CANDIDATES,
 } from "../src/executors/tournament-explore.ts";
 import { runWorktreeTournament, type TournamentOptions } from "../src/executors/worktree-tournament.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
-
-const posix = process.platform !== "win32";
 
 // A tournament writes its worktrees, preserved patches and scratch files under the system temporary directory.
 // This file works in one of its own, so "nothing is left behind" can be checked and all of it is removed.
@@ -615,104 +614,99 @@ appendFileSync("page.txt", direction + "\\n");
 console.log("built: " + direction + (prompt.includes("Build this direction only.") ? "" : " (not told to keep to it)"));
 `;
 
-test(
-  "delegate_tournament exposes explore and moreLike in few bytes, refuses what explore cannot mean and returns what a person needs to choose",
-  { skip: !posix },
-  async () => {
-    // Breaks when: the tool stops handing explore or moreLike to the executor, fills in default approaches for an
-    // explore call, accepts more than three approaches without explore now that the schema allows six, gives an
-    // explore candidate the "design emphasis" prompt, drops summary or patch from the result, does not say that a
-    // private window deletes its patches, or the two parameters' schema text grows past the ceiling below.
-    const tools = new Map<string, any>();
-    const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
-    registerTournamentTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as never, session as never);
-    const tool = tools.get("delegate_tournament");
-    const { explore, moreLike, approaches } = tool.parameters.properties;
-    assert.deepEqual(tool.parameters.required, ["task"]);
-    assert.equal(explore.type, "boolean");
-    assert.equal(moreLike.type, "string");
-    assert.deepEqual([approaches.minItems, approaches.maxItems], [2, 6]);
-    // Tool text is sent on every turn the tool is active. Measured when added: 229 bytes for both parameters.
-    assert.ok(Buffer.byteLength(JSON.stringify({ explore, moreLike })) <= 240);
+test("delegate_tournament exposes explore and moreLike in few bytes, refuses what explore cannot mean and returns what a person needs to choose", async () => {
+  // Breaks when: the tool stops handing explore or moreLike to the executor, fills in default approaches for an
+  // explore call, accepts more than three approaches without explore now that the schema allows six, gives an
+  // explore candidate the "design emphasis" prompt, drops summary or patch from the result, does not say that a
+  // private window deletes its patches, or the two parameters' schema text grows past the ceiling below.
+  const tools = new Map<string, any>();
+  const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
+  registerTournamentTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as never, session as never);
+  const tool = tools.get("delegate_tournament");
+  const { explore, moreLike, approaches } = tool.parameters.properties;
+  assert.deepEqual(tool.parameters.required, ["task"]);
+  assert.equal(explore.type, "boolean");
+  assert.equal(moreLike.type, "string");
+  assert.deepEqual([approaches.minItems, approaches.maxItems], [2, 6]);
+  // Tool text is sent on every turn the tool is active. Measured when added: 229 bytes for both parameters.
+  assert.ok(Buffer.byteLength(JSON.stringify({ explore, moreLike })) <= 240);
 
-    const repo = await makeRepo();
-    const bin = await tempDir("explore-tool-bin-");
-    await writeFile(join(bin, "pi"), INERT_PI);
-    await chmod(join(bin, "pi"), 0o755);
-    const saved = {
-      PATH: process.env.PATH,
-      PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
-      PI_DADDY_PRIVATE_DIR: process.env.PI_DADDY_PRIVATE_DIR,
-    };
-    process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
-    process.env.PI_CODING_AGENT_DIR = await tempDir("explore-tool-agent-");
-    const call = (params: Record<string, unknown>) =>
-      tool.execute("call", { task: "Redesign the page", timeoutSec: 30, ...params }, undefined, undefined, {
-        cwd: repo,
-      });
-    try {
-      await assert.rejects(call({ explore: true }), /Tournament refused: explore needs approaches: 2 to 6 directions/);
-      await assert.rejects(
-        call({ explore: true, approaches: ["cards", "a table"], applyWinner: true }),
-        /Tournament refused: explore applies nothing, so applyWinner cannot be true with it\./,
-      );
-      await assert.rejects(
-        call({ approaches: ["one", "two", "three", "four"] }),
-        /^Error: Tournament refused: approaches takes 2 or 3 entries\. Up to 6 are accepted only with explore: true\.$/,
-      );
-      await assert.rejects(
-        call({ approaches: ["cards", "a table"], moreLike: "candidate-1.patch" }),
-        /moreLike is used only with explore: true/,
-      );
-      assert.equal(gitIn(repo, "status", "--porcelain"), "");
+  const repo = await makeRepo();
+  const bin = await tempDir("explore-tool-bin-");
+  await installPiScript(bin, INERT_PI);
+  const saved = {
+    PATH: process.env.PATH,
+    PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+    PI_DADDY_PRIVATE_DIR: process.env.PI_DADDY_PRIVATE_DIR,
+  };
+  process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
+  process.env.PI_CODING_AGENT_DIR = await tempDir("explore-tool-agent-");
+  const call = (params: Record<string, unknown>) =>
+    tool.execute("call", { task: "Redesign the page", timeoutSec: 30, ...params }, undefined, undefined, {
+      cwd: repo,
+    });
+  try {
+    await assert.rejects(call({ explore: true }), /Tournament refused: explore needs approaches: 2 to 6 directions/);
+    await assert.rejects(
+      call({ explore: true, approaches: ["cards", "a table"], applyWinner: true }),
+      /Tournament refused: explore applies nothing, so applyWinner cannot be true with it\./,
+    );
+    await assert.rejects(
+      call({ approaches: ["one", "two", "three", "four"] }),
+      /^Error: Tournament refused: approaches takes 2 or 3 entries\. Up to 6 are accepted only with explore: true\.$/,
+    );
+    await assert.rejects(
+      call({ approaches: ["cards", "a table"], moreLike: "candidate-1.patch" }),
+      /moreLike is used only with explore: true/,
+    );
+    assert.equal(gitIn(repo, "status", "--porcelain"), "");
 
-      const first = await call({ explore: true, approaches: ["cards", "a table", "one long column", "a timeline"] });
-      assert.deepEqual(first.details, JSON.parse(first.content[0].text));
-      assert.deepEqual(
-        [first.details.explore, first.details.winner, first.details.applied, first.details.needsDecision],
-        [true, null, false, true],
-      );
-      assert.match(first.details.rationale, /^Explore: no winner was chosen and nothing was applied\. 4 of 4/);
-      assert.deepEqual(
-        first.details.candidates.map((c: any) => [
-          c.candidate,
-          c.approach,
-          c.summary,
-          c.changedFiles,
-          existsSync(c.patch),
-        ]),
-        ["cards", "a table", "one long column", "a timeline"].map((direction, index) => [
-          index + 1,
-          direction,
-          `built: ${direction}`,
-          ["page.txt"],
-          true,
-        ]),
-      );
-      assert.equal(await readFile(join(repo, "page.txt"), "utf8"), "plain\n", "Auto is on and nothing was applied");
+    const first = await call({ explore: true, approaches: ["cards", "a table", "one long column", "a timeline"] });
+    assert.deepEqual(first.details, JSON.parse(first.content[0].text));
+    assert.deepEqual(
+      [first.details.explore, first.details.winner, first.details.applied, first.details.needsDecision],
+      [true, null, false, true],
+    );
+    assert.match(first.details.rationale, /^Explore: no winner was chosen and nothing was applied\. 4 of 4/);
+    assert.deepEqual(
+      first.details.candidates.map((c: any) => [
+        c.candidate,
+        c.approach,
+        c.summary,
+        c.changedFiles,
+        existsSync(c.patch),
+      ]),
+      ["cards", "a table", "one long column", "a timeline"].map((direction, index) => [
+        index + 1,
+        direction,
+        `built: ${direction}`,
+        ["page.txt"],
+        true,
+      ]),
+    );
+    assert.equal(await readFile(join(repo, "page.txt"), "utf8"), "plain\n", "Auto is on and nothing was applied");
 
-      const second = await call({
-        explore: true,
-        approaches: ["a denser table", "a table with totals"],
-        moreLike: first.details.candidates[1].patch,
-      });
-      assert.equal(second.details.applied, false);
-      gitIn(repo, "apply", second.details.candidates[1].patch);
-      assert.equal(await readFile(join(repo, "page.txt"), "utf8"), "plain\na table\na table with totals\n");
+    const second = await call({
+      explore: true,
+      approaches: ["a denser table", "a table with totals"],
+      moreLike: first.details.candidates[1].patch,
+    });
+    assert.equal(second.details.applied, false);
+    gitIn(repo, "apply", second.details.candidates[1].patch);
+    assert.equal(await readFile(join(repo, "page.txt"), "utf8"), "plain\na table\na table with totals\n");
 
-      const folder = (process.env.PI_DADDY_PRIVATE_DIR = await tempDir("explore-tool-private-"));
-      const inPrivate = await call({ explore: true, approaches: ["cards", "a list"] });
-      for (const { patch } of inPrivate.details.candidates) assert.ok(patch.startsWith(folder), patch);
-      assert.match(inPrivate.details.note, /deleted when it closes/);
-      assert.equal(first.details.note, undefined);
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
+    const folder = (process.env.PI_DADDY_PRIVATE_DIR = await tempDir("explore-tool-private-"));
+    const inPrivate = await call({ explore: true, approaches: ["cards", "a list"] });
+    for (const { patch } of inPrivate.details.candidates) assert.ok(patch.startsWith(folder), patch);
+    assert.match(inPrivate.details.note, /deleted when it closes/);
+    assert.equal(first.details.note, undefined);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
-  },
-);
+  }
+});
 
 test("2026-11-30: a normal tournament without approaches is refused before any worktree, with no built-in fallback", async () => {
   // The recorded demo ran a word-counter tournament with no approaches, and every candidate was briefed with a

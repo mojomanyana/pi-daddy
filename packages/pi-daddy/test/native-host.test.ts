@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test, after } from "node:test";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import grantsExtension from "../extensions/grants.ts";
 import { drainExecutionRetention, parseExecutionRetentionManifest } from "../src/governance/execution-retention.ts";
 import { allocateNativeSessionTarget } from "../src/executors/native-session-target.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { tempDir, cleanupTempDirs } from "./tmp.ts";
 after(cleanupTempDirs);
 test("ordinary public delegation opts into per-execution native session files without model fields", async () => {
@@ -14,8 +15,8 @@ test("ordinary public delegation opts into per-execution native session files wi
   await mkdir(bin);
   await mkdir(native, { mode: 0o700 });
   // Actual private process fixture; native format, no claim this script is the installed pi or a model run.
-  await writeFile(
-    join(bin, "pi"),
+  await installPiScript(
+    bin,
     `#!${process.execPath}\nimport fs from 'node:fs';import crypto from 'node:crypto';
 const a=process.argv.slice(2),i=a.indexOf('--session');if(i<0)throw Error('ordinary host did not provide retained target');
 const p=a[i+1],header={type:'session',version:3,id:crypto.randomUUID(),timestamp:new Date().toISOString(),cwd:process.cwd()};
@@ -23,7 +24,6 @@ const user={role:'user',content:a.at(-1),timestamp:1},final={role:'assistant',co
 fs.writeFileSync(p,[header,{type:'message',id:'u',parentId:null,timestamp:header.timestamp,message:user},{type:'message',id:'a',parentId:'u',timestamp:header.timestamp,message:final}].map(e=>JSON.stringify(e)).join('\\n')+'\\n',{flag:'wx',mode:0o600});
 for(const e of [header,{type:'agent_start'},{type:'message_end',message:user},{type:'message_end',message:final},{type:'agent_end'},{type:'agent_settled'}])process.stdout.write(JSON.stringify(e)+'\\n');\n`,
   );
-  await chmod(join(bin, "pi"), 0o700);
   const env = {
     PATH: bin,
     PI_DADDY_GRANT: "tool:delegate",
