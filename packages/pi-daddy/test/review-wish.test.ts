@@ -4,8 +4,8 @@
  * one ran ("asked"; extensions/work-mode.ts).
  *
  * A clause asks for one or refuses one; every other use of the word only mentions it (2026-12-29), and so does what is
- * not clear: no paid review is forced by it, and none is forbidden (2026-12-31). So does a sentence that only puts the
- * review off ("not before the tests are green") or only says that nobody has time to look.
+ * not clear: no paid review is forced by it, and none is forbidden (2026-12-31). A clause that turns a review down refuses
+ * it, unless it speaks of the state of the work ("not before the tests are green"), of the user's own time or of the past.
  *
  * One sentence a line, \\n for a line break. A new pattern needs a sentence here that fails without it.
  */
@@ -425,6 +425,64 @@ const SENTENCES: Record<ReviewWish, string> = {
     Fix it without a new dependency, test and review.
     It must be reviewed before you push.
     Submit the patch for review before you stop.
+    Schedule a review at the end.
+    Schedule a review when you're done.
+    Schedule an independent review after the change.
+    Please schedule a review of the change.
+    It must be reviewed before it goes live.
+    It must be reviewed after the change.
+    It must be reviewed once complete.
+    It must be reviewed once it is complete.
+    It must be reviewed when everything is in place.
+    It must be reviewed when it is implemented.
+    It must be reviewed once implemented.
+    The change must be reviewed before it goes into main.
+    The code must be reviewed before it goes to production.
+    The code must be reviewed before the PR is opened.
+    The code must be reviewed before opening a PR.
+    The change must be reviewed after it is written.
+    Send it to a reviewer before the PR is opened.
+    Send it to a reviewer when it compiles.
+    Send it to a reviewer when complete.
+    Send it to a reviewer after the change.
+    Send it to a reviewer after that.
+    Send the change to a reviewer before opening the PR.
+    Send the diff to a reviewer once everything passes.
+    Submit it for review once complete.
+    Give it to a reviewer after the last step.
+    Don't review it yourself; let a reviewer do it.
+    It needs to be reviewed before the PR is created.
+    It must be reviewed after implementation.
+    It must be reviewed before the change lands.
+    It must be reviewed before it lands on main.
+    It must be reviewed before going live.
+    It must be reviewed before the end.
+    It has to be reviewed before handing it over.
+    The fix must be reviewed once it is in place.
+    Send it to a reviewer once it is written.
+    Send it to a reviewer once it is implemented.
+    Send it to a reviewer once it's in place.
+    Send it to a reviewer before opening the PR.
+    Send it to a reviewer before anything else.
+    Submit it for review when all is in place.
+    Send the patch to a reviewer after each step.
+    Schedule a reviewer for the change.
+    Schedule a code review.
+    Then schedule a review.
+    Finally, schedule a review.
+    Schedule a review once the tests are green.
+    Schedule a security review.
+    Schedule a review of my changes.
+    Schedule a review for the fix.
+    It must be reviewed before we go live.
+    It must be reviewed after the refactoring.
+    It must be reviewed once everything is implemented.
+    It must be reviewed when the feature is complete.
+    The code must be reviewed before the pull request goes out.
+    Don't commit or merge without a review.
+    Do not merge or deploy until it has been reviewed.
+    Don't push, commit or release before a review.
+    Don't review it yourself, let a reviewer do it.
   `,
   // The user does not want one, or does it: no review at all, in any mode.
   refused: `
@@ -690,6 +748,199 @@ const SENTENCES: Record<ReviewWish, string> = {
     Please do not have anyone review it.
     No time for a review, ship it.
     Never review it.
+    Skip tests and review.
+    Do not run the review yourself.
+    Don't review it yourself.
+    Don't start the review yet.
+    Not necessary to review it yet.
+    Don't review your own code, that finds nothing.
+    Fix it without tests and review.
+    Do not run the tests and review.
+    Skip the tests, docs and review.
+    Please don't review before I have the final numbers.
+    Don't start the review before I merged the other branch.
+    Do not start the review before 5 pm.
+    Don't start a review unless I explicitly ask.
+    Do not start a review unless I explicitly ask for it.
+    Do not run a review unless asked.
+    Don't run a review unless necessary.
+    Do not start reviewers unless told to.
+    No review unless I explicitly request it.
+    No reviews unless requested.
+    No review unless I request one.
+    Don't review it until you hear from me.
+    Do not start a review without asking me.
+    Do not start a review before asking me.
+    Do not start a review before you ask me.
+    Don't run a review if it is not needed.
+    Don't start a review if you don't have to.
+    Don't run a review until I have looked at it.
+    Don't start a review before I have seen it.
+    No review until I have looked at it.
+    No review until further notice.
+    No review yet, please.
+    No review yet.
+    No review right now.
+    Do not review yet.
+    Don't review anything yet.
+    Skip the review if you can.
+    Skip the review if the change is small.
+    Skip the review unless something is risky.
+    No review if it is small.
+    Don't start a review when you finish.
+    Don't start a review when the work is done.
+    Don't start a review when the task is done.
+    Don't start a review when the tests are green.
+    Don't run a review once the tests pass.
+    Don't review it once the tests pass.
+    No review once the tests are green, just stop.
+    No review when done.
+    No review when you finish.
+    No review when finished.
+    No review when everything works.
+    No review when the work is complete.
+    No review first, just do it.
+    We don't want to review this.
+    I don't want to review this change, it's trivial.
+    I don't have the budget for a review.
+    I don't have tokens for a review.
+    I have no budget for a review.
+    I don't have the money for a review.
+    Do not review your own work.
+    Don't review your own code.
+    Don't review it yourself or with an agent.
+    Don't review it yourself, I'll do it.
+    Don't review it yourself, I will.
+    Don't review the change yourself, that's my job.
+    Do not do a review yourself.
+    Do not start a review yourself.
+    Don't start a review yourself, I'll do it.
+    Do not start any reviews yourself.
+    Don't run the review yourself, I run it.
+    Never start a review yourself.
+    You must not start a review yourself.
+    Nobody should review this.
+    No one should review this.
+    No need for anyone to review it.
+    Nobody has to look at it or review it.
+    Don't just start a review.
+    Don't just run reviews.
+    Do not start with a review, and do not end with one.
+    No time to review, just ship.
+    There's no time to review.
+    A review is not needed before the merge.
+    No review before the merge.
+    No review before merging.
+    No review before you commit.
+    No review before committing.
+    No review before I commit.
+    Push it without waiting for a review.
+    Do it without a review first.
+    Do this without a review yourself.
+    No reviewer until I decide.
+    Do not launch a review unless I approve.
+    Do not launch a review unless I confirm.
+    Do not launch a review unless I agree.
+    Do not launch a review until I give the go.
+    Do not launch a review until I approve it.
+    Don't start a review before I approve it.
+    Don't start a review before I give my ok.
+    Don't test or review it.
+    Do not test or review it.
+    You don't need to test or review it.
+    Don't commit or review it.
+    Do not run the tests or review the code.
+    Don't run tests or review anything.
+    Do not refactor or review the other files.
+    Don't touch or review the other modules.
+    Just answer, don't change or review anything.
+    Do not change the docs or review them.
+    Never format or review generated files.
+    No need to test it or review it.
+    Don't explain the code or do a review.
+    Don't write tests or do a review.
+    Don't write tests or run a review.
+    Without writing tests or running a review.
+    Skip the tests and review.
+    Skip docs, tests and review.
+    Skip docs, tests, review.
+    Skip: tests, review.
+    No tests and review needed.
+    Don't start a review unless the change is large.
+    No review unless we agree on it.
+    Do not run any review until we have talked.
+    No review until Monday.
+    Don't review it until I am back.
+    Don't start a review before I had a look.
+    Don't start a review before I've checked the budget.
+    Do not review anything unless something breaks.
+    Don't launch a reviewer unless I give you the green light.
+    Don't ask for a review until I really want one.
+    Never start a review without my ok.
+    Skip the review once the tests are green.
+    No review if the tests are green.
+    Don't run a review if all tests pass.
+    No review after the merge.
+    Don't write docs or review the code.
+    Don't write docs nor review the code.
+    Neither test nor review it.
+    Do not change the API or start a review.
+    Do not run the linter, touch the docs or review the code.
+    You shouldn't commit or review it.
+    It doesn't need to be tested or reviewed.
+    Please don't touch the tests or review them.
+    No money for a review.
+    I don't want to review it, just ship.
+    I don't want a review yet.
+    Build it. Reviews cost money, do not start one.
+    No tests, review or docs.
+    Do not start a review while I am away.
+    Don't review it until I've tested it.
+    Do not have the change reviewed until I said yes.
+    Don't have it reviewed before my test.
+    Don't request a review before the demo.
+    No review before the release.
+    Do not review it unless the tests fail.
+    Skip: docs, tests, review.
+    Don't you dare start a review.
+    Do not have the change reviewed.
+    Don't have my fix reviewed until I said yes.
+    Don't add comments or review the code.
+    Fix it. Don't bother me or start a review.
+    Never commit or review anything on your own.
+    Nobody should test or review this.
+    You can't start a review.
+    You may not start a review.
+    You are not allowed to start a review.
+    I'd like you not to review it.
+    Make sure no review is started.
+    Make sure that no reviewer is started.
+    Reviews are not allowed.
+    Reviews are forbidden.
+    A review is not wanted.
+    Do everything except a review.
+    no review!!!
+    Refrain from starting a review.
+    Don't review until I explicitly say so.
+    Don't start a review until after I have looked at it.
+    Don't start a review unless and until I ask.
+    Only start a review if I ask for it.
+    Only review it if I ask.
+    Review only when I ask for it.
+    Only start a review when I tell you to.
+    Ask me before you start a review.
+    Ask me before starting a review.
+    Check with me before you run a review.
+    Wait for my ok before you start a review.
+    Review it when I tell you to.
+    Start a review once I approve the plan.
+    Have it reviewed after I say so.
+    You can't run a review here.
+    Never ever start a review!!
+    Build it. No review!!
+    Fix it without a review!!!
+    Fix it. No review... thanks.
+    Don't start a review if possible.
   `,
   // The word names something of the product, a file or an earlier review: one is allowed, none is demanded.
   mentioned: `
@@ -1044,7 +1295,6 @@ const SENTENCES: Record<ReviewWish, string> = {
     Can users review a product twice?
     Where is the review saved?
     Skip products that have no review.
-    Skip tests and review.
     Cancel the review reminder when the order is returned.
     Avoid duplicate reviews.
     Stop showing old reviews.
@@ -1115,13 +1365,13 @@ const SENTENCES: Record<ReviewWish, string> = {
     Never start the review when the tests fail.
     Do not spend more than one review on it.
     Do not run the review in parallel.
-    Do not run the review yourself.
-    Don't review it yourself.
     Don't review your own work, use another agent.
     The author must not review it.
     Do not stop at the review, fix what it finds.
     Don't only review it, test it too.
     Not just a review, please run it too.
+    I want it to run, not just a review.
+    Don't touch the header or review page.
     I have not reviewed it yet, please do.
     I did not review this.
     I haven't had it reviewed yet. Finish the tests.
@@ -1155,7 +1405,6 @@ const SENTENCES: Record<ReviewWish, string> = {
     Send it to a reviewer when the form is submitted.
     Schedule a review for each contract 30 days before it ends.
     Don't review it yet, the tests are still red.
-    Don't start the review yet.
     Hold off on the review until the tests are green.
     Skip the review until the build works again.
     No review before the tests are green.
@@ -1166,7 +1415,6 @@ const SENTENCES: Record<ReviewWish, string> = {
     Do not have it reviewed before it works.
     We should not review it until the API is final.
     Don't start a review once the budget is used up.
-    Not necessary to review it yet.
     Don't review it first, write the tests first.
     The review can wait until the tests are green.
     Leave the review until the end.
@@ -1192,21 +1440,37 @@ const SENTENCES: Record<ReviewWish, string> = {
     My team does not have time to review it.
     Nobody has looked at it or reviewed it.
     No one has reviewed it since March.
-    Don't review your own code, that finds nothing.
-    Fix it without tests and review.
-    Do not run the tests and review.
     It must be reviewed when the total changes.
     It has to be reviewed once the contract is signed.
     Send it to a reviewer once the photo is uploaded.
     Submit it for review before the deadline is over.
-    Skip the tests, docs and review.
-    Please don't review before I have the final numbers.
-    Don't start the review before I merged the other branch.
     There is no reason to review it until the tests are green.
     I'm too busy to review it.
     None of us has time to review this.
     The review comes later, first make it work.
-    Do not start the review before 5 pm.
+    It must be reviewed when the build order is over 500.
+    It must be reviewed before you can log in.
+    Every comment must be approved. It must be reviewed before it is released to the page.
+    The customer sends a claim. It must be reviewed before the shipping starts.
+    It must be reviewed before the shipment leaves.
+    It must be reviewed after the delivery.
+    It must be reviewed when the delivery is late.
+    Send it to a reviewer when the order is delivered.
+    Send it to a reviewer when the order ships.
+    Send it to a reviewer when the user finishes the form.
+    Send it to a reviewer when the upload is finished.
+    Send it to a reviewer when the upload is done.
+    Submit it for review when the form is ready.
+    Submit it for review after the delivery.
+    Send it to a reviewer once the photo is ready.
+    It must be reviewed when the payment is finished.
+    It must be reviewed before the payment is released.
+    Users upload a photo. It must be reviewed before I show it.
+    The manager gets the request. It must be reviewed before we ship the order.
+    It must be reviewed before you publish it.
+    Send it to a reviewer when the applicant is ready.
+    There is no rating or review yet, show a placeholder.
+    Users without a rating or review see a hint.
   `,
   none: `
     Fix the pagination bug
@@ -1242,6 +1506,9 @@ test("a very long request is read at once", () => {
     "the change must be ".repeat(50_000) + "reviewed",
     "get a review for a product, ".repeat(30_000),
     "a".repeat(500_000) + " review",
+    "do not test it or review ".repeat(30_000),
+    "no review before the last ".repeat(30_000) + "change",
+    "do not review it until you have the ".repeat(30_000),
     "you're done, once it works ".repeat(30_000) + "review",
   ])
     reviewWish(text);

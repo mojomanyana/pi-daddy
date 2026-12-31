@@ -3339,9 +3339,12 @@ Daddy asks for one final sign-off review when the change is large enough and not
 2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
 are unchanged. 2026-12-29: the word alone no longer asks. `reviewWish` reads the request clause by clause: one that
 starts with a review as the thing to do asks for it, one that starts by turning it down refuses it, and every other use
-of the word only allows the model one round. 2026-12-31: so does every wording that the patterns do not know, and one
-that only puts a review off or only says that nobody has time to look. A paid review is neither forced nor forbidden
-by a guess; `test/review-wish.test.ts` holds the sentences, and a new pattern needs one there.
+of the word only allows the model one round. 2026-12-31: so does every wording that the patterns do not know. A clause
+that turns a review down is a refusal by default. It only puts the review off when it waits for the state of the work
+("until the tests are green", never "until I ..." or "unless ..."), and only mentions it when the user speaks of his own
+time or of the past. Behind such a clause "or review it" refuses too. The worst mistake is a paid review that the user
+ruled out, then a missed one, then a blocked one. `test/review-wish.test.ts` holds the sentences, and a new pattern
+needs one there.
 
 What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
 with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition
