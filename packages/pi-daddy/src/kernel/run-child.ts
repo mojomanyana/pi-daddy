@@ -76,6 +76,8 @@ export function idleTimeoutFromEnv(raw: string | undefined): number {
 
 export interface ChildRunRequest {
   command: string;
+  /** Optional stdin snapshot. Reject more than 2 MiB of UTF-8 before spawning. Omission keeps stdin ignored. */
+  input?: string;
   args: string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
@@ -134,6 +136,8 @@ export interface ChildRunResult {
   signal?: NodeJS.Signals | null;
   /** Set when the process could not be started at all. */
   spawnError?: string;
+  /** An incomplete pipe write invalidates the answer. A finished write cannot prove the child consumed it. */
+  inputFailed?: true;
 }
 
 /** 1 MiB. A delegation returns a summary; anything larger is a runaway, not an answer. */
@@ -165,13 +169,26 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
     return Promise.resolve({ code: null, text: "", truncated: false, timedOut: false, aborted: true });
   }
 
+  const input = request.input;
+  if (input !== undefined && (typeof input !== "string" || Buffer.byteLength(input) > 2 * 1024 * 1024)) {
+    return Promise.resolve({
+      code: null,
+      text: "",
+      truncated: false,
+      timedOut: false,
+      aborted: false,
+      spawnError: "Invalid child input",
+    });
+  }
+
   return new Promise<ChildRunResult>((settle) => {
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(request.command, request.args, {
         env: request.env,
         cwd: request.cwd,
-        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
       });
     } catch (error) {
       settle({ code: null, text: "", truncated: false, timedOut: false, aborted: false, spawnError: String(error) });
@@ -190,6 +207,7 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
       };
       child.stdout?.destroy();
       child.stderr?.destroy();
+      child.stdin?.destroy();
       child.once("error", () => settle(failed));
       child.once("close", () => settle(failed));
       child.kill("SIGKILL");
@@ -228,6 +246,9 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
 
     /** How much of `text` the progress display has already been shown. */
     let emittedUpTo = 0;
+    // Captured output is provisional until stdin has flushed. A failed pipe write clears the answer
+    // and the display cannot retract text it has already streamed. Raw observations stay independent.
+    let inputState: "pending" | "ready" | "failed" = input === undefined ? "ready" : "pending";
 
     /**
      * Stream whatever `text` has gained since the last call.
@@ -242,7 +263,7 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
      * governed child. Nothing downstream depends on it having run.
      */
     const flush = () => {
-      if (!request.onOutput || text.length <= emittedUpTo) return;
+      if (done || inputState !== "ready" || !request.onOutput || text.length <= emittedUpTo) return;
       const chunk = text.slice(emittedUpTo);
       emittedUpTo = text.length;
       try {
@@ -378,6 +399,20 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
     };
     request.signal?.addEventListener("abort", onAbort, { once: true });
 
+    // The attachment hook may have synchronously withdrawn approval.
+    if (request.signal?.aborted) onAbort();
+    const failInput = () => {
+      if (done || inputState !== "pending") return;
+      inputState = "failed";
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) stop();
+    };
+    child.stdin?.on("error", failInput);
+    child.stdin?.once("finish", () => {
+      if (done || inputState !== "pending") return;
+      inputState = "ready";
+      flush();
+    });
+
     const finish = (result: ChildRunResult) => {
       if (done) return;
       done = true;
@@ -387,6 +422,10 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
       request.signal?.removeEventListener("abort", onAbort);
       child.stdout?.destroy();
       child.stderr?.destroy();
+      if (inputState !== "ready") {
+        result = { ...result, code: null, text: "", inputFailed: true };
+      }
+      child.stdin?.destroy();
       settle(result);
     };
 
@@ -414,5 +453,13 @@ export function runChild(request: ChildRunRequest): Promise<ChildRunResult> {
     child.on("close", (code, signal) =>
       finish({ code, signal, text, truncated, timedOut, ...(idle ? { idle: true } : {}), aborted }),
     );
+    if (input !== undefined && !aborted && child.pid !== undefined) {
+      try {
+        if (!child.stdin) failInput();
+        else child.stdin.end(input);
+      } catch {
+        failInput();
+      }
+    }
   });
 }
