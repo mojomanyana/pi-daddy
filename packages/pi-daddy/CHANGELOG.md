@@ -7,14 +7,14 @@ Daddy keeps no second copy of your conversations, and large work is no longer re
 ### Your conversations
 
 - **No second copy.** Since 0.28.0 Daddy saved your messages, the final answers, and the tasks and reports of sub-agents word for word beside Pi's own file, also with `--no-session`, and never deleted them. That is off now. What you lose: the dashboard no longer opens whole messages with **p** and **f**, and `pi-daddy outcomes` says `unknown` where it needed the text of your next message. Set `PI_DADDY_ACTIVITY_CONTENT=on` to keep the texts as before. `metadata-only` still leaves out the short descriptions in the dashboard too.
-- **Private windows.** Daddy leaves nothing of what was said in a window started with `pi --no-session`. The reports and running conversations of its sub-agents, the activity timeline and the picture of the project that a review compares with go into one folder in the temp folder. It is deleted when the window closes, or at the next start of Pi if it was killed. The settings for keeping evidence are ignored there. Copy a patch that a tournament preserved in such a window before you close it. Pi's own temporary file for the long output of a command stays, and so does what other packages save.
+- **Private windows.** Daddy leaves nothing of what was said in a window started with `pi --no-session`. The reports and running conversations of its sub-agents, the activity timeline and the picture of the project that a review compares with go into one folder in the temp folder. It is deleted when the window closes, or at the next start of Pi if it was killed; between containers that share a temp folder, a day later. The settings for keeping evidence are ignored there. Copy a patch that a tournament preserved in such a window before you close it. Pi's own temporary file for the long output of a command stays, and so does what other packages save.
 - **Old copies.** The first time this version runs in a window it counts the copies that older versions left and asks once whether to delete them. Escape, closing the window and "Keep them" keep them. A project that you open later and that still has some asks once itself. Type `/daddy-delete-old-copies` to decide later.
 - **Reports.** Reports of sub-agents written from now on are deleted after 30 days. Copy a report that you want to keep longer.
 
 ### Starting and changing conversations
 
 - The start report is one short line. It grows only when saved permissions were restored, governance is off or a sub-agent cannot start at all. `PI_DADDY_VERBOSE=1` shows the full report.
-- After `/resume`, `/fork` and `/clone`, and after `/new` in a window started with `--no-session`, the window can start sub-agents as before. It was taken for a sub-agent of the conversation before it.
+- After `/resume`, `/fork` and `/clone`, and after `/new` in a window started with `--no-session`, the window can start sub-agents as before. It was taken for a sub-agent of the conversation before it. The same goes for a program that drives Pi in RPC mode.
 - After any change of conversation and after `/reload`, all edits and commands of one message run again. Only the first one ran, and the model had to send the others again one by one.
 - Auto that you switched off stays off after `/resume`, `/fork` and `/clone`. A conversation from `/new` starts with your launch default.
 
@@ -33,6 +33,7 @@ Daddy keeps no second copy of your conversations, and large work is no longer re
 
 - Daddy cannot look up the task in your home folder, with Auto off or in print mode (`pi -p`). Your own window goes on working there, unless you paused or cancelled the last task of the folder. Before, its edits and commands could be blocked.
 - Sub-agents may read and review there, but one that may change files is refused, because nothing would count it or stop it when you cancel. With Auto off, type `/bookie-task enable` first. Without Bookie nothing is refused.
+- A tournament follows the same rule, and it does not start while the task is paused or cancelled. Before, it ran and changed files all the same. Cancel does not reach one that already runs: press Escape.
 - When Pi was killed while a sub-agent changed files, the next refusal says which folder to delete.
 
 ### Permissions
@@ -69,6 +70,9 @@ What was refused or cut before now goes through. Where a text must be shortened,
 
 - Candidates start with your uncommitted files, up to 256 MiB together. A file over 512 KiB, a renamed one, or one with other than English letters in its name was missing without a word. When changed files that Git knows are larger than that together, the tournament says so before it starts: commit the large file first. A new file that Git does not know and that is too large is left out and named.
 - They keep every new file, except those that begin with a dot or end in `.log`, which the result names. The judge reads up to 240,000 characters of their changes.
+- Started in a folder below the top of the repository, a tournament sees your uncommitted work there and writes the winner to the right place. Before, the winner went to a wrong folder, and the result said "applied".
+- Escape stops a tournament in its first seconds too. Before, the candidates worked to the end and the winner was written into your folder.
+- When the winner cannot be written, for example because the disk is full, your files stay and the result says why. Before, your file could be deleted. A file of yours that was too large to copy is not replaced by a candidate's file of the same name.
 
 ### Edit check and final answer
 

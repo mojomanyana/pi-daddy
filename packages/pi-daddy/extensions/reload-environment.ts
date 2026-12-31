@@ -93,9 +93,13 @@ function withRoot(root: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return { ...process.env, ...root };
 }
 
-/** Does the conversation in this terminal give way to another one (/new, /resume, /fork, /clone)? */
+/**
+ * Does the conversation in this window give way to another one (/new, /resume, /fork, /clone)? A program that drives
+ * Pi in RPC mode has the same commands.
+ */
 export function replacesSession(event: { reason?: string } | undefined, ctx: { mode?: string; hasUI?: boolean }) {
-  return ["new", "resume", "fork"].includes(event?.reason ?? "") && ctx.mode === "tui" && ctx.hasUI === true;
+  const window = ctx.hasUI === true && (ctx.mode === "tui" || ctx.mode === "rpc");
+  return window && ["new", "resume", "fork"].includes(event?.reason ?? "");
 }
 
 /**

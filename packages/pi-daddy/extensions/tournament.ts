@@ -183,6 +183,10 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         if (!session.mayDelegate) {
           throw new Error("delegation refused: session does not hold tool:delegate");
         }
+        // A tournament starts where a sub-agent that changes files may. It takes no place in the task's budget.
+        const task = session.taskDispatch?.capture();
+        await task?.assertAvailable();
+        if (task?.onlyReading) throw new Error(task.onlyReading);
         // 2026-11-30: there are no default approaches. The built-in list was three code styles (state machine,
         // defensive boundaries, functional decomposition) handed to every task, a word counter included, so a
         // normal tournament now needs the caller's own methods, as explore already did. Refused before any worktree.
@@ -275,7 +279,9 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             ...(c.leftOut
               ? {
                   notTaken: shownPaths(c.leftOut),
-                  why: "New files that begin with a dot or end in .log are not taken.",
+                  why:
+                    "Not taken are new files that begin with a dot or end in .log, and any with the name of your own " +
+                    "file that was too large to copy.",
                 }
               : {}),
             ...(c.patch ? { patch: c.patch } : {}),

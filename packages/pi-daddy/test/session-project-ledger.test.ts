@@ -167,8 +167,8 @@ test("only the exact successor that Pi names can recover launch inputs from the 
   }
 });
 
-/** A conversation begins in the terminal window: Pi loads the extension anew and says why. `same` goes on under a new id. */
-async function open(event: object, file: string | undefined, folder: string, same: object = {}) {
+/** A conversation begins in the window: Pi loads the extension anew and says why. `same` goes on under a new id. */
+async function open(event: object, file: string | undefined, folder: string, same: object = {}, mode = "tui") {
   const hooks = sessionHooks();
   const session = createGrantsSession(undefined);
   const id = `${file}#${Math.random()}`;
@@ -181,7 +181,7 @@ async function open(event: object, file: string | undefined, folder: string, sam
   const api = { on: hooks.on, registerTool() {}, registerCommand() {} };
   const ctx = {
     cwd: folder,
-    mode: "tui",
+    mode,
     hasUI: true,
     isProjectTrusted: () => true,
     sessionManager,
@@ -203,6 +203,7 @@ for (const [how, reason, next] of [
   ["/resume of the conversation that is already open", "resume", { file: "/sessions/first" }],
   ["/resume from a window without a saved conversation", "resume", { from: undefined }],
   ["/new in a window started with --no-session", "new", { from: undefined, file: undefined }],
+  ["new_session from a program that drives Pi in RPC mode", "new", { mode: "rpc" }],
 ] as const)
   test(`${how} leaves a parent in the window`, async () => {
     const [cwd, elsewhere, agentDir] = await Promise.all(
@@ -218,17 +219,19 @@ for (const [how, reason, next] of [
       await saveGrant(elsewhere!, ["tool:read"]);
       const from = "from" in next ? next.from : "/sessions/first";
       const target = "file" in next ? next.file : "/sessions/second";
-      const first = await open({ reason: "startup" }, from, cwd!);
+      const mode = "mode" in next ? next.mode : "tui";
+      const first = await open({ reason: "startup" }, from, cwd!, {}, mode);
       assert.equal(first.session.depth, 0);
       assert.equal(process.env.PI_DADDY_DEPTH, "1", "what its sub-agents would inherit is published");
       await first.leave({ reason, targetSessionFile: target });
-      const second = await open({ reason, previousSessionFile: from }, target, "elsewhere" in next ? elsewhere! : cwd!);
+      const folder = "elsewhere" in next ? elsewhere! : cwd!;
+      const second = await open({ reason, previousSessionFile: from }, target, folder, {}, mode);
       assert.equal(second.session.depth, 0, "it recovers how Pi was started, not what the last one published");
       assert.equal(second.session.cwd, "elsewhere" in next ? elsewhere : cwd);
       assert.deepEqual(second.session.inherited, "elsewhere" in next ? ["tool:read"] : first.session.inherited);
-      assert.equal(second.session.reloadLifecycle.projectMemoryOwner?.active(), true, "memory follows it");
+      assert.equal(second.session.reloadLifecycle.projectMemoryOwner?.active(), mode === "tui", "memory follows it");
       assert.notEqual(second.session.episodeId, first.session.episodeId);
-      const stranger = await open({ reason, previousSessionFile: from }, target, cwd!);
+      const stranger = await open({ reason, previousSessionFile: from }, target, cwd!, {}, mode);
       assert.equal(stranger.session.depth, 1, "one successor for each conversation that leaves");
       await second.leave({ reason: "quit" });
       await stranger.leave({ reason: "quit" });

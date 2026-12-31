@@ -174,6 +174,11 @@ export async function runPiCandidate(input: {
   args.push(prompt);
   const resolved = resolvePiCommand();
   const texts = await longTextsInFiles(args);
+  // Stopped while the worktrees were made: the listener below would never hear of it.
+  if (input.signal?.aborted) {
+    await texts.remove();
+    return { ok: false, summary: "", error: "candidate aborted" };
+  }
   return new Promise((resolveDone) => {
     const child = spawn(resolved.cmd, [...resolved.prefix, ...texts.args], {
       cwd: input.worktree,

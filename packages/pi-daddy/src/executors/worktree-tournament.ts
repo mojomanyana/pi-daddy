@@ -19,6 +19,7 @@ import { privateFolder } from "../kernel/private-session.ts";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { runOwnedChild } from "./owned-worker.ts";
+import { applyWorktreeChanges } from "./tournament-apply.ts";
 import { isUnderPiProjectDir, NAMES_AS_THEY_ARE } from "../kernel/project-paths.ts";
 import { endOf, startOf } from "../kernel/shortened.ts";
 import { checkExploreRequest, mapBounded, MAX_CONCURRENT_CANDIDATES, openExplore } from "./tournament-explore.ts";
@@ -60,7 +61,7 @@ export interface CandidateRunResult {
   readonly summary: string;
   readonly diff: string;
   readonly changedFiles: string[];
-  /** New files that are not taken over: their names begin with a dot or end in .log. */
+  /** New files that are not taken over: a dot-file, a .log, or the name of a person's file that was not copied. */
   readonly leftOut?: readonly string[];
   readonly verifyPassed: boolean;
   readonly verifyExitCode: number | null;
@@ -82,6 +83,7 @@ export interface CandidateRunResult {
 }
 
 export interface TournamentOptions {
+  /** The repository, or a folder in it. */
   readonly repoRoot: string;
   readonly task: string;
   readonly approaches: readonly string[];
@@ -280,6 +282,7 @@ export async function collectWorktreeChanges(
   worktree: string,
   baseSha = "HEAD",
   preSnapshot?: ReadonlyMap<string, Buffer>,
+  notCopied: readonly string[] = [],
 ): Promise<{ diff: string; changedFiles: string[]; leftOut: string[] }> {
   const files = new Set<string>();
   const leftOut: string[] = [];
@@ -294,7 +297,9 @@ export async function collectWorktreeChanges(
     }
   };
   for (const rel of listed(await git(worktree, ["diff", "--name-only", baseSha])))
-    if (!(await unchangedFromPre(rel))) files.add(rel);
+    // The person has a file of this name that no candidate saw. Git may hold no copy of it, so it is never replaced.
+    if (notCopied.includes(rel)) leftOut.push(rel);
+    else if (!(await unchangedFromPre(rel))) files.add(rel);
   const diff = await git(worktree, ["diff", "--no-color", baseSha]).catch((error: { code?: unknown }) => {
     if (error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw error;
     return `(The changes in existing files have more than ${MAX_PRINTED / MIB} MiB, too much to be shown here.)`;
@@ -303,7 +308,7 @@ export async function collectWorktreeChanges(
   let shown = diff.length;
   for (const rel of listed(await git(worktree, ["ls-files", "--others", "--exclude-standard"]))) {
     if (await unchangedFromPre(rel)) continue;
-    if (rel.startsWith(".") || rel.endsWith(".log")) {
+    if (rel.startsWith(".") || rel.endsWith(".log") || notCopied.includes(rel)) {
       leftOut.push(rel);
       continue;
     }
@@ -540,29 +545,6 @@ export async function runScoreCommand(
   };
 }
 
-export async function applyWorktreeChanges(
-  repoRoot: string,
-  worktree: string,
-  changedFiles: readonly string[],
-): Promise<boolean> {
-  if (changedFiles.length === 0) return false;
-  const root = resolve(repoRoot);
-  for (const rel of changedFiles) {
-    const src = resolve(worktree, rel);
-    const dst = resolve(root, rel);
-    if (!dst.startsWith(root)) continue;
-    try {
-      const info = await stat(src);
-      if (!info.isFile()) continue;
-      await mkdir(dirname(dst), { recursive: true });
-      await cp(src, dst, { force: true });
-    } catch {
-      await rm(dst, { force: true }).catch(() => {});
-    }
-  }
-  return true;
-}
-
 async function crossPollinateTests(
   passing: CandidateRunResult[],
   verify: (worktree: string) => Promise<VerifyResult>,
@@ -627,18 +609,16 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
   // A malformed score request is refused here, before a worktree exists or a candidate has spent anything.
   const score = options.score ? checkScoreOptions(options.score) : undefined;
   if (options.verifyCommand) checkCommandLength("verifyCommand", options.verifyCommand);
-  const baseSha = (await git(options.repoRoot, ["rev-parse", "HEAD"])).trim();
-  const { dirtyFiles, protectedFiles, notCopied } = await snapshotParentWorkspace(options.repoRoot);
+  // Git names files from the top of the repository, also when Pi runs in a folder below it.
+  const repoRoot = (await git(options.repoRoot, ["rev-parse", "--show-toplevel"])).replace(/\r?\n$/, "");
+  const baseSha = (await git(repoRoot, ["rev-parse", "HEAD"])).trim();
+  const { dirtyFiles, protectedFiles, notCopied } = await snapshotParentWorkspace(repoRoot);
   const guarded = score?.protect.length
-    ? await inStartingState(options.repoRoot, dirtyFiles, baseSha, (pristine) =>
-        captureProtectedPaths(pristine, score.protect),
-      )
+    ? await inStartingState(repoRoot, dirtyFiles, baseSha, (pristine) => captureProtectedPaths(pristine, score.protect))
     : undefined;
   // A `moreLike` patch is resolved and tried against the starting state here, before any candidate exists.
   const exploring = options.explore
-    ? await inStartingState(options.repoRoot, dirtyFiles, baseSha, (pristine) =>
-        openExplore(pristine, options.moreLike),
-      )
+    ? await inStartingState(repoRoot, dirtyFiles, baseSha, (pristine) => openExplore(pristine, options.moreLike))
     : undefined;
   const created: Array<string | undefined> = new Array(approaches.length).fill(undefined);
   const unsettled = new Map<string, string>();
@@ -661,8 +641,8 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
   const executeOne = async (approach: string, index: number): Promise<CandidateRunResult> => {
     let worktree = "";
     try {
-      if (created[index]) await removeDetachedWorktree(options.repoRoot, created[index]!);
-      worktree = await createDetachedWorktree(options.repoRoot, index, dirtyFiles);
+      if (created[index]) await removeDetachedWorktree(repoRoot, created[index]!);
+      worktree = await createDetachedWorktree(repoRoot, index, dirtyFiles);
       created[index] = worktree;
       await exploring?.seed(worktree);
       const run = await options.runCandidate({ index, approach, worktree, signal: options.signal });
@@ -675,7 +655,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       // Paths the caller protected go back to the starting state before the diff is taken or anything is verified,
       // so an edit to the measurement is neither verified against, scored with, nor applied.
       const protectedChanged = guarded ? await restoreProtectedPaths(worktree, guarded) : [];
-      const { diff, changedFiles, leftOut } = await collectWorktreeChanges(worktree, baseSha, dirtyFiles);
+      const { diff, changedFiles, leftOut } = await collectWorktreeChanges(worktree, baseSha, dirtyFiles, notCopied);
       // Taken at the same moment as the diff: what verification writes afterwards is in neither.
       const patchProblem = await exploring?.capture(index, worktree, changedFiles);
       const verify = options.verifyCommand
@@ -749,7 +729,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         return run.value === null ? { value: null, error: run.error } : { value: run.value };
       };
       // The baseline is a fresh worktree of the same commit and uncommitted files the candidates started from.
-      const baselineWorktree = await createDetachedWorktree(options.repoRoot, "baseline", dirtyFiles, baseSha).catch(
+      const baselineWorktree = await createDetachedWorktree(repoRoot, "baseline", dirtyFiles, baseSha).catch(
         () => undefined,
       );
       if (baselineWorktree) created.push(baselineWorktree);
@@ -829,15 +809,23 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
     let applied = false;
     const autoAllowed = options.autoApplyAllowed !== false;
     if (winnerIndex !== null && options.applyWinner !== false && !inconclusive) {
-      if (autoAllowed) {
+      const stopped = options.signal?.aborted;
+      if (autoAllowed && !stopped) {
         const winner = settled[winnerIndex];
-        if (winner && winner.worktree) {
-          applied = await applyWorktreeChanges(options.repoRoot, winner.worktree, winner.changedFiles);
+        try {
+          applied = await applyWorktreeChanges(repoRoot, winner.worktree, winner.changedFiles);
+        } catch (error) {
+          // The worktree is removed, so the patch is what stays of the winner, unless that disk is full too.
+          needsDecision = true;
+          preserved ??= await preserveCompletedCandidates(settled).catch(() => undefined);
+          rationale += ` ${(error as Error).message}`;
         }
       } else {
         needsDecision = true;
         preserved ??= await preserveCompletedCandidates(settled);
-        rationale += " Auto is off: preserved winning patch; ask the operator before applying.";
+        rationale += stopped
+          ? " The tournament was stopped, so nothing was applied. The patches are preserved."
+          : " Auto is off: preserved winning patch; ask the operator before applying.";
       }
     } else if (inconclusive && !preserved) {
       preserved = await preserveCompletedCandidates(settled);
@@ -859,7 +847,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
     await Promise.all(
       created
         .filter((wt): wt is string => wt !== undefined && !unsettled.has(wt))
-        .map((wt) => removeDetachedWorktree(options.repoRoot, wt)),
+        .map((wt) => removeDetachedWorktree(repoRoot, wt)),
     );
     await exploring?.close();
   }

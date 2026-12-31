@@ -4,13 +4,26 @@
  *
  * What Daddy has to write down while such a window is open goes into one folder in the temp folder: the reports and
  * running conversations of sub-agents, the activity list, and the picture of the project a review compares with. The
- * window deletes that folder when it closes. After a crash or a kill the next start of Pi deletes it. Sub-agents find
- * it through `PI_DADDY_PRIVATE_DIR`: they write into it and never delete it.
+ * window deletes that folder when it closes. After a crash or a kill the next start of Pi deletes it, or in another
+ * container the first one a day later. Sub-agents find it through `PI_DADDY_PRIVATE_DIR`: they write into it and never
+ * delete it.
  *
  * This is the only module that knows about private windows. The others ask it where to write.
  */
 import { execFileSync } from "node:child_process";
-import { closeSync, constants, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import { basename, delimiter, join } from "node:path";
@@ -23,8 +36,13 @@ import {
   ENV_RETAIN_NATIVE_SESSIONS,
 } from "./env-names.ts";
 
-/** Named after its window: the process id and when that window started, because ids are given away again. */
-const NAME = /^pi-daddy-private-(\d+)-([0-9a-f]+)-\w+$/;
+/**
+ * Named after its window: the process id, when that window started, because ids are given away again, and on Linux
+ * where it runs, because a container or a sandbox has ids of its own.
+ */
+const NAME = /^pi-daddy-private-(\d+)-([0-9a-f]+)(?:-(\d+))?-\w+$/;
+/** How long the folder of a window that cannot be asked stays after its last use. */
+const DAY = 24 * 60 * 60 * 1000;
 const PICTURE = "objects";
 const HELD = "window";
 /** Extra copies a person can ask Daddy for. A private window has none. */
@@ -44,6 +62,8 @@ export function privateFolder(env: NodeJS.ProcessEnv = process.env): string | un
     try {
       // Whatever cleans the temp folder may have taken it away since: then nothing could be written until the close.
       mkdirSync(join(folder, PICTURE), { recursive: true, mode: 0o700 });
+      // For another container that shares the temp folder: this window is still in use.
+      utimesSync(folder, new Date(), new Date());
     } catch {
       // Then whoever wants to write there says why it cannot.
     }
@@ -131,7 +151,9 @@ const isSubAgent = (): boolean => !!process.env[ENV_CHILD_EXECUTION];
 
 function makeFolder(): { folder: string; hold?: number } {
   const temp = realpathSync.native(tmpdir());
-  const folder = mkdtempSync(join(temp, `pi-daddy-private-${process.pid}-${startOf(process.pid)}-`));
+  const place = placeOfIds();
+  const name = `pi-daddy-private-${process.pid}-${startOf(process.pid)}-${place ? `${place}-` : ""}`;
+  const folder = mkdtempSync(join(temp, name));
   mkdirSync(join(folder, PICTURE));
   if (process.platform !== "win32") return { folder };
   // Opened for this process alone (libuv's UV_FS_O_EXLOCK). Windows closes it however the window ends, so a later
@@ -157,8 +179,12 @@ async function isMine(folder: string): Promise<boolean> {
   return !process.getuid || owner === process.getuid();
 }
 
-/** Whether the window that made this folder still runs. */
+/** Whether the window that made this folder still runs, or may still run where this Pi cannot see it. */
 function windowRuns(folder: string): boolean {
+  const [, , start = "", place] = NAME.exec(basename(folder)) ?? [];
+  // A window in another container cannot be asked, but it ended when the computer was started again.
+  if (place && place !== placeOfIds() && start.slice(0, 12) === startOf(process.pid).slice(0, 12))
+    return Date.now() - (statSync(folder, { throwIfNoEntry: false })?.mtimeMs ?? 0) < DAY;
   if (process.platform === "win32")
     try {
       closeSync(openSync(join(folder, HELD), "r"));
@@ -166,7 +192,6 @@ function windowRuns(folder: string): boolean {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
     }
-  const start = NAME.exec(basename(folder))?.[2];
   const now = startOf(windowOf(folder));
   // Outside Linux the start is calculated and moves a little when the clock is set.
   return isAlive(windowOf(folder)) && (start === now || Math.abs(Number(start) - Number(now)) <= 300);
@@ -178,6 +203,15 @@ function isAlive(pid: number): boolean {
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** The number of the process ids that this Pi sees. Every container and sandbox of a Linux computer has another one. */
+function placeOfIds(): string | undefined {
+  try {
+    return /\d+/.exec(readlinkSync("/proc/self/ns/pid"))?.[0];
+  } catch {
+    return undefined;
   }
 }
 

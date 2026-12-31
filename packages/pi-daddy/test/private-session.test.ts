@@ -7,7 +7,18 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, relative, sep } from "node:path";
 import { createInterface, type Interface } from "node:readline";
@@ -174,6 +185,36 @@ test(
     await clearLeftFolders();
     assert.equal(existsSync(left), false);
     assert.ok(existsSync(own), "the window that has the id now keeps its own");
+  },
+);
+
+// Breaks if a start judges the window of another container or sandbox by a process id that means nothing here: with a
+// shared temp folder, the folder of a window that is still open would go. Or if such a folder stays for ever.
+test(
+  "the folder of a window in another container stays for a day after its last use",
+  { skip: process.platform === "linux" ? false : "Only Linux gives a part of its programs process ids of their own" },
+  async (t) => {
+    const temp = await tempDir("private-container-");
+    useTemp(t, temp);
+    const days = (count: number) => new Date(Date.now() - count * 24 * 3600_000);
+    const left = (name: string, age: number) => {
+      const folder = join(temp, name);
+      mkdirSync(join(folder, "objects"), { recursive: true });
+      utimesSync(folder, days(age), days(age));
+      return folder;
+    };
+    const own = beAPrivateWindow(t);
+    const [, start, place] = /-private-\d+-([0-9a-f]+)-(\d+)-\w+$/.exec(own)!;
+    assert.equal(readlinkSync("/proc/self/ns/pid"), `pid:[${place}]`, "the name says where this window runs");
+    const inUse = left(`pi-daddy-private-999999999-${start}-1-abcdef`, 0.9);
+    const forgotten = left(`pi-daddy-private-999999999-${start}-1-ghijkl`, 1.1);
+    const beforeRestart = left("pi-daddy-private-999999999-0-1-mnopqr", 0);
+    await clearLeftFolders();
+    assert.deepEqual([existsSync(inUse), existsSync(forgotten), existsSync(own)], [true, false, true]);
+    assert.equal(existsSync(beforeRestart), false, "no window outlives a restart of the computer");
+    utimesSync(own, days(3), days(3));
+    privateFolder();
+    assert.ok(statSync(own).mtime > days(0.1), "a window that works says so");
   },
 );
 

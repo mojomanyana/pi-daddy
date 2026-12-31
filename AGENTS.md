@@ -266,7 +266,8 @@ Director. Before, the first `delegate` call took all free places and the next on
 - **Where no task can be looked up** (Bookie is loaded, but the folder is the home folder, Auto is off or there is no
   window: `beginsNoTask` in `extensions/project-memory-owner.ts`, `withoutTask` in `extensions/task-dispatch-controller.ts`)
   the main window works on, and a sub-agent that may change files is refused: nothing would count it, keep a second
-  writer away or stop it on a cancel.
+  writer away or stop it on a cancel. Since 2026-12-31 `delegate_tournament` asks the same admission when it starts, so a
+  paused or cancelled task holds it too. It is not admitted as an attempt: Cancel does not stop one that runs.
 - **Auto that the user switched off stays off** after `/resume`, `/fork` and `/clone`. A conversation from `/new` starts
   with the launch default.
 
@@ -350,7 +351,9 @@ the dashboard then no longer opens whole messages.
 - **Only the window that made the folder deletes it.** The next start deletes a folder whose window is gone. The process
   id alone does not tell that, because it may belong to another program by then: in a container Pi may get the same one
   at every start. So the name also holds the start of the computer and, on Linux, that of the process; on Windows the
-  window holds a file open in the folder.
+  window holds a file open in the folder. Since 2026-12-31 the name also says on Linux which process ids are meant:
+  with a shared temp folder, a Pi in another container took an open window for a dead one and deleted its folder. Such
+  a folder now stays for a day after its last use.
 - **Nothing that older versions left is deleted without a yes** (`src/governance/old-copies.ts`,
   `extensions/old-copies.ts`). One question for each profile, and one for each project that still has texts from before
   0.65. A deletion takes exactly the files that were counted. By age (30 days) go only reports whose job was admitted
