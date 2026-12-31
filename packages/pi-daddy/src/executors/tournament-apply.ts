@@ -4,8 +4,8 @@
  * that cannot be read leaves the folder as it was.
  */
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, rename, rm, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { cp, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** Throws when something was not written, and says what was. */
 export async function applyWorktreeChanges(
@@ -17,6 +17,10 @@ export async function applyWorktreeChanges(
   const root = resolve(repoRoot);
   const planned: Array<{ rel: string; dst: string; copy?: string }> = [];
   const written: string[] = [];
+  const seen = new Set<string>();
+  const twins = new Set(
+    changedFiles.map((rel) => rel.toLowerCase()).filter((name) => seen.size === seen.add(name).size),
+  );
   try {
     for (const rel of changedFiles) {
       const src = resolve(worktree, rel);
@@ -25,6 +29,8 @@ export async function applyWorktreeChanges(
       const info = await stat(src).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
       });
+      // After `git mv page.txt Page.txt` Windows finds the new file under its old name too.
+      if (info && twins.has(rel.toLowerCase()) && !(await readdir(dirname(src))).includes(basename(rel))) continue;
       // Only a file that is not there any more was deleted by the candidate.
       if (!info) planned.push({ rel, dst });
       if (!info?.isFile()) continue;

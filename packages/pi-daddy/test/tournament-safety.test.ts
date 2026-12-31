@@ -120,6 +120,27 @@ test("a file that the winner renamed is not left behind under its old name", asy
   }
 });
 
+test("a file whose name the winner changed only in upper and lower case has its new name", async () => {
+  // Breaks when: Windows finds the renamed file under its old name too, and it is written a second time under that one.
+  const repo = await makeRepo({ "page.txt": "one\ntwo\nthree\n", "other.txt": "plain\n" });
+  const outcome = await runWorktreeTournament({
+    repoRoot: repo,
+    task: "x",
+    approaches: ["a"],
+    runCandidate: async ({ worktree }) => {
+      gitIn(worktree, "mv", "page.txt", "Page.txt");
+      await writeFile(join(worktree, "Page.txt"), "one\ntwo\nfour\n");
+      return { ok: true, summary: "" };
+    },
+  });
+  assert.equal(outcome.applied, true, outcome.candidates[0]!.error);
+  assert.deepEqual(
+    (await readdir(repo)).filter((name) => /page/i.test(name)),
+    ["Page.txt"],
+  );
+  assert.equal(await readFile(join(repo, "Page.txt"), "utf8"), "one\ntwo\nfour\n");
+});
+
 test("the person's own file that no candidate saw is never replaced by one of the same name", async () => {
   // Breaks when: a candidate's new file counts as its work although the person has a file of that name, which was too
   // large to copy. Git has no copy of it. The same goes when the candidate commits its own.
