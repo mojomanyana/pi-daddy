@@ -189,8 +189,9 @@ const ASKS = starts([
     `ask (?:${AN_AGENT} )?for|${WE}(?:needs?|want|like|love|appreciate|expect|insist on|use)|` +
     "(?:ich|wir) (?:will|wollen|möchten?|brauchen?)|" +
     `(?:(?:start|(?:double[- ])?check|end|conclude|close|wrap up|follow up|${DELIVER}) ${WORDS})?(?:with|mit)) ${A_REVIEW}`,
-  // "schedule a review at the end"; not "schedule a review for each contract", "schedule a review after 30 days"
-  `schedule ${A_REVIEW}(?=$| (?:at the end|afterwards|too|please|now)\\b| ${WORK_MOMENT}| (?:of|for) ${THE_WORK}| (?:by|from) ${AN_AGENT})`,
+  // "schedule a review with a sub-agent"; not "for each contract", "after 30 days", "every year", "with the customer"
+  `schedule ${A_REVIEW}(?! (?:for|of) (?:an?|each|every)\\b)` +
+    "(?!.* (?:every|each|yearly|monthly|weekly|daily|\\w+ (?:day|week|month|year)s?|(?:the |an? )?(?:customer|client|user|trial|contract)s?)\\b)",
   // "implement the export with a final review at the end"; not "fix the card with a review that has no author"
   `${WORK}(?:with|including) ${A_REVIEW}(?=$| (?:at the end|before|after|when|once|afterwards)\\b| (?:by|from) ${AN_AGENT}| of ${THE_WORK})`,
   // "a code review please", "just a quick review of the diff", "a review is required before we merge"
@@ -285,13 +286,15 @@ const REFUSES = starts([
     "(?:I|we)(?:['’]ll| will) (?:have|get) (?:\\S+ ){1,4}?reviewed\\b|(?:ich|wir) (?:mache|übernehme)n? das review\\b",
 ]);
 const ONE = `(?:(?:an?|the|any|more|another|further|code|final) )*${REVIEWS}`;
-/** Other everyday ways to turn one down, where nothing else stands in the clause. */
+/** "export all fields but omit reviews" is about a product. */
+const NOT_MANY = "(?!(?:the )?review(?:er)?s\\b)";
+/** Other everyday ways to turn one down. They count only where no other clause speaks of a review: see reviewWish. */
 const REFUSES_TOO = new RegExp(
   "^(?:" +
     [
       // "you may skip the review", "I'd rather not have a review", "leave the review out"
-      `(?:I(?:['’]d| would) (?:rather|like to|prefer to) |(?:(?:you|we) )?(?:may|can) |feel free to )?(?:skip|omit|drop|leave out|not have) ${ONE}`,
-      `leave ${ONE} out`,
+      `(?:I(?:['’]d| would) (?:rather|like to|prefer to) |(?:(?:you|we) )?(?:may|can) |feel free to )?(?:(?:skip|not have) |(?:omit|drop|leave out) ${NOT_MANY})${ONE}`,
+      `leave ${NOT_MANY}${ONE} out`,
       `(?:I said )?no ${ONE}(?: is (?:needed|necessary|required|wanted))?`,
       `(?:do not|don['’]?t) review(?: (?:it|this|that))?`,
       `I (?:do not|don['’]?t) think (?:${ONE} is|(?:this|it|that|we) needs? ${ONE})(?: (?:needed|necessary|required))?`,
@@ -301,6 +304,8 @@ const REFUSES_TOO = new RegExp(
     ")(?: (?:pl[sz]|thx|thanks|thank you|please))?$",
   "i",
 );
+/** "do one anyway", "my boss wants one", after a clause with the word. */
+const ONE_MORE = /\b(?:do|run|get|start|have|wants?|needs?) one\b/i;
 /** Only "a review", "final review" or "review": an item of a list. */
 const BARE = new RegExp(`^${KINDS}(?:\\w+-)?review$`, "i");
 /** The clause before it, when the list is one of things to do. */
@@ -350,7 +355,7 @@ function clauseWish(
     turned,
     contract,
   }: Record<"before" | "together" | "next", string> & Record<"turned" | "contract", boolean>,
-): "asked" | "refused" | undefined {
+): "asked" | "refused" | "doubted" | undefined {
   const lead = LEAD.exec(raw)?.[0] ?? "";
   const clause = raw.slice(lead.length);
   if (/^n?or\b|^oder\b/i.test(raw) && turned) {
@@ -364,7 +369,7 @@ function clauseWish(
   if (/^and\b/i.test(raw) && I_WILL.test(together) && /^review\b/i.test(clause)) return "refused";
   if (REFUSES.test(clause))
     return EXPLAINED.some(([said, why]) => said.test(clause) && why.test(next)) ? undefined : "refused";
-  if (REFUSES_TOO.test(clause)) return "refused";
+  if (REFUSES_TOO.test(clause)) return "doubted";
   // "no tests and review needed"
   if (
     /^and review (?:needed|necessary|required)$/i.test(raw) &&
@@ -395,12 +400,15 @@ const REVIEWED_BY = new RegExp(`^(?:\\w+ and )?reviewed by ${AN_AGENT}`, "i");
  * reviewed", "it must be reviewed", "never merge without a review") asks for it; one that starts by turning it down ("no
  * review needed", "I'll review it myself") refuses it. Every other use of the word ("add a reviewer field", "products
  * without reviews"), and whatever is not clear, only mentions it: the model may start one review, none is demanded. When
- * a request says both, it asks. A review command always asks.
+ * a request says both, it asks. "I don't think it needs a review, but do one anyway" only mentions it, too. A review
+ * command always asks.
  */
 export function reviewWish(text: string): ReviewWish {
   if (!REVIEW_WORD.test(text)) return "none";
   if (/(?:^|\s)\/(?:skill:review|principal-review-branch)/i.test(text)) return "asked";
   let refused = false;
+  let doubted = false;
+  let spoken = false;
   let contract = false;
   let before = "";
   const plain = text.replace(/\bincl\./gi, "including").replace(/\b(skip|without|no):/gi, "$1");
@@ -417,6 +425,8 @@ export function reviewWish(text: string): ReviewWish {
       const wish = clauseWish(raw, { before, together, next: clauses[index + 1] ?? "", turned, contract });
       if (wish === "asked") return "asked";
       refused ||= wish === "refused";
+      doubted ||= wish === "doubted";
+      spoken ||= !wish && (REVIEW_WORD.test(raw) || (REVIEW_WORD.test(before) && ONE_MORE.test(raw)));
       contract ||= /^\W*done when\b/i.test(raw);
       turned = TURNS_DOWN.test(raw) || (turned && !/^(?:but|then|so|aber|dann)\b/i.test(raw));
       before = raw;
@@ -424,7 +434,7 @@ export function reviewWish(text: string): ReviewWish {
       if (!together || /\s/.test(raw)) together = raw;
     }
   }
-  return refused ? "refused" : "mentioned";
+  return refused || (doubted && !spoken) ? "refused" : "mentioned";
 }
 /** Whether the user's own request asks for a review of the work, so that the delivery is held until one ran. */
 export const asksForReview = (text: string): boolean => reviewWish(text) === "asked";

@@ -483,6 +483,11 @@ const SENTENCES: Record<ReviewWish, string> = {
     Do not merge or deploy until it has been reviewed.
     Don't push, commit or release before a review.
     Don't review it yourself, let a reviewer do it.
+    Fix the lock and schedule a review with a sub-agent.
+    Fix the lock and schedule a review as soon as the tests pass.
+    Fix the lock and schedule a review of src/lock.ts at the end.
+    Fix the bug. Schedule a review of these changes.
+    Please schedule a review of my branch.
   `,
   // The user does not want one, or does it: no review at all, in any mode.
   refused: `
@@ -1497,6 +1502,15 @@ const SENTENCES: Record<ReviewWish, string> = {
     Send it to a reviewer when the applicant is ready.
     There is no rating or review yet, show a placeholder.
     Users without a rating or review see a hint.
+    Schedule a review of the contract every year.
+    Schedule a review with the customer when the trial ends.
+    Export all product fields but omit reviews.
+    In the CSV export, leave the reviews out.
+    The scheduler must be reviewed. For the docs, no review is needed.
+    I don't think it needs a review, but do one anyway.
+    I don't think a review is needed, but my boss wants one.
+    If it is one line, you may skip the review. Otherwise have it reviewed.
+    If it is one line, no review is needed; anything bigger needs a review.
   `,
   none: `
     Fix the pagination bug
