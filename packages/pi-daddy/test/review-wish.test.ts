@@ -3,7 +3,8 @@
  * start a review of its own (every answer but "refused"; review-budget.ts) and whether the delivered change is held until
  * one ran ("asked"; extensions/work-mode.ts).
  *
- * A clause asks for one or refuses one; every other use of the word only mentions it (2026-12-29).
+ * A clause asks for one or refuses one; every other use of the word only mentions it (2026-12-29), and so does what is
+ * not clear: no paid review is forced by it, and none is forbidden (2026-12-31).
  *
  * One sentence a line, \\n for a line break. A new pattern needs a sentence here that fails without it.
  */
@@ -167,6 +168,235 @@ const SENTENCES: Record<ReviewWish, string> = {
     Implement the export and don't forget the review step
     There were no reviews on my last two PRs, so review this one properly.
     Skip the unit tests for now, but do review the diff before you stop.
+    Build the limiter. It must be reviewed by an independent agent.
+    The change must be reviewed before you finish
+    The change should be reviewed
+    The code has to be reviewed
+    The code needs to be reviewed
+    The result should be reviewed by another model
+    everything must be reviewed before you finish
+    Add the endpoint. Must be reviewed.
+    This has to be reviewed by a second agent
+    Your work should be reviewed at the end
+    All changes need to be reviewed by a sub-agent
+    Make sure the change gets reviewed
+    Make sure it gets reviewed
+    Make sure a reviewer looks at it
+    Ensure the code is reviewed before you stop
+    Implement the export; a review is required
+    a review is required before we merge
+    Add the endpoint. Review required.
+    A final review is needed
+    A review by a second agent is needed
+    Launch a reviewer when done
+    Call the reviewer
+    Trigger a review
+    Trigger an independent review when you are finished
+    Delegate a review to a sub-agent
+    Delegate the final review to another agent
+    End with a review.
+    Conclude with an independent review
+    Wrap up with a review
+    Follow up with a code review
+    Kick off a review once the tests pass
+    Bring in a reviewer
+    Build the limiter with tests and a review
+    Build the limiter with tests and a final review
+    Build the limiter with unit tests, docs and a review
+    Build the limiter, including a review
+    Implement the parser including a code review
+    Build the limiter incl. code review
+    Have a sub-agent review the change
+    Ask a sub-agent to review the change.
+    Ask a subagent for a review
+    Use a sub-agent to review it
+    Use a subagent for the review
+    Start a sub-agent that reviews your work
+    Spawn two reviewers
+    Let two reviewers check the change
+    Have two agents review the diff
+    Get three independent reviews
+    We need two reviewers on this
+    Use the review skill at the end
+    Run review-security on it
+    Run the review agent
+    Refactor the parser, reviewed by a sub-agent
+    Fix the bug.\\n1. Write tests\\n2. Independent review\\n
+    Also: independent review of the change
+    Fix the bug + review
+    Steps: implement, test, review
+    I expect a review at the end
+    Don't call it done without a review
+    It is not done until it is reviewed
+    You're not done until a review has passed
+    Once done, ask for a review
+    After implementing, run a review
+    A second agent should review it
+    Another model should review the change
+    Someone else should review this
+    You should get this reviewed
+    You must have this reviewed
+    I'd appreciate a review
+    I'd love a second opinion on this
+    A review would be great
+    A review at the end, please
+    Could we get a review on this?
+    Can you get it reviewed?
+    Would you please have this reviewed?
+    Don't forget to have it reviewed
+    Don't forget about the review
+    No need for tests, but do a review
+    I don't need docs, I need a review
+    Lass es reviewen
+    Lass die Änderung von einem zweiten Agenten reviewen
+    Bitte mit Review
+    Bitte reviewe den Code
+    Mach am Ende ein Review
+    Danach bitte ein Review
+    Ich möchte ein Review
+    Ein Review am Ende bitte
+    Es muss reviewt werden
+    Vergiss das Review nicht
+    Baue den Export mit Tests und Review
+    Nicht ohne Review committen
+    When everything works, have somebody independent review it.
+    Add retries to the client. I want a reviewer to check it.
+    Fix the race in the queue and ask for a code review before you tell me it's done.
+    Please implement dark mode, test it, and run a reviewer over it.
+    Implement the importer; once the tests are green, start an independent review.
+    Finish the migration, and don't hand it over before someone reviewed it.
+    Do the refactoring and let a fresh agent review the result.
+    Write the script, then have it checked by a reviewer.
+    This is risky code, so a review is a must.
+    Please get a second opinion before you commit.
+    Change the timeout to 30 s and get the change reviewed.
+    Make the change, then do a review pass.
+    Fix the tests. Afterwards a code review, please.
+    Let the review agent check your diff.
+    Before finishing, have the security reviewer go through the changes.
+    At the end I want a review by another model.
+    Every change has to be reviewed.
+    Please review your own changes at the end.
+    Implement it carefully and review your work.
+    Get someone to review the patch.
+    After you finish, send it to a reviewer.
+    Bau den Filter ein und lass ihn danach reviewen.
+    Add tests and request review.
+    Do the upgrade with review.
+    Check the result with a reviewer.
+    Please make sure that an independent reviewer approves the change.
+    Final step: review.
+    Do not report success until the review has passed.
+    Refactor the store. I'd like someone else to review it when you are finished.
+    Port the CLI to TypeScript and make sure to run a review before you hand it back to me.
+    Fix the memory leak. Have an independent agent review the fix and address what it finds.
+    Can you add caching to the client and then have it reviewed?
+    Add input validation. Then ask for a review and fix the findings.
+    Do the change in small steps and get each step reviewed.
+    Finish by having a reviewer look at the diff.
+    Implement SSO. Security matters, so do a security review at the end.
+    Update the parser; please also run a code review.
+    When done, launch the review agent.
+    Add a retry. A second pair of eyes would be good, so please get a review.
+    I want you to build it and have another agent review it.
+    Please implement the feature, write tests and let it be reviewed.
+    Make it work, make it clean, get it reviewed.
+    Rewrite the scheduler (and get a review).
+    Rewrite the scheduler - with a review at the end.
+    Once everything is green, request a code review.
+    Before you commit, let a subagent review the changes.
+    Fix #123. Needs a review before merge.
+    Fix the crash and have the fix reviewed by a different model.
+    Clean up the CSS, then request a review from another agent.
+    Do a self-review at the end.
+    Your changes must be reviewed by a second model before you report back.
+    The patch should get reviewed too.
+    I would like to have the result reviewed.
+    I'd want an independent review for this one.
+    We should have this reviewed.
+    Upgrade React to 19, then double check with a reviewer that nothing broke.
+    Spawn a review subagent at the end.
+    Use two reviewers for this change.
+    Let Opus review it when you're done.
+    Implement it test-first and close with an independent code review.
+    Please do not skip the final review.
+    Never deliver without an independent review.
+    pls get this reviewd by an agent and review the result
+    Review the diff before you finish.
+    Review my last three commits
+    Do the migration. Review everything carefully before you answer.
+    You must run a review when the work is finished.
+    It would be nice to get a review
+    Add the button and please review the result with a fresh reviewer.
+    And don't forget: a review at the end!
+    IMPORTANT: have the result reviewed
+    TODO:\\n- fix the date parser\\n- add a test\\n- code review by a second agent
+    1) implement 2) test 3) review
+    Implement, test and review the export.
+    Bitte lass das am Ende von einem anderen Agenten reviewen.
+    Implementiere den Export und mach dann ein Code-Review.
+    Fixe den Bug und reviewe danach deine Änderungen.
+    Write the parser and have it independently reviewed.
+    Bump the dependency, run the tests, get a review, commit.
+    Review and approve the change with a second agent before finishing.
+    Add logging everywhere it makes sense. A reviewer must check the result.
+    Please ensure that your work is reviewed.
+    I need the code reviewed by an agent that did not write it.
+    Fix the login. I need a review before I merge this.
+    Split the module and let an independent model review it afterwards.
+    Do it in one commit, then ask a reviewer to look at the commit.
+    Do a review round when you are through.
+    This one needs an independent review.
+    Everything you change must be reviewed.
+    Please do a proper code review of your work before you answer.
+    Run an independent review of the final diff.
+    Do not stop before the review is through.
+    Don't tell me it's finished without a review.
+    Make the tests pass and get the whole thing reviewed.
+    Create the endpoint and call a reviewer afterwards.
+    Have your solution reviewed.
+    Get a code review from a subagent, then fix what it found.
+    Take your time; a thorough review is mandatory.
+    Add the flag, and please have somebody review it.
+    Change the default to 20. Review needed.
+    And review it afterwards!
+    Kindly review the change once more.
+    Finally, review the complete diff.
+    Lass den Code am Schluss noch reviewen.
+    Bitte mach noch ein Review.
+    Ich brauche danach ein Review.
+    Ohne Review darfst du nicht committen.
+    Hi! The export button on /orders does nothing in Firefox. Find out why, fix it, add a regression test and have the fix reviewed before you report back. Thanks!
+    We shipped 2.3 yesterday and the cart total is wrong for coupons. Please fix src/cart.ts, don't touch the tax code, and get an independent review since this handles money.
+    Implement PLAN.md step by step. After each step run the tests. At the very end start a review and fix the blockers.
+    Goal: faster startup.\\nDone when:\\n- startup is below 200 ms\\n- all tests pass\\n- the change was reviewed by a second agent
+    Rewrite the retry logic. No new dependencies. No API changes. Review by another agent at the end.
+    the date picker is off by one day, fix + test + review
+    fix the flaky test in ci.yml, then review ur changes
+    Create a settings page with dark mode and language. Do not ask me questions. When it works, run a review.
+    Please add rate limiting to the reviews API and have your change reviewed.
+    Fix the review form. Then get a review of your change.
+    Remove the old review table, and make sure somebody else reviews the migration.
+    Get a review for the parser.
+    Make sure an agent reviews the change.
+    Run a review of all changed files.
+    Have the implementation reviewed.
+    Swap the date library and get someone to double-check it with a review.
+    Please finish this with a review from a different agent.
+    The migration is delicate. Get it reviewed before you run it.
+    After the change, have a reviewer read the diff.
+    Tidy up the types; afterwards review what you wrote.
+    I'd be happy if you could run a review at the end.
+    Implement the webhook, I want at least one independent review.
+    Please have at least two agents review the plan and the code.
+    Fix the tests, then have them reviewed.
+    Once finished, submit the change for review.
+    Do the work and request two reviews.
+    Close the task only after a review.
+    Add the header and let a second agent review your change.
+    A review by an independent agent is mandatory.
+    Please also review for security problems.
+    Do not finish until a reviewer has confirmed the fix.
   `,
   // The user does not want one, or does it: no review at all, in any mode.
   refused: `
@@ -231,6 +461,175 @@ const SENTENCES: Record<ReviewWish, string> = {
     Don't bother with a further review
     You need not review it
     A review is not required
+    Fix the login bug. Don't run a review.
+    Do not launch a review.
+    Don't launch a reviewer
+    You must not start a review.
+    Under no circumstances run a review.
+    Avoid reviews.
+    Please avoid starting a review
+    Don't waste time on a review
+    Don't use review agents
+    Don't call the reviewer agent
+    Don't spawn a reviewer
+    Don't spawn reviewers
+    Don't get a review
+    Do not perform a code review
+    Do not request a review
+    Do not trigger the review
+    no second opinion
+    Fix the parser but do not have it reviewed
+    Fix the parser but don't get it reviewed
+    Don't have another agent review it
+    Do not let another agent review it
+    Don't ask for a second opinion
+    Do not delegate a review
+    Please don't bother reviewing
+    Stop reviewing my code
+    skip reviewing
+    There's no need for a review
+    I don't want you to review this
+    It isn't necessary to review it
+    Not worth a review
+    This is too small for a review
+    Do this without asking for a review
+    Just fix it, without having it reviewed
+    I'll do the code review
+    I'll take care of the review
+    I'll have a look and review it later
+    No reviewing
+    turn off the review
+    Don't run the final review
+    Do not run the sign-off review
+    don't run any more reviews
+    I want no review
+    I'd prefer no review
+    Please do this with no review
+    this must not be reviewed
+    The change does not need to be reviewed
+    Do not review anything
+    You don't have to have it reviewed
+    Don't start sub-agents or reviews
+    Don't use sub-agents for review
+    No tests or review needed
+    No tests, no docs, no review
+    Do not end with a review
+    don't finish with a review
+    I don't need a review for this
+    I don't think we need a review
+    A review is overkill here
+    A review is unnecessary
+    The review can be skipped
+    Skip all reviews
+    Do it without a reviewer
+    Finish without a review
+    No one has to review this
+    Don't let anyone review it
+    Then I can review the diff myself
+    Mach kein Review
+    Bitte kein Review
+    keine Reviews
+    Ich brauche kein Review
+    Das Review mache ich selbst
+    Ich reviewe es selbst
+    Nicht reviewen
+    Review ist nicht nötig
+    Quick fix only, please no review.
+    Just do it, a review isn't worth it.
+    We can skip the review for this one.
+    You don't need a reviewer for this.
+    This is only a typo, so don't get it reviewed.
+    Please change the color. No tests and no review necessary.
+    I'm going to review it later anyway.
+    I'll review everything at the end.
+    Save tokens: do not run reviewers.
+    Don't waste tokens on a review.
+    Do the rename without any review or tests.
+    Please do not ask another agent to review this.
+    No independent reviewer please.
+    There's no review needed here.
+    Reviewing it is my job.
+    The review isn't necessary this time.
+    Bitte ohne Review.
+    Mach das ohne Review fertig.
+    Commit directly, no code review.
+    Stop after the fix. No review!
+    Don't do any kind of review.
+    Tiny change: rename the variable, skip any review.
+    Change the port to 8080. You can leave out the review.
+    Just make the edit. I don't want a reviewer or anything like that.
+    Please don't launch any review agents for this.
+    No review, no tests, just the patch.
+    This time without a review please.
+    Do not run a review unless I ask for one.
+    Please never start a review by yourself.
+    There is no need to run a review here.
+    I have no time for a review, just fix it.
+    Fix the typo. Reviews are a waste of time here.
+    I will have a look at it myself, no review required.
+    Let me do the review.
+    I'd rather do the review myself.
+    We'll do the review ourselves.
+    Do it fast and do not wait for a review.
+    Bump the version only. Not necessary to review.
+    Don't review, just do it.
+    Don't review this change.
+    Do not have this reviewed by another agent.
+    You are not supposed to start a review.
+    Please work without reviewers this time.
+    Don't ask anyone for a review.
+    Please skip the code review today.
+    Fix the bug but don't do the final review.
+    Kein Code-Review bitte.
+    Ich will kein Review.
+    Bitte nicht reviewen lassen.
+    Review nicht notwendig.
+    Mach es einfach, ein Review ist unnötig.
+    Fix it. Don't review it, don't test it.
+    No reviews, thanks.
+    No extra review.
+    Please, no more reviews.
+    I don't want to pay for a review.
+    Leave out any review.
+    Do not call a reviewer for this.
+    Without any reviews, please.
+    It's urgent, no time for reviews.
+    I'll do the reviewing.
+    I'll get it reviewed myself.
+    You need not have it reviewed.
+    Don't bother having it reviewed.
+    Don't start another review.
+    You don't need to do a review.
+    The reviewer is not needed.
+    No need for the reviewer.
+    We don't need reviewers here.
+    Skip the tests and the review.
+    Do not spend money on reviews.
+    Do not review the code.
+    Please make the change without starting a review.
+    Bitte nicht reviewen.
+    Heute kein Review.
+    Mach das ohne Reviewer.
+    Ich mache das Review selbst.
+    Hi! The button label has a typo, "Sumbit". Please fix it. It's trivial, so no tests and no review.
+    Rename getReview to fetchReview in the whole project. I'll review the diff myself afterwards.
+    Update the copyright year in all files. Don't start any reviewer, it only costs money.
+    Add a reviewer field to the form. No code review needed.
+    Quick experiment, will be thrown away: build a snake game, no review, no tests.
+    Do not start a review for this change.
+    There is no reason to review this.
+    Fix the color. A review is really not needed.
+    Please don't spend any time on reviewing this.
+    No need to get this reviewed.
+    Don't trigger any reviews for this small thing.
+    I'll review everything tomorrow.
+    Forget about the review.
+    You can drop the review this time.
+    Skip the final review, I'm in a hurry.
+    Do this without a second opinion.
+    Reviews aren't necessary here.
+    No code review, no commit, just show me the change.
+    Don't make a big deal out of it, no review.
   `,
   // The word names something of the product, a file or an earlier review: one is allowed, none is demanded.
   mentioned: `
@@ -343,6 +742,304 @@ const SENTENCES: Record<ReviewWish, string> = {
     Make sure users can leave a review
     It should review pull requests and post comments
     Give customers the option to leave a review
+    Add a review page to the shop
+    Reviews should be sorted by date
+    Make the reviewer field optional
+    Start the review page with a heading
+    Do the reviews table migration
+    Get reviews from the API
+    Give reviews a rating
+    Have reviews load lazily
+    Run the reviews seed script
+    Request reviews from customers by mail
+    Make review cards clickable
+    Use a reviewer role in the permissions
+    Do not show reviews without text
+    Start review timer after 3 seconds
+    Need review stars to be yellow
+    Orders above 100 EUR must be reviewed by a manager
+    Each invoice should be reviewed before it is paid
+    Time entries have to be reviewed by the team lead
+    When a customer places an order, it must be reviewed by a manager
+    A review is required before a seller can publish
+    Trigger a review when an order is over 100 EUR
+    Start a review when a ticket is closed
+    When a ticket is closed, request a review
+    Send an email when a review is posted
+    Call the review API once a day
+    Launch the review page in a new tab
+    Use the review table for this
+    Run the review job every night
+    Don't show the review form to guests
+    Do not delete the reviews table
+    Don't break the review page
+    Never delete a review
+    Do not send review emails to guests
+    Don't allow two reviews per customer
+    Don't start the review timer before the page is loaded
+    Do not request reviews from customers twice
+    Avoid loading all reviews at once
+    Stop sending review reminders
+    No review should be shown without a rating
+    No review is saved when the form is empty
+    There are no reviews in the list
+    Skip reviews without text in the export
+    Skip reviews in the export
+    Show the average with no reviews
+    Each product has a name, a price and a review
+    Seed the database with a user, a product and a review
+    Add the columns name, rating and review
+    Add columns for rating and review
+    Add these fields:\\n- name\\n- rating\\n- review
+    Review date and author are missing on mobile
+    A reviewer can reject a request
+    A reviewer should see all open requests
+    Two reviewers must approve each order
+    Let the user review the changes before they are saved
+    Allow users to request a review
+    Assign two reviewers to every ticket
+    Anna reviews it on Monday
+    The last review found no problems
+    The code is already reviewed
+    It has been reviewed already, just merge
+    Is a review needed?
+    Do we need a review here?
+    Should it be reviewed?
+    What does the review agent do?
+    How do I start a review?
+    Explain how the review works
+    Rename the button to 'Start review'
+    Change the text 'No review needed' to 'Approved'
+    Add a setting "skip the review"
+    Add two buttons: 'Approve' and 'Request a review'
+    Read the review in notes/review.md and fix the findings
+    The design was reviewed and approved
+    Sort by review date
+    Zeige die Reviews unter dem Preis
+    Kunden sollen ein Review schreiben können
+    Das Review-Formular lädt nicht
+    Customers should only see approved reviews.
+    Fix the bug where a review is saved twice.
+    Add a test that a review without text is rejected.
+    The star rating must be visible in every review.
+    When a review is deleted, update the average.
+    Add a "Write a review" link below the product.
+    Show how many reviews a product has.
+    The list of reviewers is empty, please fix it.
+    Let admins delete a review.
+    The code review tool shows the wrong branch.
+    Notify the reviewers by email when a document changes.
+    Reviews must be at least 20 characters long.
+    A review should have a title and a text.
+    Users can only write one review per product.
+    Create a migration that adds a review table.
+    After a purchase, ask the customer for a review.
+    Implement the feedback I got in the review.
+    The review bot complained about the naming, fix that.
+    Export all reviews to CSV.
+    Don't include reviews in the export.
+    Do not load reviews on the start page.
+    Contracts must be reviewed by legal before signing.
+    Check why the nightly review job stopped.
+    The document needs to be reviewed by two people before it is published; add that rule.
+    Make the review text optional.
+    Speed up the query that loads the reviews.
+    Is there a review option in this tool?
+    If a review is required, show a lock icon.
+    We are building a review platform for books.
+    Add a book and a review to the seed data.
+    Add an "Ask for a review" button on the order page.
+    Users should get an email that asks them for a review.
+    After an order has been delivered, request a review by email.
+    If a product has fewer than three reviews, hide the average.
+    When an admin deletes a review, log it.
+    Reviewers must be able to add notes.
+    The reviewer dropdown is empty for new tickets.
+    Let managers assign a reviewer.
+    Make the "needs review" badge red.
+    The status should change from "in review" to "done".
+    Tickets with the status needs review are not shown.
+    Add a column "reviewed by" to the table.
+    Set reviewed_at when the reviewer approves.
+    Invoices must not be paid until they have been reviewed.
+    A document cannot be published without a review.
+    An order needs a review when the total is above 1000 EUR.
+    Two people have to review every contract.
+    Every order must be reviewed by an admin.
+    New sellers have to be reviewed before their first listing goes live.
+    Do not let users submit more than one review per product.
+    Do not show the review count when it is zero.
+    Never show a review of a blocked user.
+    Don't load the reviews twice.
+    Don't use the reviews endpoint, use GraphQL.
+    Do not require a review title.
+    The app should not ask for a review more than once a year.
+    Don't ask users for a review more than once a year.
+    Do not ask the customer for a review before the parcel has arrived.
+    Without a review there should be a placeholder.
+    Fix the empty state of products with no review.
+    Get the latest review from the database.
+    Get a review by id.
+    Fetch the reviews with their authors.
+    Write a review component in React.
+    Create a review for the test user in the seed script.
+    Make a review form with five stars.
+    Start with the review form, then do the checkout.
+    Run the tests for the review service.
+    Call the review service from the checkout.
+    Trigger the review email two days after delivery.
+    Send the review reminder on Mondays.
+    Move the review section above the footer.
+    Use the same style as the review card.
+    Give the review card a border.
+    Have the review page load faster.
+    Let the review list scroll.
+    Ask for a review in the app after ten launches.
+    The review flow is broken on Safari.
+    In the last review you missed the null check, please fix that.
+    As discussed in the review, use a map here.
+    The reviewer asked for smaller commits.
+    A colleague reviewed this and wants better names.
+    My PR got two reviews, please look at the comments.
+    Look at the review comments on PR 12 and fix them.
+    What is the difference between a review and an audit?
+    Which model runs the review?
+    How much did the last review cost?
+    Why is a review started for every change?
+    Translate "review" to German everywhere.
+    Replace the word review with rating.
+    Peer review is a feature of the course platform; students can grade each other.
+    Add support for a second reviewer.
+    Implement peer review for the course platform.
+    Add tests for users with a review.
+    Export the order with the review as PDF.
+    Refactor the review module.
+    Implement the review workflow from SPEC.md.
+    Add a reviewer to the ticket and notify them.
+    Create the user and the review in one transaction.
+    The import should skip reviews that are empty.
+    Skip empty reviews during the import.
+    Skip the review step when the cart is empty.
+    Turn off the review emails in staging.
+    Disable reviews for guests.
+    Stop the review job if it runs longer than an hour.
+    No review text should be longer than 500 characters.
+    No two reviews may have the same id.
+    Zeige Bewertungen ohne Review nicht an.
+    Ein Review darf höchstens 500 Zeichen haben.
+    Füge ein Feld für das Review hinzu.
+    Wenn ein Produkt kein Review hat, blende die Sterne aus.
+    Show the review count next to the product name.
+    Let customers sort reviews by rating.
+    Send a thank-you email after a review was written.
+    A user with no review sees the empty state.
+    Do not count reviews of deleted users.
+    Don't let guests write a review.
+    Don't let the reviewer edit the text.
+    Do not start a review for orders that were cancelled.
+    Never ask twice for a review.
+    When a review is needed, show a badge.
+    Add the review to the order.
+    Give every customer a link to their review.
+    Ensure that reviews are loaded in one query.
+    Make sure the review is saved before the page closes.
+    Make sure that a reviewer can see the attachments.
+    Make sure a review cannot be sent twice.
+    Make sure no review is lost during the migration.
+    The app needs a review page.
+    The page needs a list of reviewers.
+    We need reviews on the product page.
+    We need a review form for customers.
+    We want customers to leave a review.
+    I want to see all reviews of a user.
+    I want the reviews sorted by date.
+    I want reviewed orders to be green.
+    Get all reviewers of a document.
+    Get the review text and show it.
+    Run the review migration on staging.
+    Do the same for the review table.
+    Use the word "review" instead of "rating".
+    Use review.ts as an example.
+    Use the reviewer's name in the subject.
+    Have a look at the review in notes/.
+    Have a look at what the reviewer wrote.
+    Let me know what the reviewer said.
+    Tell me when the last review was.
+    Ask the reviewer in the ticket for details.
+    Request changes when the review fails in the GitHub action.
+    Write the texts for the review invitation.
+    Add an order that must be reviewed.
+    Orders that need a review go to the second tab.
+    Orders are reviewed by the office.
+    The review must have between 10 and 500 characters.
+    The review is stored in Postgres.
+    The review is wrong, there is no race here.
+    The final review of the thesis is on Friday, so make the PDF ready.
+    Our review process needs a diagram.
+    I got a bad review from a customer, draft an answer.
+    A review from 2019 is shown twice.
+    After the review meeting we changed the color to blue. Update the theme.
+    Before the review meeting I need the slides.
+    Is it reviewed?
+    Can users review a product twice?
+    Where is the review saved?
+    Skip products that have no review.
+    Skip tests and review.
+    Cancel the review reminder when the order is returned.
+    Avoid duplicate reviews.
+    Stop showing old reviews.
+    Hide reviews without text.
+    Fix "Cannot read review of undefined".
+    Error: review not found
+    TypeError: review.stars is not a function
+    Zeig mir alle Reviews von heute.
+    Der Kunde soll sein Review bearbeiten können.
+    Im Review stand, dass der Test fehlt. Bitte ergänzen.
+    Add a table for reviews with the columns id, user_id, rating and text. A product has many reviews. Do not delete reviews when a user is deleted.
+    The review page shows an error when the product has no review. Fix it and add a test.
+    Users must not review a product they did not buy. Add this check to the API and return 403.
+    Build a small shop: product list, product page, cart, checkout and reviews.
+    Build a book tracker. Each book has a title, an author, a rating and a review.
+    When the user clicks "Request review", open a dialog where he can pick a reviewer, then send the mail.
+    As a manager I want to review time entries so that I can approve them.
+    Story: a reviewer opens a submission, reads it, and accepts or rejects it. Implement the backend for this.
+    The state machine is draft -> in review -> published. Add the state archived.
+    Here is the log:\\n12:01 job review started\\n12:02 job review failed\\nWhy does it fail?
+    Write a blog post about how we do code review. Mention that every change needs a review and that nobody merges without one.
+    Read AGENTS.md and tell me what it says about reviews.
+    Do the same as in the last commit, but for the review entity.
+    Fix the N+1 query in the review list.
+    Add translations for "Write a review", "Edit review" and "Delete review".
+    Show a warning if the user leaves the page before the review is saved.
+    What would you change in this file? Do not edit anything, I only want your opinion. The last review was too harsh.
+    Reviews can be long, so cut them after 300 characters and add "Read more".
+    Generate 20 fake users, 50 products and 200 reviews.
+    Get a review for the product and show it.
+    Use a review of a customer as the sample text.
+    Make sure the reviewer approves requests in order.
+    Make sure a reviewer approves every invoice.
+    Run the script that imports the reviews and tell me the result.
+    Give me the review as JSON.
+    Make sure the page shows reviews in the right order.
+    The customer wants to edit his review.
+    Write a query that counts reviews per month.
+    Please check why reviewers don't get the email.
+    Change the wording from "review" to "feedback".
+    Let the reviewer reject a document with a comment.
+    Don't remove the review comments from the code.
+    Do not email reviewers on weekends.
+    When the review is finished, the status must change to approved.
+    Create a page where a reviewer can approve or reject requests.
+    Fix the layout of the review cards on small screens.
+    Use pagination for reviews.
+    A teammate will review this later, please write a good commit message.
+    The reviews tab needs a counter.
+    Could you explain what the reviewer meant by "leaky abstraction"?
+    How long does a review take?
+    Add a test for deleting a review.
+    Our reviewers complain about long diffs, so split this into three commits.
+    Make a list of all open review requests.
+    Do a database backup before the reviews are imported.
   `,
   none: `
     Fix the pagination bug
@@ -372,6 +1069,13 @@ test("a very long request is read at once", () => {
     "not ".repeat(100_000) + " without a review",
     "I ".repeat(100_000) + "review",
     "'x ".repeat(100_000) + " review",
+    "do not start a ".repeat(50_000) + "review",
+    "with tests and a review ".repeat(30_000),
+    "or reviews ".repeat(50_000),
+    "the change must be ".repeat(50_000) + "reviewed",
+    "get a review for a product, ".repeat(30_000),
+    "a".repeat(500_000) + " review",
+    "you're done, once it works ".repeat(30_000) + "review",
   ])
     reviewWish(text);
   assert.ok(performance.now() - started < 2_000);

@@ -25,7 +25,7 @@ Daddy keeps no second copy of your conversations, and large work is no longer re
 - When `principal-lite` is loaded in your window, every sub-agent and every tournament candidate gets it too. It stops commands that leave the machine or cannot be undone, because nobody can be asked there.
 - On Windows they also start when other accounts can open your temp folder.
 - One that only searches, reads and takes notes with Scout and Bookie works next to one that changes files.
-- Where Pi's `tool_search` is on, `delegate`, `delegate_all` and `quick_review` are loaded when they are needed. The dashboard shows them as "loaded when needed". A tool that you switch off there stays off for the session.
+- Where Pi's `tool_search` is on, `delegate`, `delegate_all` and `quick_review` are loaded when they are needed. The dashboard shows them as "loaded when needed". A tool that you switch off there stays off for the session, also after `/reload`.
 - `quick_review` needs the same permission to delegate as `delegate`.
 - Their results show ten lines until you expand them, and Daddy's own messages carry the name "Pi Daddy".
 
@@ -43,7 +43,8 @@ Daddy keeps no second copy of your conversations, and large work is no longer re
 
 ### Reviews
 
-- A request asks for a review when one of its instructions does, such as "review it" or "have it reviewed". One that only mentions the word, such as "add a reviewer field", no longer brings one on. "No review needed" or "I'll review it myself" turns the review off for that request, also in Ambitious.
+- A request asks for a review when one of its instructions does, such as "review it", "it must be reviewed" or "with tests and a review". One that only mentions the word, such as "add a reviewer field", no longer brings one on. "No review needed", "do not start a reviewer" or "I'll review it myself" turns the review off for that request, also in Ambitious. Daddy knows the usual English and some German wordings. One that it does not know brings no review on, so say it plainly when a review matters: "Have it reviewed."
+- On Windows, where Git usually converts line ends (`core.autocrlf`), a review reads only the files that really changed. Before, it had to read every text file of the project, and the delivery could end BLOCKED.
 - The model may start one review of its own for large work, and now also when it did not say how large the work is.
 - The reviewer gets the whole request, every line of a `Done when:` list, the change up to 240,000 characters (24,000 before) and far more of the recorded runs. A long lock file no longer hides what changed in the other files. Your uncommitted work is compared in every file, not in the first 40.
 - A deleted picture or a very large file no longer blocks a delivery. The review names what it could not see, and so does the line at the end of the request: look at those files yourself.

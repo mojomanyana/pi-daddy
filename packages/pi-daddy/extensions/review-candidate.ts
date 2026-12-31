@@ -116,6 +116,8 @@ interface MaterialFiles {
   initial: Map<string, string>;
   algorithm: "sha1" | "sha256";
   present: string[];
+  /** Those of `present` that were there before with the same mode, each with the blob it had. */
+  before: Map<string, string>;
 }
 
 function observeCheckout(
@@ -167,9 +169,11 @@ function observeCheckout(
       const blob = material && createHash(material.algorithm).update(`blob ${st.size}\0`);
       const finishEntry = () => {
         if (!blob || !material) return;
-        if (material.initial.get(path) !== `${permissions} ${blob.digest("hex")}`) {
+        const before = material.initial.get(path);
+        if (before !== `${permissions} ${blob.digest("hex")}`) {
           if (mode === "link") throw new Unidentified(`${path} is a changed link, which a review cannot read`);
           material.present.push(path);
+          if (before?.startsWith(permissions)) material.before.set(path, before.slice(permissions.length + 1));
         }
         material.initial.delete(path);
       };
@@ -262,6 +266,38 @@ export function reviewCandidateCommit(cwd: string): string | undefined {
   return reviewCandidateBase(cwd) === UNBORN ? UNBORN : undefined;
 }
 
+/**
+ * The files that Git would store as they were. Their bytes on the disk are others where Git converts line ends
+ * (core.autocrlf, the usual choice on Windows, or .gitattributes) or a filter changes them. Nothing is stored. None when
+ * Git cannot tell, for example because a filter is not installed: the review then reads every one of them.
+ */
+function storedTheSame(cwd: string, before: ReadonlyMap<string, string>): Set<string> {
+  if (!before.size) return new Set();
+  const git = (at: string, args: string[], input = "") =>
+    execFileSync("git", args, {
+      cwd: at,
+      encoding: "utf8",
+      input,
+      timeout: LOOK_SECONDS * 1000,
+      maxBuffer: MAX_LIST_BYTES,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+  // Git takes these paths from the top of the repository, wherever it is started.
+  const dir = realpathSync(cwd);
+  const top = resolve(dir, git(dir, ["rev-parse", "--show-cdup"]).trim());
+  const quoted = (path: string) => {
+    const name = relative(top, join(dir, path)).split(sep).join("/");
+    return `"${name.replace(/["\\]/g, "\\$&").replaceAll("\n", "\\n")}"\n`;
+  };
+  const paths = [...before.keys()];
+  try {
+    const now = git(top, ["hash-object", "--stdin-paths"], paths.map(quoted).join("")).split("\n");
+    return new Set(paths.filter((path, i) => before.get(path) === now[i]));
+  } catch {
+    return new Set();
+  }
+}
+
 /** Compare actual delivered files to the pinned tree, even after the parent stages or commits its edits. */
 export function reviewCandidatePaths(
   cwd: string,
@@ -288,10 +324,11 @@ export function reviewCandidatePaths(
         initial.set(entry.slice(tab + 1), `${mode} ${id}`);
       }
     }
-    const present: string[] = [];
-    if (!observeCheckout(cwd, because, { initial, algorithm: base.length === 40 ? "sha1" : "sha256", present }))
-      return undefined;
-    return { present, deleted: [...initial.keys()].sort() };
+    const algorithm = base.length === 40 ? "sha1" : "sha256";
+    const material: MaterialFiles = { initial, algorithm, present: [], before: new Map() };
+    if (!observeCheckout(cwd, because, material)) return undefined;
+    const same = storedTheSame(cwd, material.before);
+    return { present: material.present.filter((path) => !same.has(path)), deleted: [...initial.keys()].sort() };
   } catch {
     return undefined;
   }

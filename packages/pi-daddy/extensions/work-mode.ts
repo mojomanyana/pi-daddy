@@ -403,7 +403,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
   // Ahead of the review limits below, which depend on whether the start of the request could be read. A tool that was
   // switched off costs no review round either.
   pi.on("tool_call", async (event) => {
-    if (session.toolsOff?.has(event.toolName))
+    if (session.reloadLifecycle?.toolsOff?.has(event.toolName))
       return {
         block: true,
         reason: `${event.toolName} was switched off by the user for this session. Go on without it.`,

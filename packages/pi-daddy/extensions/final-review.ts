@@ -325,6 +325,7 @@ export function finalReviewAssignment(
     request,
     epoch: request.epoch,
     base,
+    room,
     files,
     noFiles,
     noDiff,
@@ -486,7 +487,7 @@ export function startIndependentReview(
         return;
       }
       const paths = completelyReadFiles(request.cwd, capturedFileReads(final));
-      const files = finalReviewFiles(request.cwd, assignment.base);
+      const files = finalReviewFiles(request.cwd, assignment.base, undefined, assignment.room);
       if (
         !files ||
         !assignment.files ||

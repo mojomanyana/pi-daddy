@@ -183,8 +183,6 @@ export interface GrantsSession extends NativeSessionHost {
   capacityRefusal?: StructuredRefusal;
   /** Whether delegation tools are active. Reconciled against the owner-bound root at session_start. */
   mayDelegate: boolean;
-  /** Optional tools the user switched off in the dashboard. Pi's tool_search can load them again, so calls are refused. */
-  toolsOff?: Set<string>;
   /** True only after session_start binds this instance to ctx.sessionManager. */
   ownerBound: boolean;
   /** True when the owning root workspace is explicitly trusted by Pi (`ctx.isProjectTrusted() === true`). */

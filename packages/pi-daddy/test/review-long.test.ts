@@ -82,9 +82,9 @@ async function delivered(cwd: string, deliver: () => Promise<unknown>) {
   beginReviewedRequest(session, cwd);
   noteReviewRequest(session, "review", cwd);
   await deliver();
-  const review = async (id: string, paths: string[], verdict: string) => {
+  const review = async (id: string, paths: string[], verdict: string, contextWindow?: number) => {
     assert.equal(claimSignoffReview(session, cwd, id), "open");
-    const assignment = finalReviewAssignment(session, "review", cwd, id)!;
+    const assignment = finalReviewAssignment(session, "review", cwd, id, () => ({ contextWindow }))!;
     const attempt = startIndependentReview(session, "review", cwd, ["tool:read"], id, assignment)!;
     attempt.launched();
     attempt.finish(await nativeOutcome(cwd, paths, verdict));
@@ -264,6 +264,33 @@ test("a reviewer with a small model gets less of a long change and of long delet
     assert.match(whole, /\+app line 5499 /);
     assert.doesNotMatch(whole, /Only the first|too long to show|not shown\)/);
   }
+});
+
+// Breaks if the list a review is checked against has another room than the list the reviewer got (`room` in
+// extensions/final-review.ts): both paid reviews then passed, and the delivery still ended BLOCKED.
+test("a reviewer with a small model can accept a delivery that deletes a long text", async () => {
+  const { cwd } = await repository({ "old.txt": lines("retired", 3_000), app: "before\n" });
+  const { session, review } = await delivered(cwd, async () => {
+    await rm(join(cwd, "old.txt"));
+    await writeFile(join(cwd, "app"), "after\n");
+  });
+  settleReviewedRequest(session, boundary);
+  assert.match(await review("c1", ["app"], "VERDICT: PASS", 128_000), /"path":"old\.txt","why":"deleted, \d{6} bytes/);
+  assert.equal(last(settleReviewedRequest(session, boundary))?.customType, "pi-daddy-final-review-passed");
+});
+
+// Breaks if a review in an ordinary Windows clone must read the whole project: a reviewer that read the one changed
+// file was not believed, twice, and the delivery ended BLOCKED.
+test("with core.autocrlf the review of one changed file reads that file only", async () => {
+  const { cwd, git } = await repository({});
+  git("config", "core.autocrlf", "true");
+  for (let i = 0; i < 40; i++) await writeFile(join(cwd, `f${i}.txt`), `${i}\r\nsecond\r\n`);
+  git("add", "-A");
+  git("commit", "-q", "-m", "files");
+  const { session, review } = await delivered(cwd, () => writeFile(join(cwd, "f0.txt"), "changed\r\nsecond\r\n"));
+  settleReviewedRequest(session, boundary);
+  assert.match(await review("c1", ["f0.txt"], "VERDICT: PASS"), /"readInFull":\["f0\.txt"\]/);
+  assert.equal(last(settleReviewedRequest(session, boundary))?.customType, "pi-daddy-final-review-passed");
 });
 
 // Breaks if a review whose diff could not be made is not told so: it then judged a delivery without knowing which

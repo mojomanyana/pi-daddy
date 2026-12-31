@@ -159,6 +159,71 @@ test("material review paths include committed edits, deletions, untracked tests,
   assert.equal(reviewCandidatePaths(dir, "HEAD"), undefined);
 });
 
+// Breaks if files are compared as they lie on the disk alone: with core.autocrlf, the usual choice on Windows, or with
+// .gitattributes Git keeps other line ends than the disk, and a review then had to read every text file of a project.
+test("where Git converts line ends, only the files that really changed are changed", (t) => {
+  const { dir, git, write } = checkout(t);
+  mkdirSync(join(dir, "src"));
+  git("config", "core.autocrlf", "false");
+  write("kept-crlf.txt", "stored\r\nwith both\r\n");
+  git("add", ".");
+  git("commit", "-qm", "before the conversion was switched on");
+  git("config", "core.autocrlf", "true");
+  const tricky = process.platform === "win32" ? "src/\u0161uma 1.txt" : 'src/"\u0161uma\\1\n.txt';
+  write(".gitattributes", "*.sh text eol=lf\r\n*.bat text eol=crlf\r\n*.dat -text\r\n");
+  const texts = [
+    "same.txt",
+    "edited.txt",
+    "gone.txt",
+    "old-name.txt",
+    "ends.txt",
+    "src/same.txt",
+    "src/edited.txt",
+    tricky,
+  ];
+  for (const name of texts) write(name, `${name}\r\nsecond line\r\n`);
+  for (const name of ["mixed.txt", "mixed-edited.txt"]) write(name, `${name}\r\nsecond line\nthird\r\n`);
+  for (const name of ["run.sh", "run-edited.sh"]) write(name, "one\ntwo\n");
+  for (const name of ["run.bat", "raw.dat", "raw-edited.dat"]) write(name, "one\r\ntwo\r\n");
+  git("add", ".");
+  git("commit", "-qm", "seed");
+  const base = reviewCandidateBase(dir)!;
+  assert.deepEqual(reviewCandidatePaths(dir, base), { present: [], deleted: [] });
+
+  for (const name of ["edited.txt", "src/edited.txt"]) write(name, `${name}\r\nanother line\r\n`);
+  write("mixed-edited.txt", "mixed-edited.txt\r\nsecond line\nfourth\r\n");
+  write("ends.txt", "ends.txt\nsecond line\n"); // Git stores the same.
+  write("run-edited.sh", "one\nthree\n");
+  write("raw-edited.dat", "one\ntwo\n"); // Never converted, so the line ends are the change.
+  write("new.txt", "new\r\n");
+  rmSync(join(dir, "gone.txt"));
+  renameSync(join(dir, "old-name.txt"), join(dir, "new-name.txt"));
+  const changed = {
+    present: ["edited.txt", "mixed-edited.txt", "new-name.txt", "new.txt", "raw-edited.dat", "run-edited.sh"],
+    deleted: ["gone.txt", "old-name.txt"],
+  };
+  const all = { ...changed, present: [...changed.present, "src/edited.txt"] };
+  assert.deepEqual(reviewCandidatePaths(dir, base), all);
+  assert.deepEqual(reviewCandidatePaths(join(dir, "src"), base), { present: ["edited.txt"], deleted: [] });
+  git("add", ".");
+  assert.deepEqual(reviewCandidatePaths(dir, base), all, "staged");
+  git("commit", "-qm", "delivery");
+  assert.deepEqual(reviewCandidatePaths(dir, base), all, "committed");
+  assert.deepEqual(reviewCandidatePaths(dir, reviewCandidateBase(dir)!), { present: [], deleted: [] });
+  git("config", "core.autocrlf", "false");
+  write("ends.txt", "ends.txt\nsecond line\n");
+  write("same.txt", "same.txt\r\nsecond line\r\n");
+  assert.ok(reviewCandidatePaths(dir, base)!.present.includes("same.txt"), "without a conversion CRLF is a change");
+  assert.ok(!reviewCandidatePaths(dir, base)!.present.includes("ends.txt"));
+
+  // A filter that is not installed leaves Git without an answer: what lies on the disk decides.
+  git("config", "core.autocrlf", "true");
+  git("config", "filter.missing.clean", "exit 1");
+  git("config", "filter.missing.required", "true");
+  write(".gitattributes", "edited.txt filter=missing\n");
+  assert.ok(reviewCandidatePaths(dir, base)!.present.includes("edited.txt"));
+});
+
 test("a changed symlink cannot receive credit as a normal file read", { skip: process.platform === "win32" }, (t) => {
   const { dir, write, git } = checkout(t);
   write("original", "ok");

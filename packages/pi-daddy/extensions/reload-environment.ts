@@ -12,6 +12,11 @@ export interface ReloadLifecycle {
   autoMode?: import("./session-auto-mode.ts").SessionAutoLifecycle;
   /** The user switched Auto off, and the conversation that takes over the window keeps it off. */
   autoOff?: boolean;
+  /**
+   * Optional tools the user switched off in the dashboard. Pi's tool_search can load them again, so calls are refused.
+   * Here because `/reload` builds a new session.
+   */
+  toolsOff?: Set<string>;
   projectMemorySelection?: { sessionId: string; enabled: boolean };
   projectMemoryOwner?: { retire(): void; setEnabled(enabled: boolean): void; active(): boolean };
   runtimeSnapshotUnsubscribe?: () => void;
@@ -200,6 +205,7 @@ export function bindReloadLifecycle(
         autoMode: existing.autoMode,
         executionSettings: existing.executionSettings,
         workMode: existing.workMode,
+        toolsOff: existing.toolsOff,
         activityRootId: existing.activityRootId,
         episodeId: existing.episodeId,
         capacity: existing.capacity,

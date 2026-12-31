@@ -44,7 +44,7 @@ type ToolSurface = ExtensionAPI & {
   getAllTools?: () => Array<{ name: string }>;
 };
 
-function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): void {
+function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false, off?: ReadonlySet<string>): void {
   const surface = pi as ToolSurface;
   if (!surface.getActiveTools || !surface.setActiveTools) return;
   const active = new Set(surface.getActiveTools());
@@ -62,7 +62,7 @@ function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): 
   const onDemand = root && enabled && active.has("tool_search");
   for (const name of ALL_DELEGATION_TOOL_NAMES) {
     if (onDemand && ON_DEMAND.has(name) && !askedForTool(name)) continue;
-    if (target.includes(name)) active.add(name);
+    if (target.includes(name) && !off?.has(name)) active.add(name);
     else active.delete(name);
   }
   surface.setActiveTools([...active]);
@@ -70,7 +70,8 @@ function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): 
 
 /** Activate only the delegation tools authorised by the owner-bound session state. */
 export function reconcileActiveDelegationTools(pi: ExtensionAPI, session: GrantsSession): void {
-  setDelegationActive(pi, session.mayDelegate, session.depth === 0 && !session.ownExecutionId);
+  const root = session.depth === 0 && !session.ownExecutionId;
+  setDelegationActive(pi, session.mayDelegate, root, session.reloadLifecycle?.toolsOff);
 }
 
 /**

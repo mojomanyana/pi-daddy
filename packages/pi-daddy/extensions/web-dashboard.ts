@@ -142,7 +142,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     const model = modelObj?.provider && modelObj?.id ? `${modelObj.provider}/${modelObj.id}` : "unset";
     const thinking = typeof pi.getThinkingLevel === "function" ? String(pi.getThinkingLevel()) : "low";
     const loaded = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
-    const activeTools = loaded.filter((name) => !session.toolsOff?.has(name));
+    const activeTools = loaded.filter((name) => !session.reloadLifecycle.toolsOff?.has(name));
     const denom = inputTokens + cacheReadTokens;
     const cacheHitPct = denom > 0 ? Math.round((cacheReadTokens / denom) * 100) : 0;
     const { memoryLines, researchLines } = summarizeObservations(session);
@@ -176,7 +176,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       activeTools,
       optionalTools: OPTIONAL_TOOLS,
       toolsOnDemand: OPTIONAL_TOOLS.filter(
-        (name) => loaded.includes("tool_search") && !loaded.includes(name) && !session.toolsOff?.has(name),
+        (name) =>
+          loaded.includes("tool_search") && !loaded.includes(name) && !session.reloadLifecycle.toolsOff?.has(name),
       ),
       features: featureStates(),
       modelTiers: {
@@ -283,7 +284,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     if (patch.toggleTool && typeof pi.getActiveTools === "function" && typeof pi.setActiveTools === "function") {
       const { name, enabled } = patch.toggleTool;
       const next = new Set(pi.getActiveTools());
-      const off = (session.toolsOff ??= new Set());
+      const off = (session.reloadLifecycle.toolsOff ??= new Set());
       (enabled ? next : off).add(name);
       (enabled ? off : next).delete(name);
       pi.setActiveTools([...next]);

@@ -3333,7 +3333,9 @@ Daddy asks for one final sign-off review when the change is large enough and not
 2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
 are unchanged. 2026-12-29: the word alone no longer asks. `reviewWish` reads the request clause by clause: one that
 starts with a review as the thing to do asks for it, one that starts by turning it down refuses it, and every other use
-of the word only allows the model one round.
+of the word only allows the model one round. 2026-12-31: so does every wording that the patterns do not know. A paid
+review is neither forced nor forbidden by a guess; `test/review-wish.test.ts` holds the sentences, and a new pattern
+needs one there.
 
 What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
 with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition
@@ -3366,6 +3368,8 @@ user asks for one. A sign-off the conditions cannot foresee as unobtainable (a `
 spawn failure, more changed paths than the 32,000-byte list holds) now ends BLOCKED for every change over the
 threshold, where before it did so only after a model-initiated review. No operator setting turns the hold off.
 2026-12-29: the list may have 240,000 characters, and a file that cannot be shown is named instead of ending BLOCKED.
+2026-12-31: a file whose bytes differ is on the list only when Git would store something else (`storedTheSame` in
+`extensions/review-candidate.ts`). With `core.autocrlf` every text file of the project was on it.
 
 ### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
 
