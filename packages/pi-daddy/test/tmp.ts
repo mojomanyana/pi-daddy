@@ -39,5 +39,7 @@ export async function tempDir(prefix: string, base = tmpdir()): Promise<string> 
 export async function cleanupTempDirs(): Promise<void> {
   const dirs = created.splice(0);
   if (process.env[KEEP_ENV]) return;
-  await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  // The native helper of a sub-agent whose window was killed may still write its receipt here for a moment.
+  const patient = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 };
+  await Promise.all(dirs.map((dir) => rm(dir, patient)));
 }
