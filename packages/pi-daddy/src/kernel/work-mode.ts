@@ -189,8 +189,8 @@ const ASKS = starts([
     `ask (?:${AN_AGENT} )?for|${WE}(?:needs?|want|like|love|appreciate|expect|insist on|use)|` +
     "(?:ich|wir) (?:will|wollen|möchten?|brauchen?)|" +
     `(?:(?:start|(?:double[- ])?check|end|conclude|close|wrap up|follow up|${DELIVER}) ${WORDS})?(?:with|mit)) ${A_REVIEW}`,
-  // not "schedule a review for each contract"
-  `schedule ${A_REVIEW}(?! for (?:an?|each|every)\\b)`,
+  // "schedule a review at the end"; not "schedule a review for each contract", "schedule a review after 30 days"
+  `schedule ${A_REVIEW}(?=$| (?:at the end|afterwards|too|please|now)\\b| ${WORK_MOMENT}| (?:of|for) ${THE_WORK}| (?:by|from) ${AN_AGENT})`,
   // "implement the export with a final review at the end"; not "fix the card with a review that has no author"
   `${WORK}(?:with|including) ${A_REVIEW}(?=$| (?:at the end|before|after|when|once|afterwards)\\b| (?:by|from) ${AN_AGENT}| of ${THE_WORK})`,
   // "a code review please", "just a quick review of the diff", "a review is required before we merge"
@@ -284,6 +284,23 @@ const REFUSES = starts([
     // "I'll have it reviewed by Anna"
     "(?:I|we)(?:['’]ll| will) (?:have|get) (?:\\S+ ){1,4}?reviewed\\b|(?:ich|wir) (?:mache|übernehme)n? das review\\b",
 ]);
+const ONE = `(?:(?:an?|the|any|more|another|further|code|final) )*${REVIEWS}`;
+/** Other everyday ways to turn one down, where nothing else stands in the clause. */
+const REFUSES_TOO = new RegExp(
+  "^(?:" +
+    [
+      // "you may skip the review", "I'd rather not have a review", "leave the review out"
+      `(?:I(?:['’]d| would) (?:rather|like to|prefer to) |(?:(?:you|we) )?(?:may|can) |feel free to )?(?:skip|omit|drop|leave out|not have) ${ONE}`,
+      `leave ${ONE} out`,
+      `(?:I said )?no ${ONE}(?: is (?:needed|necessary|required|wanted))?`,
+      `(?:do not|don['’]?t) review(?: (?:it|this|that))?`,
+      `I (?:do not|don['’]?t) think (?:${ONE} is|(?:this|it|that|we) needs? ${ONE})(?: (?:needed|necessary|required))?`,
+      `(?:I|we) (?:can['’]?t|cannot|won['’]?t|will not) (?:afford|pay for) ${ONE}`,
+      `I want (?:it|this|that) (?:\\w+ )?without ${ONE}`,
+    ].join("|") +
+    ")(?: (?:pl[sz]|thx|thanks|thank you|please))?$",
+  "i",
+);
 /** Only "a review", "final review" or "review": an item of a list. */
 const BARE = new RegExp(`^${KINDS}(?:\\w+-)?review$`, "i");
 /** The clause before it, when the list is one of things to do. */
@@ -347,6 +364,7 @@ function clauseWish(
   if (/^and\b/i.test(raw) && I_WILL.test(together) && /^review\b/i.test(clause)) return "refused";
   if (REFUSES.test(clause))
     return EXPLAINED.some(([said, why]) => said.test(clause) && why.test(next)) ? undefined : "refused";
+  if (REFUSES_TOO.test(clause)) return "refused";
   // "no tests and review needed"
   if (
     /^and review (?:needed|necessary|required)$/i.test(raw) &&

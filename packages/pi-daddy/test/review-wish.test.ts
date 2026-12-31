@@ -486,6 +486,25 @@ const SENTENCES: Record<ReviewWish, string> = {
   `,
   // The user does not want one, or does it: no review at all, in any mode.
   refused: `
+    Build the limiter. No review pls
+    Build the limiter, no review thx
+    Fix the typo, don't review it pls
+    Build the limiter. I said no review.
+    Build the limiter. I'd like to skip the review.
+    I'd rather skip the review.
+    I'd rather not have a review.
+    You may skip the review.
+    Feel free to skip the code review.
+    Build the limiter. Leave the review out.
+    Omit the review.
+    Since this is a prototype, no review is needed.
+    No review is wanted.
+    I don't think a review is needed.
+    I don't think this needs a review.
+    I can't afford a review.
+    We won't pay for another review.
+    I want it done without a review.
+    I want this without a review.
     no review needed
     without a review
     Implement the CSV export without a review.
@@ -944,6 +963,13 @@ const SENTENCES: Record<ReviewWish, string> = {
   `,
   // The word names something of the product, a file or an earlier review: one is allowed, none is demanded.
   mentioned: `
+    Create the onboarding flow. Schedule a review after 30 days.
+    Add contracts. Schedule a review of the contract every year.
+    Schedule a review with the customer when the trial ends.
+    You can skip the review page on small screens.
+    Leave the review text out of the export.
+    I don't think the review form is needed on mobile.
+    Users who can't afford a review see a hint.
     store the text when users want a review deleted
     add a product review that shows stars
     show products with a review score
