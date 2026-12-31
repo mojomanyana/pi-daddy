@@ -47,7 +47,7 @@ npx --yes pi-daddy@latest setup --preset auto
 
 This command also replaces existing ecosystem pins in your personal profile with updateable sources. The packages live in Pi's profile. Subsequent updates use `pi update --extensions`. Restart Pi afterward. Run `pi list` to see the configured sources.
 
-For the v4 preview, use the seven `pi install` lines at the start of Director's README instead (npm package `pi-director@principal-v4`).
+For the v4 preview, use the `pi install` lines in Director's README instead (npm package `pi-director@principal-v4`).
 
 Setup is optional. Install any component directly with Pi, for example `pi install npm:pi-daddy`, then start Pi. The `auto` preset is a convenience for configuring provider tiers. Choose a preset later with `npx --yes pi-daddy@latest setup --skip-install --preset auto` or edit the tiers in dashboard Settings. For diagnostics, use `npx --yes pi-daddy@latest doctor`.
 

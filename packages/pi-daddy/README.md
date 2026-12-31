@@ -234,7 +234,7 @@ pi install npm:pi-daddy
 pi
 ```
 
-For the v4 preview, use the seven `pi install` lines at the start of Director's README instead (npm package `pi-director@principal-v4`).
+For the v4 preview, use the `pi install` lines in Director's README instead (npm package `pi-director@principal-v4`).
 
 Open Pi and start your task. An interactive parent discovers the agents Pi has selected and restores the
 project's saved permissions automatically. Additional agents supplied by extensions become available before
