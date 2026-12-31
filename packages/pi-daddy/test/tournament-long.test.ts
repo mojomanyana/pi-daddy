@@ -5,9 +5,9 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, test } from "node:test";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { judgePassingCandidates, registerTournamentTools } from "../extensions/tournament.ts";
@@ -18,6 +18,7 @@ import {
   runWorktreeTournament,
   type CandidateRunResult,
 } from "../src/executors/worktree-tournament.ts";
+import { standInForPi } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -335,13 +336,8 @@ test("very long lines of a candidate are read as they come, and no letter breaks
   // messages of the run; for 64 MiB that took 11 seconds in which the window stood still. Or when a letter that
   // falls between two pieces of the error output is broken.
   const root = await tempDir("candidate-lines-");
-  const cli = join(root, "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js");
-  mkdirSync(dirname(cli), { recursive: true });
-  const script = process.argv[1];
-  t.after(() => (process.argv[1] = script!));
-  process.argv[1] = cli;
   const run = async (code: string) => {
-    writeFileSync(cli, code);
+    await standInForPi(t, await tempDir("candidate-lines-pi-"), code);
     let longest = 0,
       last = performance.now();
     const clock = setInterval(() => {

@@ -5,15 +5,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, openSync, readFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { after, test, type TestContext } from "node:test";
+import { after, test } from "node:test";
 import { createTaskDispatchController } from "../extensions/task-dispatch-controller.ts";
 import { registerTournamentTools } from "../extensions/tournament.ts";
 import { runPiCandidate } from "../extensions/tournament-candidate.ts";
 import { applyWorktreeChanges } from "../src/executors/tournament-apply.ts";
 import { runWorktreeTournament } from "../src/executors/worktree-tournament.ts";
+import { standInForPi } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -33,16 +34,6 @@ async function makeRepo(files: Record<string, string> = { "page.txt": "plain\n" 
   gitIn(repo, "add", "-A");
   gitIn(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init");
   return repo;
-}
-
-/** Makes a script stand in for the Pi that is running, so candidates start it. */
-async function standInForPi(t: TestContext, code: string) {
-  const cli = join(await tempDir("safe-tournament-pi-"), "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
-  mkdirSync(dirname(cli), { recursive: true });
-  writeFileSync(cli, code);
-  const script = process.argv[1]!;
-  t.after(() => (process.argv[1] = script));
-  process.argv[1] = cli;
 }
 
 test("a tournament started in a subfolder sees the uncommitted work and writes the winner to the right place", async () => {
@@ -73,7 +64,7 @@ test("a candidate does not start when the person stopped the tournament before",
   // Breaks when: runPiCandidate only listens for a stop that is still to come. A stop while the worktrees were made
   // then starts every candidate, and each works and is paid for until its time is over.
   const worktree = await tempDir("safe-tournament-stopped-");
-  await standInForPi(t, `require("node:fs").writeFileSync("started.txt", "");\n`);
+  await standInForPi(t, await tempDir("safe-tournament-pi-"), `require("node:fs").writeFileSync("started.txt", "");\n`);
   const input = { task: "x", approach: "y", worktree, thinking: "low", timeoutMs: 30_000 };
   let calls = 0;
   const meter = () => (calls++, () => {});
@@ -243,6 +234,7 @@ test("a tournament starts only where a sub-agent that changes files may start", 
   const log = join(await tempDir("safe-tournament-log-"), "started");
   await standInForPi(
     t,
+    await tempDir("safe-tournament-pi-"),
     `const { appendFileSync } = require("node:fs");\n` +
       `appendFileSync(${JSON.stringify(log)}, "x");\nappendFileSync("page.txt", "by a candidate\\n");\n`,
   );

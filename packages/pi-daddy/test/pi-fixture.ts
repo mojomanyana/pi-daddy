@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import type { TestContext } from "node:test";
 
 /**
  * Makes `script` stand in for `pi` in a folder that comes first on PATH. Tests place it only through here: Windows
@@ -10,6 +11,13 @@ export async function installPiScript(dir: string, script: string) {
   await writeFile(join(dir, win ? "pi.js" : "pi"), script, { mode: 0o755, flag: "wx" });
   // The script is started from the name in this launcher. Refuse a shell fallback.
   if (win) await writeFile(join(dir, "pi.cmd"), '@rem "%dp0%\\pi.js"\r\n@exit /b 1\r\n', { flag: "wx" });
+}
+/** Makes `code`, placed in the empty folder `bin`, the `pi` that is started until the end of a test. */
+export async function standInForPi(t: TestContext, bin: string, code: string) {
+  await installPiScript(bin, `#!/usr/bin/env node\n${code}`);
+  const path = process.env.PATH;
+  t.after(() => (process.env.PATH = path));
+  process.env.PATH = `${bin}${delimiter}${path}`;
 }
 export const installPiFixture = (dir: string, source: string) => installPiScript(dir, piFixtureScript(source));
 

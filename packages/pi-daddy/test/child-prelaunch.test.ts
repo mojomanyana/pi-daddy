@@ -16,7 +16,12 @@ test("actual mkdtemp failure releases the prepared writer and refunds proven-not
   execFileSync("git", ["init", "-q", root]);
   const workspace = await validateRegisteredWorkspace({ workspaceId: "fixture", registeredRoot: root });
   const leaseRoot = join(root, "leases");
-  const prior = { TMPDIR: process.env.TMPDIR, PI_DADDY_WORKSPACE_LEASE_DIR: process.env.PI_DADDY_WORKSPACE_LEASE_DIR };
+  const { TMPDIR, TEMP, TMP, PI_DADDY_WORKSPACE_LEASE_DIR } = process.env;
+  const prior = { TMPDIR, TEMP, TMP };
+  const restore = (values: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(values))
+      value === undefined ? delete process.env[key] : (process.env[key] = value);
+  };
   process.env.PI_DADDY_WORKSPACE_LEASE_DIR = leaseRoot;
   const lease = await acquireWorkspaceLease({ workspace, access: "write", leaseDir: leaseRoot, ownerId: "first" });
   const owner = createCapacityAllocator(1);
@@ -27,7 +32,8 @@ test("actual mkdtemp failure releases the prepared writer and refunds proven-not
   plan.disposeHandoff = () => {
     handoffDisposed = true;
   };
-  process.env.TMPDIR = join(root, "does-not-exist");
+  // Windows reads TEMP. With TMPDIR alone the temp folder was found there and the installed Pi was started.
+  for (const key of Object.keys(prior)) process.env[key] = join(root, "does-not-exist");
   try {
     await assert.rejects(
       executePlannedChild({
@@ -45,12 +51,11 @@ test("actual mkdtemp failure releases the prepared writer and refunds proven-not
     assert.equal(reserved.reservation.state, "released");
     assert.equal(owner.available, 1);
     assert.equal(handoffDisposed, true);
-    prior.TMPDIR === undefined ? delete process.env.TMPDIR : (process.env.TMPDIR = prior.TMPDIR);
+    restore(prior);
     const next = await acquireWorkspaceLease({ workspace, access: "write", leaseDir: leaseRoot, ownerId: "successor" });
     await next.release();
   } finally {
     await lease.release();
-    for (const [key, value] of Object.entries(prior))
-      value === undefined ? delete process.env[key] : (process.env[key] = value);
+    restore({ ...prior, PI_DADDY_WORKSPACE_LEASE_DIR });
   }
 });
