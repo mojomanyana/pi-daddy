@@ -61,6 +61,8 @@ export interface WebDashboardState {
   readonly autoEnabled: boolean;
   readonly activeTools: readonly string[];
   readonly optionalTools: readonly string[];
+  /** Optional tools that are not active and that Pi's tool_search loads when the model looks for them. */
+  readonly toolsOnDemand?: readonly string[];
   readonly modelTiers: WebDashboardModelTiers;
   readonly workMode: WorkModeSnapshot;
   readonly busy: boolean;
@@ -117,15 +119,27 @@ function tokenMatches(supplied: string | null, expected: string): boolean {
   return timingSafeEqual(Buffer.from(supplied), Buffer.from(expected));
 }
 
+/** Far more than anybody pastes; it only keeps a faulty program from filling the memory of the session. */
+const MAX_BODY_MIB = 16;
+
 function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
-    let body = "";
-    req.on("data", (chunk) => {
-      if (body.length < 16_384) body += String(chunk);
+    const parts: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size <= MAX_BODY_MIB * 2 ** 20) parts.push(chunk);
     });
     req.on("end", () => {
+      if (size > MAX_BODY_MIB * 2 ** 20)
+        return reject(
+          new Error(
+            `This is ${Math.ceil(size / 2 ** 20)} MiB and at most ${MAX_BODY_MIB} MiB fit. ` +
+              "Save it as a file in the project and name the file here instead.",
+          ),
+        );
       try {
-        const parsed = JSON.parse(body || "{}");
+        const parsed = JSON.parse(Buffer.concat(parts).toString("utf8") || "{}");
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) reject(new Error("JSON object required"));
         else resolve(parsed as Record<string, unknown>);
       } catch {
@@ -312,8 +326,10 @@ function render(s) {
   const active = new Set(s.activeTools || []);
   document.getElementById('tools').innerHTML = (s.activeTools || []).map(x => '<span class="pill on">' + x + '</span>').join('');
   document.getElementById('opt-tools').innerHTML = (s.optionalTools || []).map(name => {
-    const on = active.has(name);
-    return '<button data-tool="' + esc(name) + '" data-on="' + (on ? '1' : '') + '">' + (on ? 'Disable ' : 'Enable ') + esc(name) + '</button>';
+    const later = (s.toolsOnDemand || []).includes(name);
+    const on = active.has(name) || later;
+    return '<button data-tool="' + esc(name) + '" data-on="' + (on ? '1' : '') + '">' + (on ? 'Disable ' : 'Enable ') + esc(name) +
+      (later ? ' (loaded when needed)' : '') + '</button>';
   }).join('');
   const features = s.features || { source: 'default', items: [] };
   const fixed = features.source === 'environment';
@@ -455,7 +471,7 @@ export async function startWebDashboard(options: StartWebDashboardOptions): Prom
           } else if (parsed.pathname === "/api/steer") {
             if (!options.onSteer) throw new Error("Steering unavailable");
             const text = typeof data.message === "string" ? data.message.trim() : "";
-            if (!text || text.length > 8000) throw new Error("Steering message must be 1..8000 chars");
+            if (!text) throw new Error("Write a message first.");
             const deliverAs = data.deliverAs === "followUp" ? "followUp" : "steer";
             await options.onSteer(text, deliverAs);
           } else if (parsed.pathname === "/api/auto-mode") {
@@ -467,7 +483,7 @@ export async function startWebDashboard(options: StartWebDashboardOptions): Prom
             await options.onConfigChange(data as WebDashboardConfigUpdate);
           } else if (parsed.pathname === "/api/harvest") {
             if (!options.onHarvest) throw new Error("Harvest unavailable");
-            const reason = typeof data.reason === "string" ? data.reason.slice(0, 200) : undefined;
+            const reason = typeof data.reason === "string" ? data.reason : undefined;
             const out = await options.onHarvest(reason);
             broadcast();
             jsonReply(res, 200, { ok: true, ...out });

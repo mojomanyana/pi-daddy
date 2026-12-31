@@ -6,7 +6,8 @@ import { parseRetentionJson } from "./retention-json.ts";
 import { ENV_NATIVE_SESSION_ROOT } from "../kernel/env-names.ts";
 export { ENV_NATIVE_SESSION_ROOT } from "../kernel/env-names.ts";
 
-export const MAX_NATIVE_SESSION_BYTES = 1024 * 1024;
+/** Far above a real sub-agent's session, so that the archive its owner asked for holds the whole of it. */
+export const MAX_NATIVE_SESSION_BYTES = 64 * 1024 * 1024;
 export type NativeSessionSource = "pi-session-file" | "pi-session-manager" | "pi-captured-final";
 export interface NativeSessionObservation {
   source: NativeSessionSource | null;
@@ -117,7 +118,6 @@ export function parseNativeSessionBytes(
   }
   const lines = text.split("\n");
   const ids = new Set<string>();
-  if (lines.length > 10002) return fail("invalid", "native-session-entry-limit");
   for (const line of lines.slice(1, -1)) {
     let entry: unknown;
     try {

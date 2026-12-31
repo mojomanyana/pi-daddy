@@ -6,7 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "../extensions/session.ts";
-import { CONTRACT_MAX_LINES, contractForReview, contractLines, contractStatuses } from "../src/kernel/contract.ts";
+import { contractForReview, contractLines, contractStatuses } from "../src/kernel/contract.ts";
 import {
   beginContract,
   CONTRACT_ENTRY,
@@ -40,7 +40,7 @@ function recorder() {
 
 test("a Done when list is read in the forms models write it, and only a list counts", () => {
   // Breaks if: a Markdown heading, emphasis, numbering or checkboxes hide the list; a sentence that starts "Done
-  // when" is read as a heading; prose after the list is taken in; the last list stops winning; or the caps go.
+  // when" is read as a heading; prose after the list is taken in; or the last list stops winning.
   assert.deepEqual(contractLines("Size: medium\nDone when:\n- totals add up\n- empty input gives 0\n\nNow I start."), [
     "totals add up",
     "empty input gives 0",
@@ -56,9 +56,21 @@ test("a Done when list is read in the forms models write it, and only a list cou
   assert.equal(contractLines("Done when the tests pass, I will:\n- run them"), undefined);
   assert.equal(contractLines("I'll be done when it works.\n- not a list"), undefined);
   assert.equal(contractLines("Done when:\nnothing listed"), undefined);
-  const many = contractLines("Done when:\n" + Array.from({ length: 12 }, (_, i) => `- line ${i}`).join("\n"))!;
-  assert.equal(many.length, CONTRACT_MAX_LINES);
-  assert.equal(contractLines("Done when:\n- " + "x".repeat(500))![0]!.length, 300);
+});
+
+test("every line of a long list counts, however long it is, and a review can judge each of them", () => {
+  // Breaks if: a line after the eighth or a character after the 300th is dropped, as until 2026-12-29. The reviewer
+  // then never heard of it, and nobody was told.
+  const lines = Array.from({ length: 120 }, (_, i) => `requirement ${i + 1}: ${"must hold ".repeat(400)}end ${i + 1}`);
+  const read = contractLines("Done when:\n" + lines.map((line, i) => `${i + 1}. ${line}`).join("\n"))!;
+  assert.deepEqual(read, lines);
+  assert.ok(lines.every((line) => contractForReview(read).includes(line)));
+  const judged = contractStatuses(
+    lines.map((_, i) => `${i + 1}. ${i === 118 ? "NOT MET" : "MET"} — seen`),
+    lines.length,
+  );
+  assert.equal(judged.indexOf("not met"), 118);
+  assert.equal(judged.filter((status) => status === "met").length, 119);
 });
 
 test("a review's CONTRACT section is read line by line, and an unjudged line stays unknown", () => {

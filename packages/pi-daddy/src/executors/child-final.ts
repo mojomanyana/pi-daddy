@@ -7,9 +7,14 @@ import { readdir } from "node:fs/promises";
 import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
 import type { CapturedSessionBranch } from "../governance/native-session.ts";
 import { BoundedReadCleanupError, readBoundedBytes } from "../kernel/bounded-read.ts";
-const MAX_FINAL_BYTES = 4 * 1024 * 1024,
-  MAX_LINE_BYTES = 32 * 1024 * 1024,
-  MAX_SESSION_BYTES = 64 * 1024 * 1024;
+import { startOf } from "../kernel/shortened.ts";
+/** One answer is one message of a model. The longest a model can write is about half a megabyte. */
+const MAX_FINAL_BYTES = 4 * 1024 * 1024;
+/**
+ * A sub-agent's whole session, and one line of its output: Pi repeats every message of a run in its last line. A run
+ * that looks at fifty large pictures needs about 200 MiB of it. Only a run that never ends should meet this.
+ */
+export const MAX_SESSION_BYTES = 256 * 1024 * 1024;
 const object = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 const hash = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 export type ChildFinal =
@@ -31,9 +36,20 @@ const readsByFinal = new WeakMap<ChildFinal, readonly CapturedFileRead[]>();
 export function capturedFileReads(final: ChildFinal): readonly CapturedFileRead[] {
   return readsByFinal.get(final) ?? [];
 }
+/** Why the model's last message is no answer. A request that was too long is told in the provider's own words. */
+function whyNoAnswer(final: Record<string, any> | undefined): string {
+  if (final?.stopReason === "length")
+    return "the answer stopped at the greatest length of this model; ask for a shorter answer, or for one in a file";
+  const words = typeof final?.errorMessage === "string" ? final.errorMessage.replace(/\s+/g, " ").trim() : "";
+  return final?.stopReason === "error" && words
+    ? `the request to the model failed: ${startOf(words, 500).replace("\n", " ")}`
+    : "no eligible current terminal assistant message";
+}
 export class ChildFinalCapture {
   private decoder = new TextDecoder("utf-8", { fatal: true });
-  private buffer = "";
+  /** The pieces of the line that has not ended yet, joined only when it does: one line can be very long. */
+  private pieces: string[] = [];
+  private pending = 0;
   private problem?: string;
   private sessionId?: string;
   private settled = false;
@@ -49,18 +65,25 @@ export class ChildFinalCapture {
   observe(bytes: Buffer): void {
     if (this.problem) return;
     try {
-      this.buffer += this.decoder.decode(bytes, { stream: true });
-      let end: number;
-      while ((end = this.buffer.indexOf("\n")) >= 0) {
-        const line = this.buffer.slice(0, end);
-        this.buffer = this.buffer.slice(end + 1);
-        if (Buffer.byteLength(line) > MAX_LINE_BYTES) throw Error("protocol line exceeds capture bound");
+      const lines = this.decoder.decode(bytes, { stream: true }).split("\n");
+      this.keep(lines[0]);
+      for (const next of lines.slice(1)) {
+        const line = this.pieces.join("");
+        this.pieces = [];
+        this.pending = 0;
         if (line.trim()) this.event(JSON.parse(line));
+        this.keep(next);
       }
-      if (Buffer.byteLength(this.buffer) > MAX_LINE_BYTES) throw Error("protocol line exceeds capture bound");
     } catch (error) {
       this.problem = String(error);
+      this.pieces = [];
     }
+  }
+  private keep(piece: string): void {
+    this.pieces.push(piece);
+    this.pending += Buffer.byteLength(piece);
+    if (this.pending > MAX_SESSION_BYTES)
+      throw Error(`one line of its output is longer than ${MAX_SESSION_BYTES.toLocaleString("en-US")} bytes`);
   }
   private event(event: unknown): void {
     if (!object(event) || typeof event.type !== "string") throw Error("malformed protocol event");
@@ -124,16 +147,16 @@ export class ChildFinalCapture {
     const unavailable = (reason: string): ChildFinal => ({
       state: "unavailable",
       reason,
-      ...(this.visible() ? { diagnosticText: this.visible().slice(0, 8192) } : {}),
+      ...(this.visible() ? { diagnosticText: this.visible() } : {}),
       // Pi's JSON mode exits 0 after a failed model request; the settled terminal message is the one record of it.
       ...(this.settled && !this.active.size && this.final?.stopReason === "error"
         ? { providerError: true as const }
         : {}),
     });
     try {
-      this.buffer += this.decoder.decode();
-      if (this.buffer.trim()) throw Error("unterminated protocol record");
       if (this.problem) throw Error(this.problem);
+      this.keep(this.decoder.decode());
+      if (this.pieces.join("").trim()) throw Error("unterminated protocol record");
       if (!this.sessionId || (expectedSessionId && this.sessionId !== expectedSessionId))
         throw Error("session identity mismatch");
       if (!this.settled || this.active.size) throw Error("current run is not settled");
@@ -146,10 +169,15 @@ export class ChildFinalCapture {
         final.content.some((b: unknown) => !object(b) || !["text", "thinking"].includes(b.type)) ||
         final.content.some((b: any) => b.type === "text" && typeof b.text !== "string")
       )
-        throw Error("no eligible current terminal assistant message");
+        throw Error(whyNoAnswer(final));
       const text = this.visible();
-      if (!text || Buffer.byteLength(text) > MAX_FINAL_BYTES)
-        throw Error("complete final is empty or exceeds capture bound");
+      const size = Buffer.byteLength(text);
+      if (!text) throw Error("complete final is empty");
+      if (size > MAX_FINAL_BYTES)
+        throw Error(
+          `the answer is ${size.toLocaleString("en-US")} bytes long and may be at most ` +
+            `${MAX_FINAL_BYTES.toLocaleString("en-US")}; ask for a shorter answer, or for one in a file`,
+        );
       let path = sessionPath;
       if (expectedSessionId) {
         const names = (await readdir(sessionPath)).filter((n) => n.endsWith(`_${expectedSessionId}.jsonl`));

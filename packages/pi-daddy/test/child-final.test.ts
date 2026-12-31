@@ -32,14 +32,14 @@ const events = [
   { type: "agent_end", willRetry: false },
   { type: "agent_settled" },
 ];
-async function capture(stream: unknown[] = events, persisted: unknown[] = entries) {
+async function capture(stream: unknown[] = events, persisted: unknown[] = entries, step = 7) {
   const root = await tempDir("child-final-");
   const path = join(root, "session.jsonl");
   await writeFile(path, persisted.map((e) => JSON.stringify(e)).join("\n") + "\n");
   const reader = new ChildFinalCapture();
   const bytes = Buffer.from(stream.map((e) => JSON.stringify(e)).join("\n") + "\n");
   // Force UTF-8 and JSON records across arbitrary byte boundaries.
-  for (let i = 0; i < bytes.length; i += 7) reader.observe(bytes.subarray(i, i + 7));
+  for (let i = 0; i < bytes.length; i += step) reader.observe(bytes.subarray(i, i + step));
   return { reader, path, result: await reader.finish(path) };
 }
 test("complete final retains all visible whitespace with exact current turn and branch identity", async () => {
@@ -132,6 +132,54 @@ test("actual Pi 1.0.4 captures parse without changing line-separator text; persi
       );
     }
   }
+});
+
+// Until 2026-12-29 the parent got the first 8,192 characters of such an answer; the rest of paid work was gone.
+test("an answer that cannot count as the final one is still handed back whole", async () => {
+  const text = "What I found so far, пример 漢字.\n".repeat(20_000);
+  const cutOff = { ...assistant, content: [{ type: "text", text }], stopReason: "length" };
+  const { result } = await capture(
+    [header, { type: "message_end", message: user }, { type: "message_end", message: cutOff }],
+    [header, row("u", null, user), row("a", "u", cutOff)],
+    65_536,
+  );
+  assert.equal(result.state, "unavailable");
+  assert.equal(result.state === "unavailable" && result.diagnosticText, text);
+});
+
+// Pi repeats every message of a run in one line at its end. Until 2026-12-29 a run that had looked at a few dozen
+// pictures lost its answer, because that line was over 32 MiB or its session over 64 MiB.
+test("a run that looked at many large pictures keeps its answer, and is read quickly", async () => {
+  const picture = { type: "image", data: "A".repeat(4 * 1024 * 1024), mimeType: "image/png" };
+  const seen = Array.from({ length: 20 }, (_, i) => ({
+    role: "toolResult",
+    toolCallId: `t${i}`,
+    toolName: "read",
+    content: [picture],
+    isError: false,
+    timestamp: 2,
+  }));
+  const from = Date.now();
+  const { result } = await capture(
+    [
+      header,
+      { type: "message_end", message: user },
+      ...seen.map((message) => ({ type: "message_end", message })),
+      { type: "message_end", message: assistant },
+      { type: "agent_end", messages: [user, ...seen, assistant] },
+      { type: "agent_settled" },
+    ],
+    [
+      header,
+      row("u", null, user),
+      ...seen.map((message, i) => row(`t${i}`, i ? `t${i - 1}` : "u", message)),
+      row("a", "t19", assistant),
+    ],
+    65_536,
+  );
+  assert.equal(result.state, "complete", JSON.stringify(result).slice(0, 300));
+  assert.equal(result.state === "complete" && result.text, visible);
+  assert.ok(Date.now() - from < 15_000, `took ${Date.now() - from} ms`);
 });
 
 test("unresolved final read cleanup stays attached to the initiating owner", async () => {
@@ -275,7 +323,7 @@ test("a settled run ending in a failed model request is marked as a provider fai
   const failed = (await run({ ...assistant, stopReason: "error", errorMessage: "overloaded" })).result;
   assert.deepEqual(failed, {
     state: "unavailable",
-    reason: "Error: no eligible current terminal assistant message",
+    reason: "Error: the request to the model failed: overloaded",
     diagnosticText: visible,
     providerError: true,
   });
@@ -287,4 +335,35 @@ test("a settled run ending in a failed model request is marked as a provider fai
   const unsettled = (await run({ ...assistant, stopReason: "error" }, false)).result;
   assert.equal("providerError" in unsettled, false, "a run still in progress has not failed yet");
   assert.equal("providerError" in (await capture()).result, false);
+});
+// 2026-12-30: a task, its context or a review can now be longer than a small model takes. Breaks if the provider's own
+// words ("prompt is too long: ...") are dropped, so that nobody learns that a shorter task or a larger model helps, or
+// if an answer that stopped at the model's greatest length only gets a sentence that nobody understands.
+test("a failed request is told in the provider's words, and an answer that became too long says so", async () => {
+  const reason = async (message: Record<string, unknown>) => {
+    const whole = { ...assistant, ...message };
+    const events = [header, { type: "message_end", message: user }, { type: "message_end", message: whole }];
+    const { result } = await capture(
+      [...events, { type: "agent_settled" }],
+      [header, row("u", null, user), row("a", "u", whole)],
+    );
+    return result.state === "unavailable" ? result.reason : "";
+  };
+  const tooLong = '400 {"error":{"message":"prompt is too long: 512345 tokens > 200000 maximum"}}';
+  assert.equal(
+    await reason({ content: [], stopReason: "error", errorMessage: `${tooLong}\n` }),
+    `Error: the request to the model failed: ${tooLong}`,
+  );
+  const page = await reason({ stopReason: "error", errorMessage: `<html>\n${"<p>bad gateway</p>\n".repeat(200)}` });
+  assert.match(page, /^Error: the request to the model failed: <html> <p>bad gateway<\/p> /);
+  assert.ok(page.length < 700 && !page.includes("\n"), page);
+  assert.equal(
+    await reason({ stopReason: "length" }),
+    "Error: the answer stopped at the greatest length of this model; ask for a shorter answer, or for one in a file",
+  );
+  assert.equal(
+    await reason({ stopReason: "error" }),
+    "Error: no eligible current terminal assistant message",
+    "without a word from the provider",
+  );
 });

@@ -23,6 +23,9 @@ export interface EpisodeOutcomeSignals {
   corrected: boolean;
   label: OutcomeLabel;
 }
+interface RecordedOutcome extends EpisodeOutcomeSignals {
+  ts: string;
+}
 interface CommitFact {
   sha: string;
   parents: string[];
@@ -39,7 +42,8 @@ export type GhRunner = (sha: string) => Promise<string | null>;
 
 async function command(cwd: string, file: string, args: string[]): Promise<GitCommandResult> {
   try {
-    const result = await execFileAsync(file, args, { cwd, maxBuffer: 32 * 1024 * 1024 });
+    // A whole history, or the change of one commit with a large table in it.
+    const result = await execFileAsync(file, args, { cwd, maxBuffer: 256 * 1024 * 1024 });
     return { stdout: result.stdout, code: 0 };
   } catch (error) {
     const failure = error as { stdout?: string; code?: number | string };
@@ -102,14 +106,15 @@ async function filesFor(runGit: GitRunner, sha: string): Promise<Set<string>> {
 }
 
 async function diffFor(runGit: GitRunner, from: string, to: string): Promise<string> {
-  const result = await runGit(["diff", "--binary", from, to, "--"]);
+  // Full object names tell two pictures or films apart as well as their contents would, in a line instead of a copy.
+  const result = await runGit(["diff", "--full-index", from, to, "--"]);
   if (result.code !== 0) throw new Error(`pi-daddy outcomes: git diff failed for ${from} and ${to}`);
   return result.stdout;
 }
 
 async function commitDiff(runGit: GitRunner, commit: CommitFact): Promise<string> {
   if (commit.parents[0]) return diffFor(runGit, commit.parents[0], commit.sha);
-  const result = await runGit(["show", "--format=", "--binary", "--root", commit.sha, "--"]);
+  const result = await runGit(["show", "--format=", "--full-index", "--root", commit.sha, "--"]);
   if (result.code !== 0) throw new Error(`pi-daddy outcomes: git show failed for ${commit.sha}`);
   return result.stdout;
 }
@@ -211,12 +216,30 @@ function ciFrom(value: string | null): CiSignal {
   }
 }
 
-async function corrections(activityPath: string): Promise<Set<string>> {
+/** The words of a message, or undefined when they were not kept or were deleted since. */
+async function keptWords(activityPath: string, prompt: ContentReference | undefined): Promise<string | undefined> {
+  if (!prompt?.ref) return undefined;
+  try {
+    return await readActivityContent(activityPath, prompt);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/**
+ * Whether the next message of the person corrected an episode; an episode without one is not listed. "unknown" when its
+ * words are not there, unless `prior` holds the answer from when they were.
+ */
+async function corrections(
+  activityPath: string,
+  prior: Map<string, RecordedOutcome>,
+): Promise<Map<string, boolean | "unknown">> {
   let text: string;
   try {
     text = await readFile(activityPath, "utf8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Map();
     throw error;
   }
   const parsed = readRecords(text);
@@ -230,23 +253,33 @@ async function corrections(activityPath: string): Promise<Set<string>> {
     list.push({ at: Date.parse(String(body.at)), prompt: body.prompt as ContentReference | undefined });
     turns.set(body.episodeId, list);
   }
-  const corrected = new Set<string>();
+  const corrected = new Map<string, boolean | "unknown">();
   for (const [episode, entries] of turns) {
     const next = entries.sort((a, b) => a.at - b.at)[1];
-    if (!next?.prompt?.ref) continue;
-    const prompt = (await readActivityContent(activityPath, next.prompt)).trimStart().toLowerCase();
-    if (CORRECTION_PREFIXES.some((prefix) => prompt.startsWith(prefix))) corrected.add(episode);
+    if (!next) continue;
+    const words = (await keptWords(activityPath, next.prompt))?.trimStart().toLowerCase();
+    const before = prior.get(episode);
+    // Only a text that was read can have led to "corrected", or after this message to "positive".
+    if (words !== undefined)
+      corrected.set(
+        episode,
+        CORRECTION_PREFIXES.some((prefix) => words.startsWith(prefix)),
+      );
+    else if (before?.corrected) corrected.set(episode, true);
+    else if (next.prompt?.ref && before?.label === "positive" && Date.parse(before.ts) >= next.at)
+      corrected.set(episode, false);
+    else corrected.set(episode, "unknown");
   }
   return corrected;
 }
 
-function priorSignals(ledgerText: string): Map<string, EpisodeOutcomeSignals> {
+function priorSignals(ledgerText: string): Map<string, RecordedOutcome> {
   const parsed = readRecords(ledgerText);
   if (parsed.damage) throw new Error(`grants ledger damaged at line ${parsed.damage.line}: ${parsed.damage.reason}`);
-  const prior = new Map<string, EpisodeOutcomeSignals>();
+  const prior = new Map<string, RecordedOutcome>();
   for (const record of parsed.records) {
-    const body = record.body as Partial<EpisodeOutcomeSignals> & { event?: unknown };
-    if (body.event === "episode_outcome" && body.episodeId) prior.set(body.episodeId, body as EpisodeOutcomeSignals);
+    const body = record.body as Partial<RecordedOutcome> & { event?: unknown };
+    if (body.event === "episode_outcome" && body.episodeId) prior.set(body.episodeId, body as RecordedOutcome);
   }
   return prior;
 }
@@ -268,7 +301,7 @@ export async function updateEpisodeOutcomes(options: {
   now?: Date;
   runGh?: GhRunner;
   runGit?: GitRunner;
-}): Promise<{ appended: number; outcomes: EpisodeOutcomeSignals[] }> {
+}): Promise<{ appended: number; outcomes: EpisodeOutcomeSignals[]; unread: number }> {
   const now = options.now ?? new Date();
   const runGit = options.runGit ?? ((args: string[]) => command(options.cwd, "git", args));
   let ledgerText = "";
@@ -281,13 +314,15 @@ export async function updateEpisodeOutcomes(options: {
   if (log.code !== 0) throw new Error("pi-daddy outcomes: git history could not be read");
   const commits = commitsFromLog(log.stdout);
   const branch = await defaultBranch(runGit);
-  const correctedEpisodes = await corrections(options.activityPath);
+  const prior = priorSignals(ledgerText);
+  const correctedEpisodes = await corrections(options.activityPath, prior);
   const commitsBySha = new Map(commits.map((commit) => [commit.sha, commit]));
   const children = commitChildren(commits);
   const latest = new Map<string, CommitFact>();
   for (const commit of commits)
     for (const episode of commit.episodes) if (!latest.has(episode)) latest.set(episode, commit);
   const outcomes: EpisodeOutcomeSignals[] = [];
+  let unread = 0;
   const commitDiffs = new Map<string, Promise<string>>();
   const inverseDiffs = new Map<string, Promise<string>>();
   const filesByCommit = new Map<string, Promise<Set<string>>>();
@@ -297,21 +332,23 @@ export async function updateEpisodeOutcomes(options: {
     const survived = (await gitIsAncestor(options.cwd, candidate.sha, branch, runGit)) && !reverted;
     const ci = ciFrom(await (options.runGh ?? ((sha) => defaultGh(options.cwd, sha)))(candidate.sha));
     const amended = await wasAmended(runGit, candidate, later, filesByCommit);
-    const corrected = correctedEpisodes.has(episodeId);
+    const corrected = correctedEpisodes.get(episodeId) ?? false;
     const oldEnough = now.getTime() - candidate.authoredMs >= FORTY_EIGHT_HOURS;
     const label: OutcomeLabel = !oldEnough
       ? "unknown"
-      : !survived || ci === "red" || corrected
+      : !survived || ci === "red" || corrected === true
         ? "negative"
-        : "positive";
-    outcomes.push({ episodeId, commit: candidate.sha, survived, ci, amended, corrected, label });
+        : corrected === "unknown"
+          ? "unknown"
+          : "positive";
+    if (oldEnough && label === "unknown") unread += 1;
+    outcomes.push({ episodeId, commit: candidate.sha, survived, ci, amended, corrected: corrected === true, label });
   }
-  const prior = priorSignals(ledgerText);
   let appended = 0;
   for (const outcome of outcomes) {
     if (sameSignals(prior.get(outcome.episodeId), outcome)) continue;
     await appendLedgerEvent({ path: options.ledgerPath }, buildEpisodeOutcomeEvent({ ...outcome, now }));
     appended += 1;
   }
-  return { appended, outcomes };
+  return { appended, outcomes, unread };
 }

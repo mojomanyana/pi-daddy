@@ -27,6 +27,7 @@ function oneLine(value: string, limit: number): string {
 function permissionAction(capability: string): string {
   const actions: Record<string, string> = {
     "tool:bash": "run shell commands",
+    "tool:powershell": "run PowerShell commands",
     "tool:write": "write files",
     "tool:edit": "edit files",
     "tool:delegate": "delegate work to another agent",
@@ -90,7 +91,7 @@ export async function selectPermission(
     ...(request.project
       ? [`Permission project: ${oneLine(clean(basename(request.project) || request.project), 60)}`]
       : []),
-    ...((request.capabilities ?? [request.capability]).includes("tool:bash")
+    ...((request.capabilities ?? [request.capability]).some((id) => id === "tool:bash" || id === "tool:powershell")
       ? ["Shell access can change files and run other commands."]
       : []),
     ...(request.recheckReason ? [request.recheckReason] : []),

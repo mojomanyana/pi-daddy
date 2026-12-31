@@ -1,6 +1,8 @@
 import {
   beginReviewedRequest,
   forgetReviewedRequest,
+  onlyReads,
+  readRequestStart,
   settleReviewedRequest,
   settleTaskReview,
   signoffReviewsRun,
@@ -16,13 +18,16 @@ import { beginContract, contractSummary, forgetContract } from "./request-contra
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { GrantsSession } from "./session.ts";
+import { offerDelegateForReview } from "./delegation-activation.ts";
+import { directorHere } from "./director-here.ts";
+import { directorOperation } from "../src/kernel/dispatch-operation.ts";
 import { createReviewBudget } from "./review-budget.ts";
 import {
   announcedPlanOnly,
-  asksForReview,
   delegationUnits,
   ENV_WORK_MODE,
   parseWorkMode,
+  reviewWish,
   standardWorkMode,
   type WorkModeSelection,
   type WorkModeSnapshot,
@@ -33,7 +38,7 @@ import { registerWorkModeCommand } from "./work-mode-command.ts";
 import { collectReviewDiff, formatReviewScopeBanner, resolveReviewScope, type ReviewScope } from "./review-scope.ts";
 import { createSkillHarnessGate } from "./skill-harness-gate.ts";
 import { beginReviewEvidence, forgetReviewEvidence, noteToolEnd, noteToolStart } from "./review-evidence.ts";
-import { beginRequestSnapshot, forgetRequestSnapshot, snapshotFailedInRepository } from "./request-snapshot.ts";
+import { forgetRequestSnapshot, snapshotFailedInRepository } from "./request-snapshot.ts";
 import {
   FINAL_REVIEW_BLOCKED_MESSAGE,
   FINAL_REVIEW_REQUIRED_MESSAGE,
@@ -354,17 +359,15 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     // The verify review (decision 2026-12-11) of the owning parent's request, when it can call `delegate`, the tool
     // the review hold asks for: on any delivered change when the user's own words ask for a review, on a change of
     // REVIEW_MIN_FILES files or REVIEW_MIN_LINES lines in Ambitious or with `verify` switched on, otherwise none.
+    const wish = reviewWish(asked);
+    const sized = wish !== "refused" && (selected?.mode === "ambitious" || featureOn("verify"));
+    // None at all when Director leads: it decides itself when work is checked, and who does it.
+    const rule: VerifyRule = directorHere(pi, session) ? "off" : wish === "asked" ? "any" : sized ? "size" : "off";
+    if (rule !== "off") offerDelegateForReview(pi, session);
     const active = (pi as any).getActiveTools;
     const callable = typeof active !== "function" || active().includes("delegate");
-    const owned = Boolean(state && !state.inherited && callable);
-    const verify: VerifyRule = !owned
-      ? "off"
-      : asksForReview(asked)
-        ? "any"
-        : selected?.mode === "ambitious" || featureOn("verify")
-          ? "size"
-          : "off";
-    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, beginRequestSnapshot(session, ctx.cwd), verify, lastPrompt);
+    const verify: VerifyRule = state && !state.inherited && callable ? rule : "off";
+    if (ctx?.cwd) beginReviewedRequest(session, ctx.cwd, "unread", verify, lastPrompt);
     // What this request runs, for the review; only the owning parent keeps a record (decision 2026-12-04).
     beginReviewEvidence(session);
     requestStart = owning
@@ -397,11 +400,24 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
     budget.noteText(text);
     if (text.trim()) lastReply = text;
   });
+  // Ahead of the review limits below, which depend on whether the start of the request could be read. A tool that was
+  // switched off costs no review round either.
+  pi.on("tool_call", async (event) => {
+    if (session.toolsOff?.has(event.toolName))
+      return {
+        block: true,
+        reason: `${event.toolName} was switched off by the user for this session. Go on without it.`,
+      };
+    if (!onlyReads(event.toolName)) await readRequestStart(session);
+  });
   pi.on("tool_call", (event, ctx) => {
     const call = event as { toolName: string; input?: unknown; toolCallId?: string };
     toolRanForRequest = true;
     const state = current(session);
     if (!state || state.inherited || delegationUnits(call.toolName, call.input) === undefined) return;
+    // The limits are for the reviews that the model starts, not for the jobs of a Director that leads.
+    const id = call.toolName === "delegate" && (call.input as { operation_id?: unknown } | undefined)?.operation_id;
+    if (directorOperation(id) && directorHere(pi, session)) return;
     const cwd = (ctx as { cwd?: string } | undefined)?.cwd;
     let scopeRefused = false;
     const ask = call.input as { role?: unknown; files?: unknown } | undefined;
@@ -431,7 +447,7 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
       ? {
           block: true as const,
           reason:
-            "Review did not run. Choose at most 12 distinct local text files, each at most 32 KiB and 64 KiB total, without links. Check the recorded scope first. No review round was spent.",
+            "Review did not run. Name only local text files, each once and none through a link, and check the recorded scope first. No review round was spent.",
         }
       : budget.toolCall(call.toolName, call.input, cwd, call.toolCallId);
     if (
@@ -602,7 +618,11 @@ export function registerWorkMode(pi: ExtensionAPI, session: GrantsSession) {
             console.warn("pi-daddy: the selected task could not confirm request usage.");
           });
       }
-      recordRequestHealth(pi, health, { print: ctx?.mode === "print", aborted: Boolean(event?.aborted) });
+      recordRequestHealth(pi, health, {
+        print: ctx?.mode === "print",
+        aborted: Boolean(event?.aborted),
+        quiet: directorHere(pi, session),
+      });
       clearWorkers(session);
     }
     efficiency = undefined;

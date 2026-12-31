@@ -271,9 +271,19 @@ export const MAX_SELECTABLE_DEPTH = 8;
 // needs the file to exist, which is no protection at all for the grant store — the escalation that mattered
 // was widening one that was already there.
 //
+// **`powershell` joined them on 2026-12-29.** Pi offers it on Windows beside or instead of `bash`, and it is the same
+// execution primitive; without an entry here a child received it with no question.
+//
 // The cost is real and was accepted deliberately: `build`, `plan` and `git-ops` all declare a writing tool, so
 // this prompts on most useful delegations until an approval is banked. R-25 is about exactly that fatigue.
-export const DEFAULT_GATED: Capability[] = ["tool:bash", "context:fork", "tool:write", "tool:edit", "tool:edit-diff"];
+export const DEFAULT_GATED: Capability[] = [
+  "tool:bash",
+  "tool:powershell",
+  "context:fork",
+  "tool:write",
+  "tool:edit",
+  "tool:edit-diff",
+];
 
 /**
  * Read the gate list, distinguishing **absent** from **explicitly empty**.

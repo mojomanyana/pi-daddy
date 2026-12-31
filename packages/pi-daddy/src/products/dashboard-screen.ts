@@ -214,7 +214,7 @@ export function activityDashboardItems(
         (skill) =>
           `Skill ${skill.name}: ${skill.active ? "declared active" : skill.read ? "read" : "available"}${skill.superseded ? ", superseded" : ""}`,
       ),
-      ...(task.prompt || task.final ? ["p prompt / f final (retained content only)"] : []),
+      ...(task.prompt?.ref || task.final?.ref ? ["p prompt / f final (retained content only)"] : []),
     ],
   }));
 }
@@ -291,6 +291,7 @@ function sessionKeys(screen: DashboardScreenState, selected: DashboardItem | und
 }
 const permissionDescriptions: Record<string, string> = {
   "tool:bash": "shell access",
+  "tool:powershell": "PowerShell access",
   "tool:write": "permission to write files",
   "tool:edit": "permission to edit files",
 };

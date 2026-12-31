@@ -1,4 +1,5 @@
 /** Child delivery is separate from a parent's catalog and from permission to grant a tool. */
+import { realpathSync } from "node:fs";
 import { toPiToolsAllowlist, type Capability } from "./resolve.ts";
 import { refusal, type StructuredRefusal } from "./refusals.ts";
 import { isMcpCapability, mcpToolRefs } from "./mcp.ts";
@@ -59,6 +60,41 @@ export const OPTIONAL_RUNTIME_TOOLS: ReadonlySet<string> = new Set([
 export function isReadOnlyCapabilitySet(capabilities: readonly Capability[]): boolean {
   return !capabilities.some((c) => mutatingOrShellTools.has(c) || isMcpCapability(c));
 }
+/**
+ * Tools that cannot change a worktree.
+ *
+ * **`tool:delegate` is deliberately NOT here, and that is a scope decision.** It was added, and it was true of
+ * the capability and false of the code: a routed child's cwd IS the leased root, `PI_DADDY_LEDGER` was
+ * passed through relative (`init` scaffolds `.pi/grants.jsonl`), and a `read` lease takes no kernel lock — so
+ * two delegating children classified `read` both created `.pi/` in one worktree and neither excluded the
+ * other. Making `tool:delegate` non-writing requires first making every child-inherited path absolute, and
+ * that is a change to the ledger and lease plumbing rather than to ADR-0035. Tracked as R-141.
+ *
+ * Each name is written out on purpose: a tool that is new, here or in `PARENT_PROXIED_TOOLS`, counts as changing files
+ * until somebody has looked at it.
+ */
+const KNOWN_READ_ONLY_TOOLS = new Set([
+  "tool:read",
+  "tool:grep",
+  "tool:find",
+  "tool:ls",
+  // These two only run tools the child holds itself, and every one of those must be in this list too.
+  "tool:codemode",
+  "tool:parallel",
+  // The parent runs these for the child. Scout's briefs and Bookie's notes lie outside the working copy.
+  "tool:scout_research",
+  "tool:scout_brief_read",
+  "tool:bookie_search",
+  "tool:bookie_read",
+  "tool:bookie_propose_memory",
+]);
+/**
+ * Is this a tool that is not known to only read? An `mcp:` or `ext:` id is a tool too, and one whose effects Daddy does
+ * not observe (2026-11-30). The other ids (`agent:`, `skill:`, `workspace:`, `context:`) give no tool.
+ */
+export function mayChangeFiles(capability: Capability): boolean {
+  return /^(?:tool|ext|mcp):/.test(capability) && !KNOWN_READ_ONLY_TOOLS.has(capability);
+}
 export interface ChildToolSource {
   readonly name: string;
   readonly sourceInfo?: Readonly<{ path?: string; source?: string }>;
@@ -83,6 +119,17 @@ export function snapshotChildTools(tools: readonly ChildToolSource[]): readonly 
   );
 }
 
+const realPath = (path: string) => {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+};
+/** Pi reports the path it was given, the extension knows its real one: they differ in a profile reached through a link. */
+const isDaddys = (tool: ChildToolSource | undefined, extensionPath: string) =>
+  tool?.sourceInfo?.path !== undefined && realPath(tool.sourceInfo.path) === realPath(extensionPath);
+
 /**
  * The catalog a plan checks for unknown capabilities: the session's, plus Daddy's own governed tools that the
  * live inventory shows registered by Daddy's own entrypoint (2026-11-30).
@@ -105,7 +152,7 @@ export function withGovernedTools(
   if (!sources || !extensionPath) return catalog;
   const registered = [...governedTools].filter((name) => {
     const entries = sources.filter((tool) => tool.name === name);
-    return entries.length === 1 && entries[0].sourceInfo?.path === extensionPath;
+    return entries.length === 1 && isDaddys(entries[0], extensionPath);
   });
   return registered.some((name) => !catalog.has(`tool:${name}`))
     ? makeCatalog([...catalog.entries, ...classifyToolNames(registered)], catalog.registryRefusal)
@@ -165,7 +212,7 @@ export function childToolDeliveryRefusal(
       governedTools.has(name) &&
       requested.includes("tool:delegate") &&
       !!context.extensionPath &&
-      (unobserved || source?.path === context.extensionPath);
+      (unobserved || (entries?.length === 1 && isDaddys(entries[0], context.extensionPath)));
     if (!builtin && !governed && !parentRun.has(name)) unavailable.push(name);
   }
   // With the MCP path closed (the switch is not `1`, or the session is not governed) an `mcp:` id is one more

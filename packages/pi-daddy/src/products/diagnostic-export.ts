@@ -8,9 +8,11 @@ import { parseRetentionJson } from "../governance/retention-json.ts";
 import { parseExecutionRetentionManifest, RETENTION_CONTENT_KINDS } from "../governance/retention-contract.ts";
 import { filterDiagnostic, type DiagnosticFormat } from "./diagnostic-filter.ts";
 
-const MAX_FILE = 16 * 1024 * 1024;
-const MAX_TOTAL = 128 * 1024 * 1024;
-const MAX_SOURCES = 1024;
+const MAX_FILE = 64 * 1024 * 1024;
+const MAX_TOTAL = 1024 * 1024 * 1024;
+const MAX_SOURCES = 10_000;
+/** The file in which the person names the sources: ten thousand paths with their hashes. */
+const MAX_SELECTION = 4 * 1024 * 1024;
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const object = (x: unknown): x is Record<string, unknown> => x !== null && typeof x === "object" && !Array.isArray(x);
 const pathValue = (x: unknown): x is string =>
@@ -40,7 +42,7 @@ interface InventoryEntry {
 }
 
 export function parseDiagnosticSelection(text: string, base: string): DiagnosticSelection {
-  const value = parseRetentionJson(text, 256 * 1024);
+  const value = parseRetentionJson(text, MAX_SELECTION);
   if (
     !object(value) ||
     value.version !== 1 ||
@@ -109,7 +111,7 @@ const reason = (error: unknown): string => {
 
 export async function exportDiagnostics(selectionPath: string, destination: string) {
   const selectedPath = resolve(selectionPath);
-  const selectedBytes = await readSource(selectedPath, 256 * 1024);
+  const selectedBytes = await readSource(selectedPath, MAX_SELECTION);
   const selection = parseDiagnosticSelection(
     new TextDecoder("utf-8", { fatal: true }).decode(selectedBytes),
     dirname(selectedPath),

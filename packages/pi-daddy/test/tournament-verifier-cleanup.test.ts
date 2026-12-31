@@ -107,7 +107,10 @@ test(
     const check = await runVerifyCommand(root, command, undefined, 0);
     assert.equal(check.passed, true, check.output.slice(-200));
     assert.equal(check.exitCode, 0);
-    assert.equal(check.output, "b".repeat(4000));
+    assert.equal(
+      check.output,
+      `[Only the last 100000 of ${2 * 256 * 1024 + 1} characters are below.]\n${"b".repeat(100_000)}`,
+    );
   },
 );
 
@@ -119,10 +122,10 @@ test(
   async () => {
     const root = await tempDir("tournament-verifier-overflow-");
     for (const stream of ["stdout", "stderr"]) {
-      const check = await runVerifyCommand(root, `node -e 'process.${stream}.write("x".repeat(256 * 1024 + 1))'`);
+      const check = await runVerifyCommand(root, `node -e 'process.${stream}.write("x".repeat(64 * 1024 * 1024 + 1))'`);
       assert.equal(check.passed, false, stream);
-      assert.match(check.output, /output limit/i);
-      assert.ok(check.output.length <= 4000);
+      assert.match(check.output, /Verifier printed more than 64 MiB and was stopped\./);
+      assert.ok(check.output.length <= 100_100);
     }
   },
 );

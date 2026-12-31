@@ -49,6 +49,8 @@ export async function initializeSessionAutoMode(
   environment: NodeJS.ProcessEnv,
   nativeSessionId: string,
   ctx?: ExtensionContext,
+  /** The user switched Auto off in the conversation before this one. */
+  autoOff = false,
 ): Promise<void> {
   const lifecycle = session.reloadLifecycle;
   let state = lifecycle.autoMode;
@@ -109,7 +111,9 @@ export async function initializeSessionAutoMode(
     }
     state = { nativeSessionId, reader, updates: Promise.resolve() };
   } else {
-    const initial = parseAutoModeDefault(environment[ENV_AUTO_MODE]);
+    const initial: ReturnType<typeof parseAutoModeDefault> = autoOff
+      ? { enabled: false, source: "session" }
+      : parseAutoModeDefault(environment[ENV_AUTO_MODE]);
     if (initial.source === "default") initial.enabled = defaultEnabled();
     const authority = await createAutoModeAuthority({ enabled: false, source: initial.source });
     try {

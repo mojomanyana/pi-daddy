@@ -5,7 +5,7 @@ import {
   detailForTimeline,
   parseActivityTimeline,
 } from "../src/products/activity-timeline.ts";
-import { ENV_PUBLIC_EVIDENCE_DIR } from "../src/kernel/env-names.ts";
+import { ENV_AUTO_MODE, ENV_AUTO_MODE_REF, ENV_PUBLIC_EVIDENCE_DIR } from "../src/kernel/env-names.ts";
 import { evidenceFromProvider } from "./execution-evidence-fixture.ts";
 import { executionEvidenceSummary } from "../extensions/execution-evidence.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
@@ -26,7 +26,7 @@ import { connectAutoMode } from "../src/governance/auto-mode-policy.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import grantsExtension from "../extensions/grants.ts";
@@ -50,8 +50,11 @@ import { acquireWorkspaceLease, ENV_WORKSPACE_LEASE_DIR } from "../src/governanc
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { claimTaskWriter } from "../extensions/task-worktree-writer.ts";
+import { createTaskDispatchController } from "../extensions/task-dispatch-controller.ts";
 import { TaskDispatch } from "../src/governance/task-dispatch.ts";
+import { openRuntimeSettlement } from "../src/governance/runtime-settlement.ts";
 import { recordLines } from "./record-fixtures.ts";
+import { definition } from "./delegation-harness.ts";
 
 after(cleanupTempDirs);
 
@@ -62,6 +65,9 @@ const KEYS = [
   ENV_MAX_DEPTH,
   ENV_GATED,
   ENV_APPROVED,
+  ENV_AUTO_MODE,
+  // What the session before left here would bring back its Auto setting.
+  ENV_AUTO_MODE_REF,
   ENV_LEDGER,
   ENV_FANOUT,
   ENV_PARENT_ID,
@@ -72,6 +78,7 @@ const KEYS = [
   // nobody had touched. The mechanism was right and the harness was leaking state between tests.
   ENV_WORKSPACE_PIN,
   ENV_WORKSPACE_LEASE_DIR,
+  "PI_DADDY_ACTIVITY_CONTENT",
 ];
 const saved = new Map<string, string | undefined>();
 
@@ -93,7 +100,20 @@ interface ToolSpec {
   ) => Promise<unknown>;
 }
 
-async function harness(env: Record<string, string>, existingDir?: string, durable = false, taskScope = false) {
+const oneTask = (request: any) =>
+  request.accept({ projectId: "project", taskId: "reviews", revision: 1, assertCurrent: async () => {} });
+
+async function harness(
+  env: Record<string, string>,
+  existingDir?: string,
+  durable = false,
+  taskScope?: (request: any) => void,
+  /**
+   * What this Pi has besides: tools of its own by name, the commands of all its skills and extensions, and who keeps
+   * the notes on the task.
+   */
+  more: { tools?: string[]; commands?: object[]; history?: (request: any) => void } = {},
+) {
   // `existingDir` lets a test stage `SKILL.md` definitions before the extension loads them.
   const dir = existingDir ?? (await tempDir("grants-fanout-"));
   for (const k of KEYS) if (!saved.has(k)) saved.set(k, process.env[k]);
@@ -121,8 +141,8 @@ async function harness(env: Record<string, string>, existingDir?: string, durabl
           events: {
             on: () => () => {},
             emit: (name: string, request: any) => {
-              if (name === "pi.task-history.v1.scope")
-                request.accept({ projectId: "project", taskId: "reviews", revision: 1, assertCurrent: async () => {} });
+              if (name === "pi.task-history.v1.scope") taskScope(request);
+              if (name === "pi.task-history.v1.bind") more.history?.(request);
             },
           },
         }
@@ -130,7 +150,8 @@ async function harness(env: Record<string, string>, existingDir?: string, durabl
     on: hooks.on,
     registerTool: (spec: ToolSpec) => void tools.set(spec.name, spec),
     registerCommand: (name: string, spec: any) => void commands.set(name, spec),
-    getAllTools: () => toolSources([...toolSources().map(({ name }) => name), "scout_research"]),
+    getAllTools: () => toolSources([...toolSources().map(({ name }) => name), "scout_research", ...(more.tools ?? [])]),
+    ...(more.commands ? { getCommands: () => more.commands } : {}),
     getActiveTools: () => [...activeTools],
     setActiveTools: (names: string[]) => {
       activeTools.clear();
@@ -796,7 +817,7 @@ test("delegate_all takes turns for same-copy writers while a reader and separate
     },
     dir,
     true,
-    true,
+    oneTask,
   );
   t.after(shutdown);
   const children = [
@@ -849,6 +870,198 @@ test("delegate_all takes turns for same-copy writers while a reader and separate
   const tasks = new TaskDispatch(dir, "project", "reviews").snapshot(1);
   assert.equal(tasks.admitted, 5);
   assert.equal(tasks.outstanding, 0);
+});
+
+// Breaks if `investigate` needs the writer's place again: a killed Pi can leave that place taken, and until somebody
+// frees it nobody could look into anything.
+test("investigate runs next to a writer reservation that was left behind", async (t) => {
+  const dir = await tempDir("grants-left-behind-");
+  await installPiFixture(dir, `process.stdout.write("the answer");`);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${dir}${delimiter}${oldPath}`;
+  t.after(() => {
+    process.env.PATH = oldPath;
+  });
+  await definition(dir, "investigate", "read, grep, find, ls, codemode, parallel");
+  await definition(dir, "debug", "read, grep, find, ls, bash");
+  const held = ["delegate", "read", "grep", "find", "ls", "codemode", "parallel", "bash"];
+  const env = {
+    [ENV_GRANT]: ["agent:investigate", "agent:debug", ...held.map((name) => `tool:${name}`)].join(","),
+    [ENV_GATED]: "",
+  };
+  const { tools, hooks, ctx, shutdown } = await harness(env, dir, true, oneTask, { tools: ["codemode", "parallel"] });
+  t.after(shutdown);
+  await hooks.get("before_provider_request")({ payload: { tools: held.map((name) => ({ name })) } }, ctx);
+  await claimTaskWriter(dir, dir, { cwd: dir, sessionId: "killed" }, "left-behind");
+  const delegate = async (agent: string) =>
+    (await tools.get("delegate")!.execute(agent, { agent, task: "look" }, undefined, undefined, ctx)) as any;
+  const looked = await delegate("investigate");
+  assert.match(looked.content[0].text, /the answer/);
+  for (const tool of ["tool:codemode", "tool:parallel"]) assert.ok(looked.details.granted.includes(tool), tool);
+  await assert.rejects(delegate("debug"), /already owns this working copy.*delete the folder pi-daddy\/task-writers/);
+});
+
+// Breaks if `delegate` is refused where Bookie cannot name the task, starts although the user paused it, or goes on with
+// an unreadable record without telling the user.
+test("a sub-agent starts without a task that cannot be looked up, unless the user paused it", async (t) => {
+  const bin = await tempDir("grants-no-task-");
+  await installPiFixture(bin, `process.stdout.write("the answer");`);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
+  t.after(() => {
+    process.env.PATH = oldPath;
+  });
+  const env = { [ENV_GRANT]: "tool:read,tool:delegate" };
+  const { dir, tools, ctx, shutdown } = await harness(env, undefined, true, (request) => request.unavailable());
+  t.after(shutdown);
+  const said: string[] = [];
+  Object.assign(ctx, { hasUI: true });
+  ctx.ui.notify = ((message: string) => void said.push(message)) as never;
+  const delegate = async (id: string) => {
+    const params = { task: "look", tools: ["read"] };
+    return ((await tools.get("delegate")!.execute(id, params, undefined, undefined, ctx)) as any).content[0].text;
+  };
+  assert.match(await delegate("no-task"), /the answer/);
+  const other = { cwd: dir, sessionId: "other" };
+  const otherWindow = createTaskDispatchController(
+    { emit: (name: string, request: any) => name === "pi.task-history.v1.scope" && oneTask(request) } as never,
+    () => other,
+    () => dir,
+  );
+  const expected = { projectId: "project", taskId: "reviews", selectionRevision: 1, revision: 0 };
+  await otherWindow.change({ action: "pause", expected }, () => {});
+  await assert.rejects(delegate("paused"), /dispatch is stopped/);
+  assert.deepEqual(said, []);
+  const journals = join(dir, "pi-daddy", "task-dispatch");
+  for (const entry of await readdir(journals, { recursive: true, withFileTypes: true }))
+    if (entry.isFile()) await writeFile(join(entry.parentPath, entry.name), "damaged");
+  for (const id of ["unreadable", "still-unreadable"]) assert.match(await delegate(id), /the answer/);
+  assert.equal(said.length, 1);
+  assert.match(said[0], /^Could not read whether this project's task is paused, so work goes on\./);
+});
+
+// Breaks if a folder opened under another name (through a link, or on Windows with other upper and lower case) loses its
+// task: Bookie knows the window by the name Pi was started with. Also breaks if each name gets a writer's place of its own.
+test("a folder opened under another name keeps its task and its one writer's place", async (t) => {
+  const home = await tempDir("grants-other-name-");
+  const [folder, link] = [join(home, "MyApp"), join(home, "short-cut")];
+  await mkdir(folder);
+  await symlink(folder, link, "junction");
+  await installPiFixture(folder, `process.stdout.write("the answer");`);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${folder}${delimiter}${oldPath}`;
+  t.after(() => {
+    process.env.PATH = oldPath;
+  });
+  await definition(folder, "build", "read, bash");
+  const notes: string[] = [];
+  const { tools, ctx, shutdown } = await harness(
+    { [ENV_GRANT]: "agent:build,tool:delegate,tool:read,tool:bash", [ENV_GATED]: "" },
+    link,
+    true,
+    (request) => (request.cwd === link ? oneTask(request) : request.unavailable()),
+    {
+      history: (request) => {
+        if (request.cwd === link) request.accept(({ state }: { state: string }) => void notes.push(state));
+      },
+    },
+  );
+  t.after(shutdown);
+  const delegate = async (id: string) =>
+    (await tools.get("delegate")!.execute(id, { agent: "build", task: "build" }, undefined, undefined, ctx)) as any;
+  assert.match((await delegate("starts")).content[0].text, /the answer/);
+  const tasks = new TaskDispatch(link, "project", "reviews").snapshot(1);
+  assert.equal(tasks.admitted, 1, "it counts against the task");
+  assert.equal(tasks.outstanding, 0);
+  assert.equal(notes[0], "admitted", "and is noted in its history");
+  const release = await claimTaskWriter(link, folder, { cwd: folder, sessionId: "other window" }, "same folder");
+  await assert.rejects(delegate("waits"), /already owns this working copy/);
+  release("settled");
+});
+
+// Breaks if a sub-agent changes files where no task counts it, keeps a second one away or lets the user stop it, if the
+// user is asked to allow one that is refused anyway, or if one that only reads is refused as well. Also breaks if
+// somebody who has no Bookie, or has switched its memory off, loses the sub-agents that change files.
+test("a changing sub-agent is refused in the home folder, with Auto off and in print mode; a reading one starts", async (t) => {
+  const bin = await tempDir("grants-reading-only-");
+  await installPiFixture(bin, `process.stdout.write("answer of " + process.env.PI_DADDY_DEFINITION);`);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${oldPath}`;
+  t.after(() => {
+    process.env.PATH = oldPath;
+  });
+  const refusal =
+    "This folder has no task that Daddy knows (home folder, Auto off, Bookie's memory off or pi -p), so sub-agents may " +
+    "read and review here, but not change files. Make the change yourself, or ask the user to type /bookie-task enable " +
+    "first; that does not help in the home folder.";
+  const unavailable = (request: any) => request.unavailable();
+  // Bookie says nothing at all in a folder that never had a task.
+  const silent = () => {};
+  const linux = process.platform === "linux" && process.arch === "x64";
+  const memoryOff = JSON.stringify({ bookie: { workspaceMemory: false } });
+  const places = [
+    { where: "home folder", bookie: unavailable, auto: "1", hasUI: true, changing: false },
+    { where: "Auto off", bookie: silent, auto: "0", hasUI: true, changing: false },
+    { where: "print mode", bookie: silent, auto: "1", hasUI: false, changing: false },
+    { where: "unreadable settings", bookie: silent, auto: "0", hasUI: true, settings: "{", changing: false },
+    { where: "memory off in this chat", bookie: silent, auto: "1", hasUI: true, changing: true },
+    { where: "memory off for good", bookie: silent, auto: "1", hasUI: false, settings: memoryOff, changing: true },
+    { where: "no Bookie", bookie: undefined, auto: "0", hasUI: true, changing: true },
+    // `twice`: another window has this conversation open too. Linux then keeps Daddy's records for that one alone.
+    { where: "home folder, twice", bookie: unavailable, auto: "1", hasUI: true, changing: false, twice: true },
+    { where: "Auto off, twice", bookie: silent, auto: "0", hasUI: true, changing: false, twice: true },
+    { where: "task by hand, twice", bookie: oneTask, auto: "0", hasUI: true, changing: true, twice: true },
+  ];
+  for (const { where, bookie, auto, hasUI, settings, changing, twice } of places) {
+    const dir = await tempDir("grants-reading-only-");
+    if (settings) await writeFile(join(dir, "ecosystem.json"), settings);
+    const roles = { investigate: "read, grep", build: "read, bash", orchestrator: "read, delegate" };
+    for (const [name, allowed] of Object.entries(roles)) await definition(dir, name, allowed);
+    const commands = [
+      ...(bookie ? [{ source: "extension", name: "bookie-task", sourceInfo: { path: "/fixture/bookie.ts" } }] : []),
+      ...Object.keys(roles).map((name) => ({
+        source: "skill",
+        name: `skill:${name}`,
+        sourceInfo: { path: join(dir, ".pi", "skills", name, "SKILL.md") },
+      })),
+    ];
+    if (twice && linux) await openRuntimeSettlement(dir, `fixture:${dir}`, await realpath(dir));
+    const { tools, ctx, shutdown } = await harness({ [ENV_AUTO_MODE]: auto }, dir, true, bookie, { commands });
+    let asked = 0;
+    Object.assign(ctx, { hasUI });
+    ctx.ui.select = (async (_title: string, options: string[]) => {
+      asked++;
+      return options.find((option) => option.includes("once"));
+    }) as never;
+    const run = async (tool: string, id: string, params: object) =>
+      (await tools.get(tool)!.execute(id, params as never, undefined, undefined, ctx)) as any;
+    try {
+      const reading = await run("delegate", "reads", { agent: "investigate", task: "look" });
+      assert.match(reading.content[0].text, /^answer of investigate/, where);
+      if (changing) {
+        const changed = await run("delegate", "changes", { agent: "build", task: "build" });
+        assert.match(changed.content[0].text, /^answer of build/, where);
+        continue;
+      }
+      for (const agent of ["build", "orchestrator"])
+        await assert.rejects(run("delegate", agent, { agent, task: "work" }), {
+          message: `delegation refused: ${refusal}`,
+        });
+      const children = ["investigate", "build"].map((agent) => ({ agent, task: "work" }));
+      const both = (await run("delegate_all", "both", { children })).details.outcomes;
+      assert.deepEqual(
+        both.map(({ ok, reason }: any) => ({ ok, reason })),
+        [
+          { ok: true, reason: undefined },
+          { ok: false, reason: refusal },
+        ],
+        where,
+      );
+      assert.equal(asked, 0, where);
+    } finally {
+      await shutdown();
+    }
+  }
 });
 
 test("an unresolved model is ledgered and starts no child process", async () => {
@@ -1513,7 +1726,10 @@ test("single and parallel delegates bind only the display purpose to the actual 
   const oldPath = process.env.PATH;
   process.env.PATH = `${bin}${delimiter}${oldPath ?? ""}`;
   try {
-    const { tools, dir, ctx } = await harness({ [ENV_GRANT]: "tool:read,tool:delegate" });
+    const { tools, dir, ctx } = await harness({
+      [ENV_GRANT]: "tool:read,tool:delegate",
+      PI_DADDY_ACTIVITY_CONTENT: "on",
+    });
     const one = (n: number) => ({
       task: `private instruction ${n}`,
       dashboardSummary: `Check case ${n}`,

@@ -120,7 +120,7 @@ export function loadProviderCatalog(extraModels: string[] = []): ProviderCatalog
       encoding: "utf8",
       shell: process.platform === "win32",
       timeout: 30000,
-      maxBuffer: 2 * 1024 * 1024,
+      maxBuffer: 64 * 1024 * 1024,
     },
   );
   const prefix = "PI_DADDY_CATALOG ";

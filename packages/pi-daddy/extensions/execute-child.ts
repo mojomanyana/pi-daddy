@@ -7,6 +7,7 @@ import { retainDiscoveryCleanupFailure } from "./session.ts";
 import type { CapacityReservation } from "../src/kernel/capacity.ts";
 import { runCapturedExecution } from "../src/executors/captured-execution.ts";
 import { capturedFinalSession, type ChildFinal } from "../src/executors/child-final.ts";
+import { runningPi } from "../src/executors/portable-child.ts";
 import type { CapturedWorkerCleanup } from "../src/kernel/captured-worker-contract.ts";
 import type { Delegation } from "../src/kernel/delegate.ts";
 import {
@@ -475,6 +476,7 @@ async function executePreparedChild(
         throw new GovernanceRefusal(refusal("EXECUTOR_UNAVAILABLE", session.executor.refusal));
       executorEntered = true;
       onExecutorEntry();
+      const ownPi = runningPi();
       const output = await runCapturedExecution({
         executionId,
         terminalUi: false,
@@ -485,8 +487,7 @@ async function executePreparedChild(
           input.capacityReservation?.bindOwnership(identity);
           await preparedWorkspace?.lease.attachCapturedWorker(identity);
         },
-        command: "pi",
-        args,
+        ...(ownPi ? { command: process.execPath, args: [ownPi, ...args] } : { command: "pi", args }),
         env: {
           ...mergeChildEnv(process.env, parentTools ? { ...plan.env, ...parentTools.env } : plan.env),
           ...(input.inspection ? { PI_DADDY_INSPECTION_V1: JSON.stringify(input.inspection) } : {}),

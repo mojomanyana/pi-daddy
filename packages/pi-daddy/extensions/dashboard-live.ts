@@ -56,7 +56,7 @@ export function registerDashboardLive(
     }
     // Pair using Pi's call identity; expose only a local ordinal. Raw arguments and results stay in Pi.
     const callId =
-      typeof value.toolCallId === "string" && value.toolCallId.length <= 200 ? value.toolCallId : undefined;
+      typeof value.toolCallId === "string" && value.toolCallId.length <= 4096 ? value.toolCallId : undefined;
     let call = callId ? calls.get(callId) : undefined;
     if (tool && kind === "tool start") {
       call = {

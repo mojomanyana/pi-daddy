@@ -28,6 +28,7 @@ const keys = [
 ];
 const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 for (const key of keys) delete process.env[key];
+process.env.PI_DADDY_ACTIVITY_CONTENT = "on";
 let session;
 let calls = 0;
 let entered;

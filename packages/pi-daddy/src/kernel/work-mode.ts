@@ -98,17 +98,100 @@ export const REVIEW_ROUNDS_BY_SIZE: Record<TaskSize, number> = { small: 0, mediu
  */
 export const REVIEW_MIN_FILES = 2;
 export const REVIEW_MIN_LINES = 60;
+/** What the user's own words say about a review of the work. */
+export type ReviewWish = "asked" | "mentioned" | "refused" | "none";
+const REVIEW_WORD = /\breview(?:s|ed|er|ers|ing)?\b|\bsecond opinion\b/i;
+/** Between two clauses. Not a dot in a file name; "built and reviewed" and "so far" stay together. */
+const CLAUSE_BREAK =
+  /[.!?;:,](?=\s|$)|[\n()]|\s[-–—+&/]\s|\s(?=(?:and|but|then|so|or|because|und|aber|dann)\s(?!reviewed\b|far\b))/i;
+/** What may come before an instruction: "then please", "can you", "I'd like you to", "once it works". */
+const LEAD = new RegExp(
+  "^[^\\w'\"`“‘]*(?:(?:and|but|then|so|or|und|aber|dann|please|pl[sz]|bitte|also|just|now|first|\\w+ly|afterwards|next|instead|" +
+    "you(?: can| could| should| must)?|(?:can|could|would|will) (?:you|I|we|someone)|(?:I )?(?:need|have) to|let['’]s|" +
+    "(?:I|we)(?:['’]d| would)? (?:want|need|like) you to|(?:be sure|remember|(?:don['’]?t|do not|never) forget) to|" +
+    "make sure(?: to| that)?|this time|(?:at|in) the end|(?:when|once) (?:(?:you|it|that|all|everything)(?:['’]| )\\w+ ?)?(?:done|finished|ready)?)\\s+)*",
+  "i",
+);
+/** After "a review". Another noun there ("a review page", "the review score") makes it a part of the product. */
+const END =
+  "(?=$| (?:of|by|from|for|before|after|when|once|until|at|on|in|with|that|to|first|again|please|too|now|this|" +
+  "afterwards|here|if|myself|machen|davon|nötig|needed|necessary|required)\\b)";
+const WORDS = "(?:(?!(?:of|in|for|to|from|on|with|without|until|before|that|who|not|skip)\\b)\\S+ ){0,4}?";
+const A_REVIEW =
+  `${WORDS}(?:(?:\\w+-)?review(?:er)?(?: agent| step| report)?|second opinion|two reviews|reviews(?= from \\w+ agents)|` +
+  `(?<=\\b(?:do|get|run) )one)${END}`;
+const AN_AGENT = "(?:(?:an?|another|the) (?:[\\w-]+ )?(?:agent|reviewer|model)|someone(?: else)?)";
+const THE_WORK =
+  "(?:it|this|that|them|everything|(?:the|your|my|our|all|any)(?: [\\w-]+)?? (?:code|changes?|diff|pr|patch|result|work|fix))\\b";
+const WE = "(?:(?:I|we|it|this|that)(?:['’](?:ll|d)| will| would)? )?";
+const NOT = "(?:(?:I|we) )?(?:do not|don['’]?t|never|can(?:not|['’]?t)|must not|nothing|no|nicht)";
+const DELIVER = "(?:merg|commit|push|ship|releas|deploy|deliver|finish|stop)\\w*";
+/** "fix the login form": a piece of work. Not "show the order", "add a product", "fix cards": those may have a review. */
+const WORK =
+  `(?:implement|build|fix|refactor|rework|add|write|create|change|rename|migrate|port|do(?= (?:it|th\\w+) )|${DELIVER}) ` +
+  "(?:(?!(?:an?|each|every|of|in|on|for|from|when|that)\\b)\\S+ ){1,5}?(?<!\\w[^\\Wsiu]s )";
+const starts = (ways: string[]) => new RegExp(`^(?:${ways.join("|")})`, "i");
+/** How a clause starts that asks for a review of the work. */
+const ASKS = starts([
+  // "review it", "review src/foo.ts"; not "review.ts crashes", "Review form does not submit", "Review comments: ..."
+  "(?:(?:mind|start) reviewing|(?:do |help (?:me )?)?(?:re-?)?review)\\b(?![-_\\\\]|\\.\\w|/\\S*[./]| (?:comments?|feedback|" +
+    "findings|notes)$| found\\b|(?: (?!the|my|what|how)[\\w-]+){1,2} (?:is|are|does|has|can|should|must|shows|fails|\\w+n['’]t)\\b)",
+  // "do a final review", "it needs review", "finish with a review", "use a reviewer agent", "get a second opinion"
+  `(?:do|run|start|perform|make|get|have|give|request|ask (?:${AN_AGENT} )?for|${WE}(?:needs?|want|like)|use|spawn|mach|` +
+    `(?:(?:start|(?:double-)?check|${DELIVER}) ${WORDS})?with) ${A_REVIEW}`,
+  // "implement the export with a final review at the end"; not "fix the card with a review that has no author"
+  `${WORK}with ${A_REVIEW}(?=$| (?:at the end|before|after|when|once|afterwards)\\b| (?:by|from) ${AN_AGENT}| of ${THE_WORK})`,
+  // "a code review please", "just a quick review of the diff"
+  `(?:(?:an?|ein|code|pr|peer|quick|final|full) )*review (?:please|machen|of ${THE_WORK})`,
+  // "have the change reviewed", "I want this reviewed before I merge", "it's reviewed"
+  `${WE}(?:have|get|want|need|let|it['’]s) (?:\\S+ ){0,7}?reviewed${END}`,
+  // "let another agent review it", "make the reviewer check the tests"
+  `(?:have|let|get|ask|make|need) ${AN_AGENT} (?:to )?(?:review|check|look|go over)\\b`,
+  // "never merge without a review", "don't stop until a reviewer approves", "don't skip the review"
+  `${NOT} (?:\\w+ ){0,3}?(?:(?:skip|forget) ${A_REVIEW}|ohne review|` +
+    `${DELIVER} (?:\\S+ ){0,4}?(?:without|until|before) (?:\\S+ ){0,4}?review)`,
+  // "we will ship after a review", "after the review, commit", "let me know when the review is done"
+  `${WE}${DELIVER} (?:\\S+ ){0,4}?(?:after|once|when) (?:\\S+ ){0,3}?review(?:ed)?${END}`,
+  `(?:after|${WE}wait for|let me know when) the review(?: is done)?$`,
+]);
+/** How a clause starts that turns one down, or in which the user does it. */
+const REFUSES = starts([
+  // "no review needed", "skip the review", "there is no need to have it reviewed", "leave the review to me"
+  `(?:there is |${WE}needs? )?(?:no|kein|skip|leave|never mind|no need (?:for|to)) (?!(?:a )?second)${WORDS}` +
+    `(?:\\w+-)?review(?:s|er|ed)?${END}|not a review\\b`,
+  // "without a review", "fix the typo without a code review"; not "hide the product without a review"
+  `(?:\\w+ (?:(?:it|this|that) )?|${WORK})?(?:without|ohne) ${WORDS}review${END}`,
+  // "don't review it", "this doesn't need a review", "you don't need to review it", "do not start a reviewer"
+  `${WE}(?:do(?:es)? not|do(?:es)?n['’]?t|need not|never|nobody needs) (?:(?:need|have|want|to|be|run|start|do|use|ask for|bother with|spend time on|` +
+    `an?|any|the|this|code|further) )*review(?:s|er|ers|ed)?(?: ${THE_WORK}|${END})`,
+  // "a review is not necessary", "review not needed"
+  "(?:an? |the )?reviews? (?:is |are )?(?:not|isn['’]?t|aren['’]?t) (?:needed|necessary|required)",
+  // "I'll review it myself", "let me review it", "we will do the review"
+  "(?:I|we|let me)(?:['’](?:ll|d)|['’]m going| will| can| want| would)?(?: like| rather)?(?: to)? " +
+    `(?:do the review\\b|review(?: ${THE_WORK}|$))`,
+]);
 /**
- * Whether the user's own request asks for a review: it contains the word review, reviews, reviewed, reviewer,
- * reviewers or reviewing as a whole word, in any case ("preview" and "review_queue" do not count). Deliberately
- * narrow and literal, so the rule can be stated to a user in one sentence.
+ * Reads the user's own request clause by clause. One that starts with a review as the thing to do ("review it", "have it
+ * reviewed", "never merge without a review") asks for it; one that starts by turning it down ("no review needed", "I'll
+ * review it myself") refuses it. Every other use of the word ("add a reviewer field", "products without reviews") only
+ * mentions it: the model may start one review, none is demanded. A review command always asks.
  */
-export function asksForReview(text: string): boolean {
-  return /\breview(?:s|ed|er|ers|ing)?\b/i.test(text);
+export function reviewWish(text: string): ReviewWish {
+  if (!REVIEW_WORD.test(text)) return "none";
+  if (/(?:^|\s)\/(?:skill:review|principal-review-branch)/i.test(text)) return "asked";
+  const clauses = text.split(CLAUSE_BREAK).map((clause) => clause.replace(LEAD, "").replace(/\s+/g, " ").trim());
+  const left = clauses.filter((clause) => !REFUSES.test(clause));
+  if (left.some((clause) => ASKS.test(clause))) return "asked";
+  return left.length < clauses.length ? "refused" : "mentioned";
 }
-/** Review rounds the model may start: by size, and one at any size when the user's request itself asks for a review. */
+/** Whether the user's own request asks for a review of the work, so that the delivery is held until one ran. */
+export const asksForReview = (text: string): boolean => reviewWish(text) === "asked";
+/**
+ * Review rounds the model may start: by the size it stated, one when it stated none, and one at any size when the
+ * user's request speaks of a review. (A refused review is none: review-budget.ts.)
+ */
 export const reviewRoundLimit = (size: TaskSize | undefined, requested: boolean) =>
-  Math.max(size ? REVIEW_ROUNDS_BY_SIZE[size] : 0, requested ? 1 : 0);
+  requested || !size ? 1 : REVIEW_ROUNDS_BY_SIZE[size];
 const REVIEW_AGENTS = new Set(["review", "review-perf", "review-security"]);
 /** Whether a tool call starts a review round: a review delegate, a parallel call with one, or a review quick_review. */
 export function startsReviewRound(toolName: string, input: unknown): boolean {

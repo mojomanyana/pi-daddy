@@ -29,7 +29,8 @@ const SCOUT_PUBLIC =
   "# Scout public research\n\nAnswer the public research question through `scout_research`.\n";
 const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
-async function runRoot(env: Record<string, string> = {}) {
+/** With `alsoWrites` the role may change files too, so it needs the place of a writer. */
+async function runRoot(env: Record<string, string> = {}, alsoWrites = false) {
   const root = await mkdtemp(join(tmpdir(), "daddy-parent-run-"));
   const agent = join(root, "agent"),
     bin = join(root, "bin"),
@@ -46,7 +47,9 @@ async function runRoot(env: Record<string, string> = {}) {
       cacheWarming: "off",
     }),
   );
-  if (process.env.DADDY_TEST_SCOUT_PUBLIC_SKILL)
+  if (alsoWrites)
+    await writeFile(join(skill, "SKILL.md"), SCOUT_PUBLIC.replace("allowed-tools: ", "allowed-tools: write, "));
+  else if (process.env.DADDY_TEST_SCOUT_PUBLIC_SKILL)
     await copyFile(process.env.DADDY_TEST_SCOUT_PUBLIC_SKILL, join(skill, "SKILL.md"));
   else await writeFile(join(skill, "SKILL.md"), SCOUT_PUBLIC);
   const architect = join(root, "skills", "architect");
@@ -89,7 +92,7 @@ async function runRoot(env: Record<string, string> = {}) {
     "-e",
     grants,
     "--tools",
-    "read,scout_research,delegate,delegate_describe" + (mixed ? ",delegate_all" : ""),
+    "read,scout_research,delegate,delegate_describe" + (mixed ? ",delegate_all" : "") + (alsoWrites ? ",write" : ""),
     "--provider",
     PROVIDER,
     "--model",
@@ -159,7 +162,9 @@ test("a selected task launches Scout and Architect once each under the bound Pi 
 });
 
 test("correcting a proven unstarted Scout request preserves Architect and reuses the corrected operation", async () => {
-  const run = await runRoot({ DADDY_TEST_SELECTED_TASK: "1", DADDY_TEST_RECOVER_WRITER: "1" });
+  // Nobody is there to allow writing, so the question is switched off.
+  const env = { DADDY_TEST_SELECTED_TASK: "1", DADDY_TEST_RECOVER_WRITER: "1", PI_DADDY_GATED: "" };
+  const run = await runRoot(env, true);
   try {
     assert.equal(run.result.code, 0, run.result.stderr);
     const end = (id: string) => run.events.find((e) => e.type === "tool_execution_end" && e.toolCallId === id)?.result;

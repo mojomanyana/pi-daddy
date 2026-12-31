@@ -121,6 +121,19 @@ test("the prompt shows the task, so the human sees what they are approving", asy
   assert.match(shown, /fix the docs typos/, "the task is shown for context");
 });
 
+// Breaks if a human is asked for PowerShell without being told what a shell can do.
+test("the prompt for PowerShell says what the one for bash says", async () => {
+  for (const [capability, action] of [
+    ["tool:bash", "run shell commands"],
+    ["tool:powershell", "run PowerShell commands"],
+  ]) {
+    const { ui, calls } = recordingUI("Deny");
+    await createApprovalGate({ ui, hasUI: true, mode: "tui" }).request(req({ capability }));
+    assert.ok(calls[0].title.includes(`Allow docs-writer to ${action}?`), calls[0].title);
+    assert.match(calls[0].title, /Shell access can change files and run other commands\./);
+  }
+});
+
 test("when task is absent the prompt has no stray task line", async () => {
   const { ui, calls } = recordingUI("Deny");
   await createApprovalGate({ ui, hasUI: true, mode: "tui" }).request(req({ task: undefined }));

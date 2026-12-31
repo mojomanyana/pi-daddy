@@ -21,6 +21,7 @@ import { BoundedReadCleanupError } from "../src/kernel/bounded-read.ts";
 import { readBoundedTextSync } from "../src/kernel/bounded-read-sync.ts";
 import { isAbsolute, relative, resolve } from "node:path";
 import {
+  CONTEXT_MAX_BYTES,
   CONTEXT_RANK,
   fenceContext,
   selectPrunedTurns,
@@ -66,9 +67,6 @@ export interface StagedHandoff {
     rule?: string;
   };
 }
-
-/** 64 KiB per file before the fence's own budget sees it, so one large file cannot starve the others. */
-const MAX_FILE_BYTES = 64 * 1024;
 
 export function createHandoffStager(input: StagingInput) {
   return (granted: ContextRequest, options: { keepTurnIds?: readonly string[] } = {}): StagedHandoff => {
@@ -117,6 +115,8 @@ export function createHandoffStager(input: StagingInput) {
         sections.push({
           label: `parent turn ${turn.id}`,
           body: turn.text,
+          // Who names a number asks for these turns. Otherwise a rule picked them, and they stay few.
+          kind: granted.turns === undefined ? "picked turn" : "turn",
           keepRank: (matched.has(turn.id) ? CONTEXT_RANK.fileMatchedTurn : CONTEXT_RANK.recentTurn) + index,
         });
       });
@@ -201,12 +201,11 @@ function readSection(cwd: string, path: string): ContextSection {
     return refuse("outside this session's working directory");
   try {
     const read = readBoundedTextSync(absolute, {
-      maxBytes: MAX_FILE_BYTES,
+      maxBytes: CONTEXT_MAX_BYTES,
       prefix: true,
       confinedRoot: root,
     });
-    const note = read.truncated ? " (incomplete: bounded file prefix)" : "";
-    return { label: `${path}${note}`, body: read.text };
+    return { label: path, body: read.text, size: read.size, kind: "file" };
   } catch (error) {
     if (error instanceof BoundedReadCleanupError) throw error;
     return { label: path, body: `(could not be read: ${error instanceof Error ? error.message : String(error)})` };

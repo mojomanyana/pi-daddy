@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -169,4 +170,73 @@ test("a changed symlink cannot receive credit as a normal file read", { skip: pr
   rmSync(join(dir, "link"));
   symlinkSync("/external-file", join(dir, "link"));
   assert.equal(reviewCandidatePaths(dir, base), undefined);
+});
+
+// Breaks if the look at a checkout asks for the real place of a folder again for every file in it. On Windows that
+// was two thirds of the time: about 15,000 files used up the ten seconds, and the delivery ended BLOCKED.
+test("the folders of a large checkout are looked up once in each pass, not once for each file", (t) => {
+  const { dir, write, id } = checkout(t);
+  mkdirSync(join(dir, "src"));
+  for (let i = 0; i < 150; i++) write(`src/${i}.ts`, String(i));
+  const asked = t.mock.method(fs, "realpathSync");
+  syncBuiltinESMExports();
+  try {
+    assert.ok(id());
+  } finally {
+    asked.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(asked.mock.callCount() < 20, `${asked.mock.callCount()} times for 150 files in one folder`);
+});
+
+// Breaks if files are read through a folder that a link has taken the place of, or if the refusal does not say why.
+test("a folder that became a link is not looked through", (t) => {
+  const { dir, git, write, id } = checkout(t);
+  mkdirSync(join(dir, "src"));
+  for (const name of ["a", "b", "c"]) write(`src/${name}`, name);
+  git("add", ".");
+  assert.ok(id());
+  renameSync(join(dir, "src"), join(dir, "elsewhere"));
+  symlinkSync(join(dir, "elsewhere"), join(dir, "src"), "junction");
+  const reasons: string[] = [];
+  assert.equal(
+    reviewCandidateIdentity(dir, (why) => reasons.push(why)),
+    undefined,
+  );
+  assert.deepEqual(reasons, ["the folder of src/a is reached through a link"]);
+});
+
+// Breaks if a checkout that is too large to look through is refused without its size, the limit and what helps.
+test("a checkout that cannot be looked through in time, or is too large, says so with its size", (t) => {
+  const { dir, git, write } = checkout(t);
+  const why = () => {
+    const reasons: string[] = [];
+    assert.equal(
+      reviewCandidateIdentity(dir, (reason) => reasons.push(reason)),
+      undefined,
+    );
+    return reasons;
+  };
+  for (const name of ["a", "b", "c"]) write(name, name);
+  // The clock jumps over the ten seconds when the first file is opened.
+  const start = Date.now();
+  const opened = t.mock.method(fs, "openSync");
+  const clock = t.mock.method(Date, "now", () => start + (opened.mock.callCount() ? 11_000 : 0));
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(why(), [
+      "Daddy could not look through its 3 files in 10 seconds; name what does not belong to the project in .gitignore",
+    ]);
+  } finally {
+    clock.mock.restore();
+    opened.mock.restore();
+    syncBuiltinESMExports();
+  }
+  mkdirSync(join(dir, "foreign"));
+  git("-C", join(dir, "foreign"), "init", "-q");
+  assert.deepEqual(why(), ["foreign/ is a repository of its own or no ordinary file"]);
+  rmSync(join(dir, "foreign"), { recursive: true });
+  rmSync(join(dir, ".git"), { recursive: true });
+  write(".git", "not the place of a repository");
+  assert.deepEqual(why(), ["Git could not list its files"]);
 });

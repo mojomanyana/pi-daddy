@@ -130,6 +130,47 @@ test("export deduplicates identical payloads, records both hashes, preserves sou
   await assert.rejects(exportDiagnostics(join(root, "selection.json"), destination), { code: "EEXIST" });
 });
 
+test("a session of 40 MiB with one line of 37 MiB is exported whole, and its private parts are still removed", async () => {
+  // Breaks when: one line may be 16 MiB again, or the strict JSON reader takes a whole string with one pattern, which
+  // fails at about eight million characters. Either way the whole file was left out as "unreadable".
+  const root = await tempDir("export-long-");
+  const long = 'He said "привет" \\ and went on. '.repeat(450_000);
+  const line = (id: string, content: unknown) =>
+    JSON.stringify({ type: "message", id, parentId: null, message: { role: "assistant", content } });
+  const inner = JSON.stringify({ env: { KEY: "PRIVATE_ENV" }, text: long });
+  const source = join(root, "session.jsonl");
+  await writeFile(
+    source,
+    [
+      sessionBytes().toString().split("\n")[0],
+      line("a", [
+        { type: "text", text: long },
+        { type: "toolCall", id: "call", name: "write", arguments: { inner } },
+      ]),
+      line("b", [{ type: "text", text: long.slice(0, 5_000_000) }]),
+      "",
+    ].join("\n"),
+  );
+  assert.ok((await stat(source)).size > 40 * 1024 * 1024);
+  const selection = join(root, "selection.json");
+  await writeFile(
+    selection,
+    JSON.stringify({ version: 1, sources: [{ path: source, format: "session" }], retentionRoots: [] }),
+  );
+  await exportDiagnostics(selection, join(root, "out"));
+  const [row] = JSON.parse(await readFile(join(root, "out", "inventory.json"), "utf8")).entries;
+  assert.equal(row.status, "included", row.reason);
+  const text = await readFile(join(root, "out", row.path), "utf8");
+  assert.doesNotMatch(text, /PRIVATE_ENV/);
+  const [, first, second] = text
+    .trim()
+    .split("\n")
+    .map((entry) => JSON.parse(entry));
+  assert.ok(first.message.content[0].text === long, "the text is whole");
+  assert.ok(JSON.parse(first.message.content[1].arguments.inner).text === long, "the text inside a text is whole");
+  assert.ok(second.message.content[0].text === long.slice(0, 5_000_000), "the next line is whole");
+});
+
 test("missing, changed-digest, malformed and symlink sources are recorded without including their bytes", async () => {
   const root = await tempDir("diagnostic-export-missing-");
   await writeFile(join(root, "value.txt"), "hidden source");

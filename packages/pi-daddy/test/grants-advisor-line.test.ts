@@ -14,7 +14,7 @@ import { grantsCommand } from "../extensions/grants-command.ts";
 
 function render(
   advisor: { decider: string; taskEgress: "digest" | "raw"; refusal?: string },
-  definition = false,
+  definitions: string[] = [],
 ): Promise<string> {
   let out = "";
   const catalog = { all: [], byKind: () => [] };
@@ -30,14 +30,12 @@ function render(
       depth: 0,
       maxDepth: 2,
       catalog,
-      definitions: definition
-        ? new Map([
-            [
-              "review",
-              { name: "review", description: "review", allowedTools: "Read", body: "review", source: "/review" },
-            ],
-          ])
-        : new Map(),
+      definitions: new Map(
+        definitions.map((name) => [
+          name,
+          { name, description: "review", allowedTools: "Read", body: "review", source: "/review" },
+        ]),
+      ),
       sessionApprovals: new Set(),
       inheritedApprovals: new Map(),
       previewDelegation: async () => ({
@@ -60,7 +58,16 @@ test("retired advisor fields do not advertise or activate a runtime adviser", as
 });
 
 test("/grants shows each definition's model and thinking with sources", async () => {
-  const output = await render({ decider: "none", taskEgress: "digest" }, true);
+  const output = await render({ decider: "none", taskEgress: "digest" }, ["review"]);
   assert.match(output, /review.*model anthropic\/claude-opus-4-6 \(definition\)/);
   assert.match(output, /thinking high \(definition\)/);
+});
+
+// Breaks if /grants shows only the first twelve again: the line at session start names 24 and says that /grants lists
+// the rest, so those after the twelfth could be seen nowhere.
+test("/grants lists every definition", async () => {
+  const names = Array.from({ length: 60 }, (_, i) => `role-${i}`);
+  const output = await render({ decider: "none", taskEgress: "digest" }, names);
+  for (const name of names) assert.match(output, new RegExp(`allow  ${name}  \\[`));
+  assert.doesNotMatch(output, /not shown/);
 });

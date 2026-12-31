@@ -10,6 +10,7 @@
  */
 import { createHash } from "node:crypto";
 import type { CapturedSessionBranch } from "../governance/native-session.ts";
+import { MAX_SESSION_BYTES } from "./child-final.ts";
 import { WORKER_ENTRY, workerNote, type WorkerNote } from "./worker-metrics.ts";
 import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { SessionManager, type FileEntry } from "@earendil-works/pi-coding-agent";
@@ -27,6 +28,7 @@ import {
 } from "./child-usage.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { privateFolder } from "../kernel/private-session.ts";
 
 import { inspectBranch, type InspectionResult } from "./inspection-results.ts";
 export interface ChildUsageObservation {
@@ -118,7 +120,8 @@ export async function activitySessionFor(planArgs: string[], executionId: string
     };
   }
   // Private to this uid (mkdtemp is 0o700) and named by the execution so a leaked directory is attributable.
-  const directory = await mkdtemp(join(tmpdir(), `pi-daddy-${executionId.replace(/[^a-zA-Z0-9_-]/g, "_")}-`));
+  const name = `pi-daddy-${executionId.replace(/[^a-zA-Z0-9_-]/g, "_")}-`;
+  const directory = await mkdtemp(join(privateFolder() ?? tmpdir(), name));
   const path = join(directory, "session.jsonl");
   const noSession = planArgs.indexOf("--no-session");
   const args =
@@ -147,8 +150,6 @@ async function exactSessionFile(directory: string, id: string | undefined): Prom
 const TOKEN_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"] as const;
 const COST_FIELDS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
 
-// Match final capture's bound; oversized or damaged accounting stays unknown, never a partial total.
-const MAX_USAGE_SESSION_BYTES = 64 * 1024 * 1024;
 const ENTRY_TYPES = new Set([
   "message",
   "model_change",
@@ -223,7 +224,8 @@ async function readChildUsage(
   const toolTotals = new Map<string, boolean>();
   const pendingTools = new Set<string>();
   try {
-    const read = await readBoundedBytes(resolved, { maxBytes: MAX_USAGE_SESSION_BYTES, timeoutMs: 3000 });
+    // Final capture's own bound; oversized or damaged accounting stays unknown, never a partial total.
+    const read = await readBoundedBytes(resolved, { maxBytes: MAX_SESSION_BYTES, timeoutMs: 3000 });
     if (!read.ok)
       return { unavailable: "code" in read && read.code === "ENOENT" ? "session-missing" : "session-invalid" };
     const source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(read.bytes);

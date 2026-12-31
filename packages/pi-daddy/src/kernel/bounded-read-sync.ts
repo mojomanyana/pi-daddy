@@ -68,9 +68,15 @@ export function readBoundedTextSync(
         throw new Error("held file is outside this session's working directory");
     }
     if (!options.prefix && stat.size > options.maxBytes) throw new Error("file exceeds byte limit");
-    const bytes = Buffer.alloc(options.maxBytes + 1);
+    // As large as the file and not as the limit, like the reader in bounded-read.ts. A file may grow meanwhile.
+    let bytes = Buffer.allocUnsafe(Math.min(options.maxBytes, stat.size + 64 * 1024) + 1);
     let offset = 0;
-    while (offset < bytes.length) {
+    while (offset <= options.maxBytes) {
+      if (offset === bytes.length) {
+        const larger = Buffer.allocUnsafe(Math.min(options.maxBytes, 2 * offset) + 1);
+        bytes.copy(larger);
+        bytes = larger;
+      }
       if (now() > deadline) throw new Error("bounded read timed out");
       const count = io.read(fd, bytes, offset, Math.min(64 * 1024, bytes.length - offset), offset);
       if (!count) break;

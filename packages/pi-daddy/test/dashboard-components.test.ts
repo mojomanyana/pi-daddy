@@ -231,6 +231,18 @@ test("Bookie explains partial choices in current memory details only", () => {
   assert.ok(!row().briefDetails!.includes(limit) && !row().details.includes(limit));
 });
 
+// Breaks if the hint names a command that Bookie does not register (/bookie-work).
+test("without a live report the user is sent to a command that exists", () => {
+  const hint = (o: DashboardScreenOptions) => componentItems(o)[0]!.briefDetails!.join(" ");
+  const installed = panel([], [bookie]);
+  assert.match(hint(installed), /Check for \/bookie-task in the main Pi chat/);
+  const live = panel([], [{ ...bookie, commandAvailable: true }]);
+  live.session!.auto.enabled = true;
+  assert.match(componentItems(live)[0]!.label, /Available · no project reported/);
+  assert.match(hint(live), /Use \/bookie-context for manual memory or \/bookie-task for this project's tasks\./);
+  for (const o of [installed, live]) assert.doesNotMatch(hint(o), /bookie-work/);
+});
+
 test("memory paused explains current-session versus startup Auto without claiming lost notes", () => {
   const loaded = { ...bookie, commandAvailable: true };
   const o = panel([], [loaded]);

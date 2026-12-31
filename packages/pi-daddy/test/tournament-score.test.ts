@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { registerTournamentTools } from "../extensions/tournament.ts";
@@ -65,11 +65,18 @@ test("a checked score request has normalised, de-duplicated protected paths and 
     target: 0,
   });
   const base = { command: "node bench.mjs", better: "lower", protect: [] } as const;
-  assert.throws(() => checkScoreOptions({ ...base, command: "x".repeat(501) }), /score\.command must be a command/);
+  assert.throws(() => checkScoreOptions({ ...base, command: " " }), /score\.command must be a command/);
   assert.throws(
-    () => checkScoreOptions({ ...base, protect: Array.from({ length: 33 }, (_, i) => `f${i}`) }),
-    /score\.protect lists more than 32 paths/,
+    () => checkScoreOptions({ ...base, command: "x".repeat(100_001) }),
+    /^Error: Tournament refused: score\.command is 100001 characters long and may be at most (8000|100000)\. Put it in a script file/,
   );
+  // Until 2026-12-29 a list of more than 32 paths and a command of more than 500 characters were refused.
+  const many = checkScoreOptions({
+    ...base,
+    command: `node bench.mjs ${"x".repeat(5000)}`,
+    protect: Array.from({ length: 330 }, (_, i) => `folder ${i}/${"deep/".repeat(80)}f`),
+  });
+  assert.equal(many.protect.length, 330);
   for (const path of ["", ".", "./", "a/../../b", "\0"]) {
     assert.throws(() => checkScoreOptions({ ...base, protect: [path] }), /score\.protect takes files/, path);
   }
@@ -177,10 +184,11 @@ test("capturing refuses a path that is absent, too large or not a file, saying w
     captureProtectedPaths(root, ["check.mjs/inside"]),
     refusal(/score\.protect: "check\.mjs\/inside" is not in the starting state/),
   );
-  await writeFile(join(root, "bench", "data", "large.bin"), Buffer.alloc(16 * 1024 * 1024 + 1));
+  await writeFile(join(root, "bench", "data", "large.bin"), "");
+  await truncate(join(root, "bench", "data", "large.bin"), 256 * 1024 * 1024);
   await assert.rejects(
     captureProtectedPaths(root, ["bench"]),
-    refusal(/score\.protect covers more than 2000 files or 16 MiB\. List only the measurement's own code and data/),
+    refusal(/score\.protect covers more than 20000 files or 256 MiB\. List only the measurement's own code and data/),
   );
   await rm(join(root, "bench", "data", "large.bin"));
   if (posix) {
@@ -202,9 +210,12 @@ async function scoreRunnerCases(dir: string) {
   assert.equal(failed.value, null, "a number printed before a failing exit is not a score");
   assert.match(failed.error ?? "", /^Score command exited with status 2\. stderr ends: bench broke$/);
 
-  const flood = await runScoreCommand(dir, nodeEval("process.stdout.write(`7\\n`.repeat(200000))"));
+  const flood = await runScoreCommand(
+    dir,
+    nodeEval("for(let i=0;i<70;i++)process.stdout.write(`7\\n`.repeat(524288))"),
+  );
   assert.equal(flood.value, null);
-  assert.equal(flood.error, "Score command exceeded its output limit.");
+  assert.equal(flood.error, "Score command printed more than 64 MiB and was stopped. Run a command that prints less.");
 
   const slow = await runScoreCommand(dir, nodeEval("console.log(5); setTimeout(() => {}, 4000)"), undefined, 600);
   assert.equal(slow.value, null);

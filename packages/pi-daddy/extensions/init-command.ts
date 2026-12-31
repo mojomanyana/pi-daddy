@@ -110,8 +110,8 @@ async function runOwnedInit(
 
   for (const [capability, neededBy] of plan.withheldCapabilities) {
     assertDiscoveryHealthy(session, lifecycle);
-    // **Do not ask a question whose answer cannot matter.** `tool:bash` subsumes `write`, `edit` and
-    // `edit-diff` (`SUBSUMPTION`, `src/kernel/resolve.ts`), so once bash is granted those are already conferred.
+    // **Do not ask a question whose answer cannot matter.** A shell (`tool:bash`, `tool:powershell`) subsumes `write`, `edit` and
+    // `edit-diff` (`SUBSUMPTION`, `src/kernel/resolve.ts`), so once it is granted those are already conferred.
     // The first version asked anyway: an operator could answer *no* to `tool:write`, watch `/grants` allow
     // `build` with `tool:write`, and reasonably conclude the dialog was decorative. It was — that is R-47's
     // shape, a control that appears to do something and does not, inside a control built to prevent it.
@@ -132,16 +132,16 @@ async function runOwnedInit(
     // dialog still printed the exact false sentence the fix claimed to remove. Dead code beside a claim that
     // it worked, which is this project's failure mode, in the commit correcting that failure mode.
     // No subsumption closure here, and the absence is deliberate. A `|| SUBSUMPTION[capability]…` disjunct was
-    // added and is **dead in every configuration**: `SUBSUMPTION` has one key, `tool:bash`, and `tool:bash` is
+    // added and is **dead in every configuration**: `SUBSUMPTION` has two `tool:` keys, the shells, and both are
     // consumed by the ternary below before `gatedAtSpawn` is ever read. Two reviewers and a mutation confirmed
     // it changed no result — dead code beside a claim that it worked, in the hunk whose comment denounces
-    // exactly that. A second `SUBSUMPTION` entry is the moment to add it back.
+    // exactly that. A `SUBSUMPTION` entry for another tool is the moment to add it back.
     const gatedAtSpawn = session.gated.includes(capability);
     const answer = await ctx.ui.select(
       `grants: grant ${capability} to sub-agents?\n  needed by: ${neededBy.join(", ")}\n` +
         `  this can change your machine — ` +
-        (capability === "tool:bash"
-          ? "and bash also confers write and edit"
+        (capability === "tool:bash" || capability === "tool:powershell"
+          ? `and ${capability.slice("tool:".length)} also confers write and edit`
           : gatedAtSpawn
             ? "a human is still asked at spawn time"
             : "it is not gated, so no dialog at spawn time"),

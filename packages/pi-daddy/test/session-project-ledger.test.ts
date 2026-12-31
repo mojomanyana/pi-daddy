@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { after, test } from "node:test";
 import grantsExtension from "../extensions/grants.ts";
 import { createGrantsSession, type GrantsSession } from "../extensions/session.ts";
+import { getDashboardControlState, setAutoApproval } from "../extensions/session-auto-mode.ts";
 import {
   beginExtensionLifecycle,
   bindReloadLifecycle,
@@ -12,6 +13,7 @@ import {
 } from "../extensions/reload-environment.ts";
 import { grantStorePath, projectLedgerPath, saveGrant } from "../src/governance/grant-store.ts";
 import { GRANT_ENV_KEYS } from "../src/kernel/propagation.ts";
+import { sessionHooks } from "./session-hooks.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -115,10 +117,10 @@ test("owner-bound reload restores its root while a distinct owner keeps inherite
   }
 });
 
-test("only the exact Pi /new successor can recover launch inputs from the outgoing child publication", () => {
+test("only the exact successor that Pi names can recover launch inputs from the outgoing child publication", () => {
   const keys = ["PI_DADDY_DEPTH", "PI_DADDY_GRANT"] as const;
   const original = new Map(keys.map((key) => [key, process.env[key]]));
-  const files = { previous: "/sessions/outgoing", target: "/sessions/next", cwd: "/project" };
+  const files = { previous: "/sessions/outgoing", target: "/sessions/next" };
   const bind = (replacement?: Partial<typeof files>) =>
     bindReloadLifecycle({}, beginExtensionLifecycle().lifecycle, replacement && { ...files, ...replacement })
       .environment;
@@ -130,7 +132,7 @@ test("only the exact Pi /new successor can recover launch inputs from the outgoi
     process.env.PI_DADDY_GRANT = "tool:read";
     rememberChildPublication(lifecycle);
     expectNewSession(lifecycle, files);
-    for (const replacement of [undefined, { previous: undefined }, { target: "/sessions/other" }, { cwd: "/other" }]) {
+    for (const replacement of [undefined, { previous: undefined }, { target: "/sessions/other" }]) {
       const unrelated = bind(replacement);
       assert.equal(unrelated.PI_DADDY_DEPTH, "1");
       assert.equal(unrelated.PI_DADDY_GRANT, "tool:read");
@@ -165,11 +167,141 @@ test("only the exact Pi /new successor can recover launch inputs from the outgoi
   }
 });
 
+/** A conversation begins in the terminal window: Pi loads the extension anew and says why. `same` goes on under a new id. */
+async function open(event: object, file: string | undefined, folder: string, same: object = {}) {
+  const hooks = sessionHooks();
+  const session = createGrantsSession(undefined);
+  const id = `${file}#${Math.random()}`;
+  const sessionManager = Object.assign(same, {
+    getSessionFile: () => file,
+    getSessionId: () => id,
+    getEntries: () => [],
+    getBranch: () => [],
+  });
+  const api = { on: hooks.on, registerTool() {}, registerCommand() {} };
+  const ctx = {
+    cwd: folder,
+    mode: "tui",
+    hasUI: true,
+    isProjectTrusted: () => true,
+    sessionManager,
+    ui: { notify() {}, setStatus() {}, setWidget() {}, select: async () => undefined },
+    modelRegistry: { find: () => undefined },
+  };
+  grantsExtension(api as never, session);
+  await hooks.get("session_start")(event, ctx);
+  return { session, sessionManager, leave: (why: object) => hooks.get("session_shutdown")(why, ctx) };
+}
+
+// Breaks if a conversation that takes over the window is taken for a sub-agent of the one before it, or if one that
+// Pi does not name as the successor is taken for a parent.
+for (const [how, reason, next] of [
+  ["/new", "new", {}],
+  ["/fork or /clone", "fork", {}],
+  ["/resume", "resume", {}],
+  ["/resume of a conversation of another folder", "resume", { elsewhere: true }],
+  ["/resume of the conversation that is already open", "resume", { file: "/sessions/first" }],
+  ["/resume from a window without a saved conversation", "resume", { from: undefined }],
+  ["/new in a window started with --no-session", "new", { from: undefined, file: undefined }],
+] as const)
+  test(`${how} leaves a parent in the window`, async () => {
+    const [cwd, elsewhere, agentDir] = await Promise.all(
+      ["root", "other", "agent"].map((x) => tempDir(`replace-${x}-`)),
+    );
+    const keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR"] as const;
+    const original = new Map(keys.map((key) => [key, process.env[key]]));
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(cwd!);
+      for (const key of keys) delete process.env[key];
+      process.env.PI_CODING_AGENT_DIR = agentDir;
+      await saveGrant(elsewhere!, ["tool:read"]);
+      const from = "from" in next ? next.from : "/sessions/first";
+      const target = "file" in next ? next.file : "/sessions/second";
+      const first = await open({ reason: "startup" }, from, cwd!);
+      assert.equal(first.session.depth, 0);
+      assert.equal(process.env.PI_DADDY_DEPTH, "1", "what its sub-agents would inherit is published");
+      await first.leave({ reason, targetSessionFile: target });
+      const second = await open({ reason, previousSessionFile: from }, target, "elsewhere" in next ? elsewhere! : cwd!);
+      assert.equal(second.session.depth, 0, "it recovers how Pi was started, not what the last one published");
+      assert.equal(second.session.cwd, "elsewhere" in next ? elsewhere : cwd);
+      assert.deepEqual(second.session.inherited, "elsewhere" in next ? ["tool:read"] : first.session.inherited);
+      assert.equal(second.session.reloadLifecycle.projectMemoryOwner?.active(), true, "memory follows it");
+      assert.notEqual(second.session.episodeId, first.session.episodeId);
+      const stranger = await open({ reason, previousSessionFile: from }, target, cwd!);
+      assert.equal(stranger.session.depth, 1, "one successor for each conversation that leaves");
+      await second.leave({ reason: "quit" });
+      await stranger.leave({ reason: "quit" });
+    } finally {
+      process.chdir(originalCwd);
+      for (const [key, value] of original) value === undefined ? delete process.env[key] : (process.env[key] = value);
+    }
+  });
+
+// Breaks if the user switches Auto off and finds it on again in the conversation they go back to or branch off, or if
+// `/new` or switching Auto on again stops leading back to the setting Pi was started with. With `--no-session` Pi names
+// no file, and after /fork and /clone it goes on with the same conversation object.
+for (const [how, launched, saved] of [
+  ["Auto on by default", undefined, true],
+  ["started with Auto on", "1", true],
+  ["nothing saved, --no-session", undefined, false],
+] as const)
+  test(`Auto that was switched off stays off after resume, fork and clone (${how})`, async () => {
+    const [cwd, agentDir] = await Promise.all(["root", "agent"].map((x) => tempDir(`auto-off-${x}-`)));
+    const keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR"] as const;
+    const original = new Map(keys.map((key) => [key, process.env[key]]));
+    const originalCwd = process.cwd();
+    try {
+      process.chdir(cwd!);
+      for (const key of keys) delete process.env[key];
+      process.env.PI_CODING_AGENT_DIR = agentDir;
+      if (launched) process.env.PI_DADDY_AUTO_MODE = launched;
+      const setting = { enabled: true, source: launched ? "environment" : "default" };
+      const off = { enabled: false, source: "session" };
+      let count = 0;
+      let window = await open({ reason: "startup" }, saved ? "/sessions/0" : undefined, cwd!);
+      const change = async (reason: string) => {
+        const { sessionManager } = window;
+        const previousSessionFile = sessionManager.getSessionFile();
+        const same = reason === "fork" && !previousSessionFile;
+        const targetSessionFile = same ? undefined : `/sessions/${++count}`;
+        await window.leave({ reason, targetSessionFile });
+        window = await open(
+          { reason, previousSessionFile },
+          targetSessionFile,
+          cwd!,
+          same ? sessionManager : undefined,
+        );
+        const { auto } = await getDashboardControlState(window.session);
+        assert.equal(
+          window.session.reloadLifecycle.projectMemoryOwner?.active(),
+          auto.enabled,
+          "memory goes with Auto",
+        );
+        return auto;
+      };
+      // Pi calls /clone a fork too. /resume leads to a saved conversation, so it comes last.
+      const again = saved ? ["resume", "fork", "resume"] : ["fork", "fork", "resume"];
+      for (const reason of saved ? ["resume", "fork"] : ["fork"])
+        assert.deepEqual(await change(reason), setting, `${reason}, Auto on`);
+      await setAutoApproval(window.session, false, "command");
+      for (const reason of again) assert.deepEqual(await change(reason), off, `${reason}, Auto off`);
+      await setAutoApproval(window.session, true, "command");
+      assert.deepEqual(await change("resume"), setting, "switched on again");
+      await setAutoApproval(window.session, false, "command");
+      assert.deepEqual(await change("new"), setting, "/new");
+      await window.leave({ reason: "quit" });
+    } finally {
+      process.chdir(originalCwd);
+      for (const [key, value] of original) value === undefined ? delete process.env[key] : (process.env[key] = value);
+    }
+  });
+
 test("actual extension reload is owned by its Pi API, not a same-process SDK child's environment", async () => {
   const cwd = await tempDir("grants-reload-lifecycle-"),
     agentDir = await tempDir("grants-reload-lifecycle-agent-");
   const originalCwd = process.cwd(),
-    keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR"] as const;
+    keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR", "PI_DADDY_VERBOSE"] as const;
   const original = new Map(keys.map((key) => [key, process.env[key]]));
   const makePi = (sessionManager: object) => {
     const hooks = new Map<string, any>(),
@@ -209,6 +341,7 @@ test("actual extension reload is owned by its Pi API, not a same-process SDK chi
     process.chdir(cwd);
     for (const key of keys) delete process.env[key];
     process.env.PI_CODING_AGENT_DIR = agentDir;
+    process.env.PI_DADDY_VERBOSE = "1"; // the start-up report names the depth
     await saveGrant(cwd, ["tool:read", "tool:delegate"]);
     const manager = {},
       root = makePi(manager);

@@ -12,6 +12,7 @@ import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@ea
 import {
   finalReviewAssignment,
   noteReviewRequest,
+  readRequestStart,
   settleReviewedRequest,
   startIndependentReview,
 } from "../extensions/final-review.ts";
@@ -220,7 +221,9 @@ test("after a passing verify review another review is refused; verify calls are 
   const settle = () =>
     settleReviewedRequest(f.session, { outcome: "completed", entries: [], continue: false } as never);
   setWorkMode(f.session, balanced, "session");
+  // Pi runs every tool_call hook before the first change; this fake keeps only the last one, so the start is read here.
   f.hooks.get("before_agent_start")!({ prompt: "Fix the app", systemPromptOptions: { sections: {} } }, ctx);
+  await readRequestStart(f.session);
   await writeFile(join(cwd, "app"), "after");
   noteReviewRequest(f.session, "review", cwd);
   assert.equal(settle()?.continue, true);
@@ -240,6 +243,7 @@ test("after a passing verify review another review is refused; verify calls are 
     { prompt: "Fix it again and review it", systemPromptOptions: { sections: {} } },
     ctx,
   );
+  await readRequestStart(f.session);
   await writeFile(join(cwd, "app"), "after again");
   assert.equal(call("delegate", { agent: "review" }), undefined, "a fresh request that asks may review");
   noteReviewRequest(f.session, "review", cwd);

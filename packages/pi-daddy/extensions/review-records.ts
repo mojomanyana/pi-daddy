@@ -85,15 +85,14 @@ export function signoffCallInstruction(kind: "complete" | "fix" | "change" | "ev
  * the quality smoke run of 2026-12-06 every Standard session whose sign-off answered FAIL (4 of 4, Luna at medium)
  * changed nothing afterwards and settled BLOCKED, saying "Per your instruction, I did not change the code". The hold
  * said to make the review call "now" and to report notes "instead of fixing the notes", and nowhere said to fix a
- * blocker. These three texts say it: after a FAIL, with the reviewer's own words shown again; in the first hold, for
+ * blocker. These three texts say it: after a FAIL, with the reviewer's own words shown again, all of them (until
+ * 2026-12-29 the first 1,500 characters, so a later blocker was missing from the list to fix); in the first hold, for
  * the verdict to come; and in the rule about notes.
  */
-export const SIGNOFF_BLOCKERS_SHOWN = 1_500;
 export function signoffFixFirst(review: string | undefined): string {
-  const text = review?.trim() ?? "";
-  const shown = text.length > SIGNOFF_BLOCKERS_SHOWN ? `${text.slice(0, SIGNOFF_BLOCKERS_SHOWN)}\n[...]` : text;
+  const said = review?.trim();
   return (
-    (shown ? `The review said:\n${shown}\n` : "") +
+    (said ? `The review said:\n${said}\n` : "") +
     "Fix each blocker in the code now and run the command that shows it fixed; do not call the review again " +
     "before you have. A blocker that does not meet the definition of a blocker you may contest once instead of " +
     "fixing it. "
@@ -103,5 +102,5 @@ export const SIGNOFF_FAIL_RULE =
   "If the review answers VERDICT: FAIL, do not stop there and do not call it again at once: fix each blocker it " +
   "names, run what shows it fixed, and then reply. ";
 export const SIGNOFF_NOTES_RULE =
-  "Blockers are to be fixed; notes are not: report the reviews' notes (at most 5, one line each) and any request " +
+  "Blockers are to be fixed; notes are not: report the reviews' notes (one line each) and any request " +
   "conflict in your final reply. ";

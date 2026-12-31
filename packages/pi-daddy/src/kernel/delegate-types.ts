@@ -19,6 +19,8 @@ export const EXECUTOR_KINDS = ["process"] as const;
 export type ExecutorKind = (typeof EXECUTOR_KINDS)[number];
 
 export interface DelegationRequest {
+  /** The number of the job. One that begins with `director:` gets only tools that read. */
+  operation_id?: string;
   task: string;
   /**
    * Capabilities the delegator wants the child to hold.

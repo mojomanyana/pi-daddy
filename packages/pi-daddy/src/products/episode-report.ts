@@ -437,6 +437,9 @@ export function commitsFromGitLog(log: string): Map<string, string> {
   return commits;
 }
 export async function commitsForRepo(cwd: string): Promise<Map<string, string>> {
-  const { stdout } = await execFileAsync("git", ["log", "--format=%H%n%B%x1e"], { cwd, maxBuffer: 16 * 1024 * 1024 });
+  const { stdout } = await execFileAsync("git", ["log", "-i", "--grep=^Pi-Episode:", "--format=%H%n%B%x1e"], {
+    cwd,
+    maxBuffer: 256 * 1024 * 1024,
+  });
   return commitsFromGitLog(stdout);
 }

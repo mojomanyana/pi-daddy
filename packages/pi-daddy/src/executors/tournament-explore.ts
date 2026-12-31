@@ -7,8 +7,7 @@
  * - what a caller may ask for, refused with the field to correct before any candidate starts;
  * - the bound on how many candidates run at once, which is the most a normal tournament starts;
  * - a complete patch per candidate that `git apply` accepts in the checkout the candidates started from. The
- *   shortened diff a tournament keeps for reading is clipped and shows new files as excerpts, so it cannot be
- *   applied;
+ *   text a tournament keeps for a reader shows new files without git's marks, so it cannot be applied;
  * - starting new candidates from one preserved candidate ("more like this one"), refused when the reference is
  *   not an explore patch or no longer applies.
  *
@@ -18,6 +17,8 @@
 import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { privateFolder } from "../kernel/private-session.ts";
+import { startOf } from "../kernel/shortened.ts";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { preserveCompletedCandidates, type PreservedCandidatePatch } from "./tournament-recovery.ts";
@@ -32,8 +33,8 @@ export const MAX_CONCURRENT_CANDIDATES = 3;
  * run take at most twice the time and model spend of a full normal tournament.
  */
 export const MAX_EXPLORE_CANDIDATES = 6;
-/** A larger patch is not kept as a starting point: it is read into memory and applied to every new candidate. */
-const MAX_PATCH_BYTES = 8 * 1024 * 1024;
+/** A larger patch is not kept: the patches of all candidates are held in memory until the run ends. */
+const MAX_PATCH_BYTES = 64 * 1024 * 1024;
 const PATCH_NAME = /^candidate-(\d+)\.patch$/;
 
 function refuse(message: string): never {
@@ -44,7 +45,7 @@ function refuse(message: string): never {
 function gitReason(error: unknown): string {
   const failure = error as { stderr?: string | Buffer; message?: string };
   const text = String(failure.stderr ?? "").trim() || failure.message || String(error);
-  return text.replace(/\s+/g, " ").slice(0, 300);
+  return startOf(text.replace(/\s+/g, " "), 2000);
 }
 
 /**
@@ -108,7 +109,7 @@ export async function mapBounded<T, R>(
 
 /**
  * Read the patch a `moreLike` reference names. Only a complete patch that an explore run preserved is accepted.
- * The file an ordinary tournament preserves under the same name is the shortened diff, and `git apply` can
+ * The file an ordinary tournament preserves under the same name is the text for a reader, and `git apply` can
  * accept one of those in part.
  */
 async function readSeed(reference: unknown): Promise<Buffer> {
@@ -162,7 +163,7 @@ export interface ExploreRun {
  */
 export async function openExplore(pristine: string, moreLike?: string): Promise<ExploreRun> {
   const seedPatch = moreLike === undefined ? undefined : await readSeed(moreLike);
-  const scratch = await mkdtemp(join(tmpdir(), "pi-daddy-explore-"));
+  const scratch = await mkdtemp(join(privateFolder() ?? tmpdir(), "pi-daddy-explore-"));
   const seedPath = join(scratch, "seed.patch");
   const patches = new Map<number, Buffer>();
   let env = (_index: string): NodeJS.ProcessEnv => process.env;
@@ -211,7 +212,11 @@ export async function openExplore(pristine: string, moreLike?: string): Promise<
           await git(worktree, ["read-tree", startTree], own);
           // Only the files the tournament reports as changed are staged, so the patch and the report agree and
           // nothing else a candidate left in its worktree is read.
-          await git(worktree, ["--literal-pathspecs", "add", "--force", "--all", "--", ...changedFiles], own);
+          // They are named in a file, because hundreds of them do not fit on a command line.
+          const names = join(scratch, `files-${index}`);
+          await writeFile(names, changedFiles.join("\0"), { mode: 0o600 });
+          const named = [`--pathspec-from-file=${names}`, "--pathspec-file-nul"];
+          await git(worktree, ["--literal-pathspecs", "add", "--force", "--all", ...named], own);
           const tree = (await git(worktree, ["write-tree"], own)).toString().trim();
           const format = ["--binary", "--full-index", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
           const patch = await git(worktree, ["diff-tree", "-p", ...format, startTree, tree], own);

@@ -316,7 +316,14 @@ test("conservative defaults: with the path closed the refusal is the 2026-11-13 
 test("conservative defaults: mcp: ids are gated by default when the switch is on, without touching DEFAULT_GATED", () => {
   // Breaks by: adding the marker to DEFAULT_GATED (every stable operation's request digest would change in
   // sessions that never use MCP), not adding it in `gatedFromEnv`, or `isGated` ignoring the marker.
-  assert.deepEqual(DEFAULT_GATED, ["tool:bash", "context:fork", "tool:write", "tool:edit", "tool:edit-diff"]);
+  assert.deepEqual(DEFAULT_GATED, [
+    "tool:bash",
+    "tool:powershell",
+    "context:fork",
+    "tool:write",
+    "tool:edit",
+    "tool:edit-diff",
+  ]);
   assert.deepEqual(gatedFromEnv(undefined, false), DEFAULT_GATED);
   assert.deepEqual(gatedFromEnv(undefined), DEFAULT_GATED);
   assert.deepEqual(gatedFromEnv(undefined, true), [...DEFAULT_GATED, "mcp:*"]);

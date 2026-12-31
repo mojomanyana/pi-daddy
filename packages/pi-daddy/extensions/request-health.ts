@@ -22,6 +22,7 @@ import { contextLines, type ContextStats } from "./context-efficiency.ts";
 import { requestUsage, tokenLine, priced } from "./request-usage.ts";
 import { countScout, mergeScout, type ScoutUsage } from "./scout-usage.ts";
 import type { ContractSummary } from "./request-contract.ts";
+import { startOf } from "../src/kernel/shortened.ts";
 import { MODEL_USAGE_ENTRY } from "../src/executors/child-usage.ts";
 import { MODEL_SILENCE_ENTRY } from "./model-silence.ts";
 import {
@@ -126,7 +127,7 @@ export function requestHealth(
   wallMs: number,
   signoffs = 0,
   contract?: ContractSummary,
-  snapshotFailed = false,
+  snapshotFailed: string | boolean = false,
   observed?: ReadonlyMap<string, ScoutCounters>,
 ): RequestHealth {
   const health: RequestHealth = {
@@ -145,6 +146,8 @@ export function requestHealth(
     ...(contract ? { contract } : {}),
     flags: [],
   };
+  /** Files the accepted review could not be shown, each with the reason. */
+  let notSeen: string[] = [];
   const meter = requestUsage(health);
   const pending = new Map(observed);
   const included = new Set<string>();
@@ -188,6 +191,8 @@ export function requestHealth(
       health.silenceStops = (health.silenceStops ?? 0) + 1;
     } else if (entry?.type === "custom" && entry.customType === FINAL_REVIEW_PASSED_ENTRY) {
       health.outcome = "passed";
+      const unseen = (entry.data as { notSeen?: unknown } | undefined)?.notSeen;
+      notSeen = Array.isArray(unseen) ? unseen.filter((file) => typeof file === "string") : [];
     } else if (entry?.type === "custom_message") {
       if (entry.customType === FINAL_REVIEW_BLOCKED_MESSAGE) health.outcome = "blocked";
       else if (entry.customType === FINAL_REVIEW_UNCONFIRMED_MESSAGE) health.outcome = "unconfirmed";
@@ -213,7 +218,9 @@ export function requestHealth(
   if (health.verifyNudges >= VERIFY_NUDGES_FLAGGED) flags.push(`${health.verifyNudges} reminders to verify the work`);
   if (health.toolErrors >= TOOL_ERRORS_FLAGGED) flags.push(`${health.toolErrors} tool calls failed`);
   if (contract?.notMet) flags.push(`${plural(contract.notMet, "contract line")} not met`);
-  if (snapshotFailed) flags.push(SNAPSHOT_FAILED_FLAG);
+  if (snapshotFailed)
+    flags.push(SNAPSHOT_FAILED_FLAG + (typeof snapshotFailed === "string" ? ` (${snapshotFailed})` : ""));
+  if (notSeen.length) flags.push(`the verify review could not see ${startOf(notSeen.join(", "), 1_000)}`);
   if (health.silenceStops)
     flags.push(`Daddy stopped ${plural(health.silenceStops, "model call")} that sent nothing for the limit`);
   return health;
@@ -281,16 +288,17 @@ export function healthFlagContent(health: RequestHealth): string | undefined {
 
 /**
  * Records the request's health: the custom entry always, the dashboard event, and, when something is off, a shown
- * message (on stderr too in print mode, which shows no custom message). Recording never fails the request.
+ * message (on stderr too in print mode, which shows no custom message). `quiet`: no message, Director leads the window.
+ * Recording never fails the request.
  */
 export function recordRequestHealth(
   pi: Partial<Pick<ExtensionAPI, "appendEntry" | "sendMessage" | "events">>,
   measured: RequestHealth,
-  options: { print?: boolean; aborted?: boolean } = {},
+  options: { print?: boolean; aborted?: boolean; quiet?: boolean } = {},
 ): void {
   const health: RequestHealth = options.aborted ? { ...measured, aborted: true } : measured;
   const record = { ...health, line: healthLine(health) };
-  const shown = healthFlagContent(health);
+  const shown = options.quiet ? undefined : healthFlagContent(health);
   try {
     pi.appendEntry?.(REQUEST_HEALTH_ENTRY, record);
     pi.events?.emit?.(REQUEST_HEALTH_EVENT, record);
@@ -334,8 +342,8 @@ export function healthItem(value: unknown, at = new Date().toISOString()): Healt
     at,
     ...(contextUse ? { contextUse } : {}),
     ...(workerUse ? { workerUse } : {}),
-    line: record.line.slice(0, 300),
-    flags: flags.map((f) => f.slice(0, 200)).slice(0, 8),
+    line: record.line,
+    flags,
   };
 }
 

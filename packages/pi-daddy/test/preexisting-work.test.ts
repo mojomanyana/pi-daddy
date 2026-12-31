@@ -62,7 +62,7 @@ const added = (diff: string) => diff.split("\n").filter((line) => line.startsWit
 test("the review diff starts from the working copy the request found, and the snapshot touches nothing", async () => {
   const { cwd, before } = await keepWip();
   const index = await readFile(join(cwd, ".git", "index"));
-  const snapshot = captureRequestSnapshot(cwd)!;
+  const snapshot = (await captureRequestSnapshot(cwd))!;
   assert.ok(snapshot, "a snapshot of a dirty checkout");
   assert.deepEqual(await readFile(join(cwd, ".git", "index")), index, "the user's index is unchanged");
   assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd, encoding: "utf8" }), before);
@@ -87,7 +87,7 @@ test("the review diff starts from the working copy the request found, and the sn
 // if finalReviewTask stops appending it to the sign-off assignment (extensions/final-review.ts).
 test("removing the user's uncommitted work is reported to the sign-off reviewer as a blocker", async () => {
   const { cwd } = await keepWip();
-  const snapshot = captureRequestSnapshot(cwd)!;
+  const snapshot = (await captureRequestSnapshot(cwd))!;
   await deliver(cwd, "wrong");
   const removed = removedPreexistingWork(snapshot);
   assert.deepEqual(
@@ -108,7 +108,7 @@ test("removing the user's uncommitted work is reported to the sign-off reviewer 
   assert.deepEqual(JSON.parse(assignment.files!.material).readInFull.sort(), ["greet.cjs", "greet.test.cjs"]);
   execFileSync("git", ["add", "-A"], { cwd });
   execFileSync("git", ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "all"], { cwd });
-  assert.equal(preexistingWorkNotice(captureRequestSnapshot(cwd)), "", "a clean start has no notice");
+  assert.equal(preexistingWorkNotice(await captureRequestSnapshot(cwd)), "", "a clean start has no notice");
 });
 
 // Breaks if beginReviewedRequest pins HEAD's tree instead of the request snapshot (base in extensions/final-review.ts):
@@ -116,7 +116,7 @@ test("removing the user's uncommitted work is reported to the sign-off reviewer 
 test("final sign-off covers only the delivery since the request began, and an untouched dirty checkout settles", async () => {
   const { cwd } = await keepWip();
   const session = { depth: 0 } as GrantsSession;
-  beginReviewedRequest(session, cwd, beginRequestSnapshot(session, cwd));
+  beginReviewedRequest(session, cwd, await beginRequestSnapshot(session, cwd));
   noteReviewRequest(session, "review", cwd);
   assert.equal(settleReviewedRequest(session, boundary), undefined, "a review of an untouched dirty checkout");
   await deliver(cwd, "reference");

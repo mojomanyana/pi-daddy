@@ -224,7 +224,7 @@ function componentItem(producer: KnownSource, options: DashboardScreenOptions): 
     [status, explanation] = scoutDescription(worker, item);
   } else if (bookie && (pkg?.commandAvailable || pkg?.loadedVersion)) {
     status = "Available · no project reported";
-    explanation = "Use /bookie-context for manual memory or /bookie-work to select a project and plan.";
+    explanation = "Use /bookie-context for manual memory or /bookie-task for this project's tasks.";
   } else {
     status =
       pkg?.state === "multiple"
@@ -233,7 +233,7 @@ function componentItem(producer: KnownSource, options: DashboardScreenOptions): 
           ? "Installed · no live report"
           : "No live report";
     explanation = bookie
-      ? "Check for /bookie-work in the main Pi chat and select a project. Open Versions for installation details."
+      ? "Check for /bookie-task in the main Pi chat. Open Versions for installation details."
       : "Check the loaded Scout extension in the main Pi chat. Research readiness has not been reported.";
   }
   const sourceDetails = item?.details ?? [];

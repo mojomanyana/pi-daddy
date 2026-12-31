@@ -465,6 +465,11 @@ export async function main(
       activityPath: activityTimelinePath(cwd),
     });
     console.log(`pi-daddy: ${result.appended} outcome record(s) appended for ${result.outcomes.length} episode(s)`);
+    if (result.unread > 0)
+      console.log(
+        `pi-daddy: ${result.unread} of them unknown, because the text of the next message was not kept. ` +
+          "PI_DADDY_ACTIVITY_CONTENT=on keeps such texts from now on.",
+      );
     return 0;
   }
   if (parsed.command === "report") {

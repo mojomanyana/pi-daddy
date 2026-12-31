@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { activitySessionFor } from "../src/executors/activity-session.ts";
+import { MAX_SESSION_BYTES } from "../src/executors/child-final.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -119,7 +120,7 @@ test("oversized session reads are refused before parsing or returning partial to
   const session = await fixture();
   const handle = await open(session.path, "w");
   try {
-    await handle.truncate(64 * 1024 * 1024 + 1);
+    await handle.truncate(MAX_SESSION_BYTES + 1);
   } finally {
     await handle.close();
   }

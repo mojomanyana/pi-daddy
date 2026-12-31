@@ -251,7 +251,9 @@ export class TaskDispatch extends TaskJournal<Control> {
       this.checkSlot(attempt.owner, entry.finalReview === true);
       if (this.exclusive && this.pending.size)
         throw Error(
-          "A writer already owns this working copy. Reuse its result or select a separate registered worktree.",
+          "A writer already owns this working copy. Reuse its result or select a separate registered worktree. " +
+            "If no other Pi window works here, an earlier Pi was killed: close all Pi windows and delete the folder " +
+            "pi-daddy/task-writers in the Pi profile.",
         );
       if (this.admitted.has(attemptKey(attempt.owner, attempt.executionId)))
         throw Error("Task attempt already reserved. Reconcile the existing execution.");

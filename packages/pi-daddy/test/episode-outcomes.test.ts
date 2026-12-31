@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { after, test } from "node:test";
 import { appendRecord, readRecords } from "../src/governance/record.ts";
 import { gitIsAncestor, updateEpisodeOutcomes } from "../src/products/episode-outcomes.ts";
+import { commitsForRepo } from "../src/products/episode-report.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 const exec = promisify(execFile);
@@ -135,6 +136,37 @@ test("a root episode commit removed by a later inverse diff is not reported as s
   assert.equal(result.outcomes[0]?.label, "negative");
 });
 
+// Breaks if one large file in the project's history ends the whole report again ("git diff failed for …"), or if a
+// picture that a later commit takes out again counts as kept.
+test("large files in the history do not end the report, and a removed picture is still seen", async () => {
+  const cwd = await tempDir("episode-large-");
+  await git(cwd, ["init", "-b", "main"]);
+  await git(cwd, ["config", "user.email", "test@example.com"]);
+  await git(cwd, ["config", "user.name", "Test"]);
+  await commit(cwd, "kept.txt", "kept\n", `ship\n\nPi-Episode: ${SURVIVED}`, "2020-01-01T00:00:00Z");
+  await writeFile(join(cwd, "picture.bin"), randomBytes(2 ** 20));
+  await git(cwd, ["add", "."]);
+  const at = (day: string) => ({
+    GIT_AUTHOR_DATE: `2020-01-${day}T00:00:00Z`,
+    GIT_COMMITTER_DATE: `2020-01-${day}T00:00:00Z`,
+  });
+  await git(cwd, ["commit", "-m", `add a picture\n\nPi-Episode: ${REVERTED}`], at("02"));
+  await rm(join(cwd, "picture.bin"));
+  await git(cwd, ["commit", "-am", "tidy up"], at("04"));
+  await writeFile(join(cwd, "film.bin"), randomBytes(34 * 2 ** 20));
+  await writeFile(join(cwd, "table.csv"), "a row of a large table\n".repeat(1_600_000));
+  await git(cwd, ["add", "."]);
+  await git(cwd, ["commit", "-m", "add the film and the table"], at("05"));
+  const ledger = join(cwd, ".git", "grants.jsonl");
+  await updateEpisodeOutcomes({ cwd, ledgerPath: ledger, activityPath: join(cwd, "none"), runGh: async () => null });
+  const outcomes = readRecords<{ episodeId: string; survived: boolean }>(await readFile(ledger, "utf8")).records;
+  assert.deepEqual(outcomes.map(({ body }) => [body.episodeId, body.survived]).sort(), [
+    [SURVIVED, true],
+    [REVERTED, false],
+  ]);
+  assert.deepEqual([...(await commitsForRepo(cwd)).keys()].sort(), [SURVIVED, REVERTED]);
+});
+
 test("descendant order, not author time, identifies a backdated revert", async () => {
   const cwd = await tempDir("episode-backdated-revert-");
   await git(cwd, ["init", "-b", "main"]);
@@ -253,6 +285,67 @@ test("an unknown outcome advances after its 48-hour wait even when the four meas
   });
   assert.equal(advanced.appended, 1);
   assert.equal(advanced.outcomes.find((outcome) => outcome.episodeId === YOUNG)?.label, "positive");
+});
+
+/** Two messages of one conversation. The second one is what `outcomes` reads. */
+async function twoMessages(activity: string, episodeId: string, second: string, kept: boolean): Promise<void> {
+  const digest = createHash("sha256").update(second).digest("hex");
+  const prompt = { digest, bytes: Buffer.byteLength(second), ...(kept ? { ref: `content/${digest}` } : {}) };
+  if (kept) await writeFile(join(activity, "..", "content", digest), second);
+  for (const [taskId, at] of [
+    ["first", "2020-01-01T00:00:00.000Z"],
+    ["next", "2020-01-01T01:00:00.000Z"],
+  ])
+    await appendRecord(activity, "activity", {
+      version: 1,
+      id: randomUUID(),
+      kind: "task_started",
+      at,
+      rootId: `root-${episodeId}`,
+      episodeId,
+      taskId,
+      ...(taskId === "next" ? { prompt } : {}),
+    });
+}
+
+// Breaks if a message without kept words counts as "no correction", or if a deleted text is an error.
+test("outcomes without texts", async () => {
+  const fixture = await fixtureRepo();
+  await twoMessages(fixture.activity, SURVIVED, "no, that is wrong", false);
+  await rm(join(fixture.activity, "..", "content"), { recursive: true });
+  const options = {
+    cwd: fixture.cwd,
+    ledgerPath: fixture.ledger,
+    activityPath: fixture.activity,
+    now: new Date(fixture.youngDate.getTime() + 49 * 60 * 60 * 1_000),
+    runGh: async () => null,
+  };
+  const { outcomes, unread } = await updateEpisodeOutcomes(options);
+  const label = (episodeId: string) => outcomes.find((outcome) => outcome.episodeId === episodeId)?.label;
+  assert.equal(label(SURVIVED), "unknown", "the next message came, and nobody knows what it said");
+  assert.equal(label(REVERTED), "negative", "Git alone answers this one");
+  assert.equal(label(YOUNG), "positive", "there was no next message");
+  assert.equal(unread, 1);
+  assert.equal((await updateEpisodeOutcomes(options)).appended, 0);
+});
+
+// Breaks if deleting the old copies turns what was already known into "unknown".
+test("an outcome that was read before its text was deleted stays", async () => {
+  const fixture = await fixtureRepo();
+  await twoMessages(fixture.activity, SURVIVED, "thanks, now the next part", true);
+  const options = {
+    cwd: fixture.cwd,
+    ledgerPath: fixture.ledger,
+    activityPath: fixture.activity,
+    now: new Date(),
+    runGh: async () => null,
+  };
+  const before = await updateEpisodeOutcomes(options);
+  assert.equal(before.outcomes.find((outcome) => outcome.episodeId === SURVIVED)?.label, "positive");
+  await rm(join(fixture.activity, "..", "content"), { recursive: true });
+  const after = await updateEpisodeOutcomes(options);
+  assert.deepEqual([after.appended, after.unread], [0, 0]);
+  assert.deepEqual(after.outcomes, before.outcomes);
 });
 
 test("outcomes append nothing when signals are unchanged", async () => {

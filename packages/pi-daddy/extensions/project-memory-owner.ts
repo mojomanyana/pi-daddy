@@ -15,6 +15,20 @@ export interface ProjectMemoryOwner {
   /** Live Daddy Auto authority at write time, independent of Bookie memory being enabled. */
   isAutoEnabled(): boolean;
 }
+/**
+ * Bookie is loaded but gets no memory in this conversation, because that needs a window with Auto on. So no task can
+ * begin here, and Bookie says so only in a folder that had one before.
+ */
+export function beginsNoTask(session: GrantsSession, hasUI: boolean): boolean {
+  if (!session.commands?.().some(({ name }) => name === "bookie-task")) return false;
+  if (hasUI && session.reloadLifecycle.autoMode?.authority?.snapshot().enabled) return false;
+  try {
+    // Whoever switched the memory off in the settings works without tasks, like somebody without Bookie.
+    return readEcosystemConfig()?.bookie?.workspaceMemory !== false;
+  } catch {
+    return true;
+  }
+}
 export function registerProjectMemoryOwner(pi: Pick<ExtensionAPI, "events">, session: GrantsSession) {
   let lease: ProjectMemoryOwner | undefined;
   let generation: object | undefined;

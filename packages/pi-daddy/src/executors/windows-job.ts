@@ -89,11 +89,15 @@ export async function runWindowsJob(
   );
   if (request.signal?.aborted) return notStarted("Cancelled before worker admission", true);
   if (limit <= start) return notStarted("Elapsed deadline before admission", false, true);
+  if (resolved.shell)
+    return notStarted(
+      `${resolved.cmd} is not Pi's installed launcher. On Windows a sub-agent can only start Pi through that launcher ` +
+        "or pi.exe, so put the folder of the installed Pi first on PATH and restart Pi.",
+    );
   if (
     process.platform !== "win32" ||
     process.arch !== "x64" ||
     request.terminalUi ||
-    resolved.shell ||
     !isAbsolute(resolved.cmd) ||
     !localOperationPath(resolved.cmd) ||
     !/[.]exe$/i.test(resolved.cmd) ||

@@ -4,6 +4,7 @@ import { dashboardSummaryDescription } from "../src/products/activity-summary.ts
 import { operationIdShape, claimDelegationOperation } from "./delegation-operations.ts";
 import { publicEvidenceCall } from "./public-evidence.ts";
 import { executionEvidenceContent } from "./execution-evidence.ts";
+import { drawDelegation } from "./conversation-view.ts";
 import { delegationUsage } from "../src/executors/child-usage.ts";
 import { childUsageReport } from "./child-usage-report.ts";
 import { reconcileDelegationCapacity, reserveDelegationCapacity } from "./session-capacity.ts";
@@ -274,14 +275,14 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
   const childShape = Type.Object({
     operation_id: operationIdShape({ described: false }),
     definitionId: Type.Optional(Type.String()),
-    dashboardSummary: Type.Optional(Type.String({ maxLength: 160 })),
+    dashboardSummary: Type.Optional(Type.String()),
     task: Type.String({ description: "The task for this sub-agent. It receives only this." }),
     agent: Type.Optional(Type.String({ description: describeAgent(spawnable()) })),
     tools: Type.Optional(Type.Array(Type.String(), { description: "Capabilities, when no 'agent' fits." })),
     model: Type.Optional(Type.String({ description: "Model as provider/id. Defaults to this session's." })),
     thinking: thinkingShape,
     context: Type.Optional(contextShape({ described: false })),
-    attachedBriefs: Type.Optional(Type.Array(Type.String({ pattern: "^[a-f0-9]{64}$" }), { maxItems: 8 })),
+    attachedBriefs: Type.Optional(Type.Array(Type.String({ pattern: "^[a-f0-9]{64}$" }))),
     correlation: Type.Optional(correlationShape),
     workspace: Type.Optional(briefWorkspaceShape),
   });
@@ -298,13 +299,12 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
     inspection: Type.Optional(
       Type.Array(Type.String({ pattern: inspectionToken }), {
         minItems: 1,
-        maxItems: 4,
         description: "Reserved for a Director read-only scope. Omit in ordinary delegations.",
       }),
     ),
     operation_id: operationIdShape(),
     definitionId: Type.Optional(Type.String({ description: definitionIdDescription })),
-    dashboardSummary: Type.Optional(Type.String({ maxLength: 160, description: dashboardSummaryDescription })),
+    dashboardSummary: Type.Optional(Type.String({ description: dashboardSummaryDescription })),
     task: Type.String({ description: "The task for the sub-agent. It receives only this." }),
     agent: Type.Optional(Type.String({ description: describeAgent(spawnable()) })),
     tools: Type.Optional(
@@ -327,7 +327,6 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
     context: Type.Optional(contextShape()),
     attachedBriefs: Type.Optional(
       Type.Array(Type.String({ pattern: "^[a-f0-9]{64}$" }), {
-        maxItems: 8,
         description: "Optional Scout brief SHA-256 hashes attached to this specialist assignment.",
       }),
     ),
@@ -338,12 +337,14 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
   pi.registerTool({
     name: "delegate",
     label: "Delegate (governed)",
+    exposure: "deferred" as const,
     description:
-      "Delegate a task to a sub-agent holding ONLY the capabilities you grant it. You cannot grant what " +
-      "you do not hold. Prefer 'agent' — it spawns a definition whose capabilities and instructions were " +
+      "Delegate a task to a sub-agent (subagent), for example a reviewer for a code review. It holds ONLY the " +
+      "capabilities you grant it. You cannot grant what you do not hold. Prefer 'agent' — it spawns a definition whose capabilities and instructions were " +
       "written by the operator. Use 'tools' only when no definition fits. Grant 'delegate' if the " +
       "sub-agent must itself delegate further; withhold it to make the sub-agent a leaf.",
     parameters: delegateParams,
+    renderResult: drawDelegation,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       // Reported through Pi's tool_result hook if this call throws after its child ran (2026-11-17).
       const taskAdmission = session.taskDispatch?.capture();
@@ -486,6 +487,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
   pi.registerTool({
     name: "delegate_all",
     label: "Delegate to several sub-agents (governed, parallel)",
+    exposure: "deferred" as const,
     defaultActive: false,
     description:
       "Run several sub-agents CONCURRENTLY and return every result. Each child is governed as with `delegate`: " +
@@ -494,6 +496,7 @@ export function registerDelegationTools(pi: ExtensionAPI, session: GrantsSession
       "independent tasks, such as several reviewers over one diff, and read every outcome. Writers sharing a " +
       "governed working copy take turns. Each child takes `delegate`'s fields, explained there, except inspection.",
     parameters: delegateAllParams,
+    renderResult: drawDelegation,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const taskAdmission = session.taskDispatch?.capture();
       const taskObservation = session.bindTaskObservation?.() ?? null;

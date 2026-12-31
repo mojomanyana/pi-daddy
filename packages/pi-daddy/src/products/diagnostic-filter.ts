@@ -19,6 +19,8 @@ export function filterDiagnostic(bytes: Uint8Array, format: DiagnosticFormat): D
   const omissions: Record<string, number> = {};
   const note = (reason: string) => (omissions[reason] = (omissions[reason] ?? 0) + 1);
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  // The file was read with a limit, so no part of it needs one of its own.
+  const parse = (part: string) => parseRetentionJson(part, bytes.length);
   const redact = (input: string): string => {
     let output = input.replace(
       /\b(?:sk-(?:or-v1-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
@@ -51,7 +53,7 @@ export function filterDiagnostic(bytes: Uint8Array, format: DiagnosticFormat): D
       if (/^\s*[\[{]/.test(value)) {
         let parsed: unknown;
         try {
-          parsed = parseRetentionJson(value, 16 * 1024 * 1024);
+          parsed = parse(value);
         } catch {
           return redact(value);
         }
@@ -119,19 +121,19 @@ export function filterDiagnostic(bytes: Uint8Array, format: DiagnosticFormat): D
   };
   let output: string;
   if (format === "text") output = redact(text);
-  else if (format === "json") output = JSON.stringify(clean(parseRetentionJson(text, 16 * 1024 * 1024))) + "\n";
+  else if (format === "json") output = JSON.stringify(clean(parse(text))) + "\n";
   else {
     const lines = text.split("\n");
     if (lines.at(-1) === "") lines.pop();
     if (format === "session") {
-      const header = parseRetentionJson(lines[0] ?? "", 16 * 1024 * 1024);
+      const header = parse(lines[0] ?? "");
       if (!object(header) || header.type !== "session" || header.version !== 3 || typeof header.id !== "string")
         throw new Error("expected native Pi session v3");
     }
     output =
       lines
         .map((line) => {
-          const value = parseRetentionJson(line, 16 * 1024 * 1024);
+          const value = parse(line);
           return JSON.stringify(format === "session" ? session(value) : clean(value));
         })
         .join("\n") + "\n";

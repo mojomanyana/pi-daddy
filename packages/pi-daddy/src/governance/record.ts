@@ -118,25 +118,30 @@ function parseLine(line: string): { record: RecordEnvelope } | { reason: string 
   return { record };
 }
 
-/** Read every intact record before the first damaged line. Never throws on content; damage is data. */
-export function readRecords<B = unknown>(text: string): ReadRecords<B> {
+/**
+ * Read every intact record before the first damaged line. Never throws on content; damage is data. With `fromMiddle`
+ * the text is the end of a longer file: its first record is taken as it stands, and the chain is checked from there.
+ */
+export function readRecords<B = unknown>(text: string, fromMiddle = false): ReadRecords<B> {
   const records: RecordEnvelope<B>[] = [];
   if (text.length === 0) return { records, damage: null };
   const terminated = text.endsWith("\n");
   const lines = text.split("\n");
   if (terminated) lines.pop();
   let prevLine: string | null = null;
+  let before = 0;
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    const lineNumber = index + 1;
+    const lineNumber = before + index + 1;
     const last = index === lines.length - 1;
     if (last && !terminated)
       return { records, damage: { line: lineNumber, reason: "unterminated or unparsable line" } };
     const parsed = parseLine(line);
     if ("reason" in parsed) return { records, damage: { line: lineNumber, reason: parsed.reason } };
     const { record } = parsed;
-    if (record.seq !== records.length + 1) return { records, damage: { line: lineNumber, reason: "sequence gap" } };
-    const expectedPrev = prevLine === null ? null : sha256(prevLine);
+    if (fromMiddle && index === 0) before = record.seq - 1;
+    if (record.seq !== before + index + 1) return { records, damage: { line: lineNumber, reason: "sequence gap" } };
+    const expectedPrev = prevLine === null ? (before ? record.prev : null) : sha256(prevLine);
     if (record.prev !== expectedPrev) return { records, damage: { line: lineNumber, reason: "prev hash mismatch" } };
     records.push(record as RecordEnvelope<B>);
     prevLine = line;
@@ -203,6 +208,16 @@ export async function appendRecord<B>(
   body: B,
   options: AppendOptions = {},
 ): Promise<RecordEnvelope<B>> {
+  return (await appendRecords(path, kind, [body], options))[0]!;
+}
+
+/** Several records that belong together: one lock and one write, each chained to the one before. `id` fits only one. */
+export async function appendRecords<B>(
+  path: string,
+  kind: RecordKind,
+  bodies: readonly B[],
+  options: AppendOptions = {},
+): Promise<RecordEnvelope<B>[]> {
   await mkdir(dirname(path), { recursive: true });
   return withFileLock(path, "ledger", async () => {
     const last = await tail(path);
@@ -221,22 +236,28 @@ export async function appendRecord<B>(
         ),
       );
     }
-    const draft: Omit<RecordEnvelope<B>, "digest"> = {
-      v: RECORD_FORMAT,
-      seq: last.seq + 1,
-      prev: last.prevLine === null ? null : sha256(last.prevLine),
-      at: options.at ?? new Date().toISOString(),
-      kind,
-      id: options.id ?? randomUUID(),
-      body,
-      ...(options.imported ? { imported: options.imported } : {}),
-    };
-    // Digest the serialised round-trip, not the in-memory value: a body with `toJSON` (a Date, a class) would
-    // otherwise be written as one thing and digested as another, and the line would read back as damage.
-    const plain = JSON.parse(JSON.stringify(draft)) as Omit<RecordEnvelope<B>, "digest">;
-    const record: RecordEnvelope<B> = { ...plain, digest: recordDigest(plain) };
-    await appendFile(path, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
-    return record;
+    let { seq, prevLine } = last;
+    const lines: string[] = [];
+    const records = bodies.map((body) => {
+      const draft: Omit<RecordEnvelope<B>, "digest"> = {
+        v: RECORD_FORMAT,
+        seq: ++seq,
+        prev: prevLine === null ? null : sha256(prevLine),
+        at: options.at ?? new Date().toISOString(),
+        kind,
+        id: options.id ?? randomUUID(),
+        body,
+        ...(options.imported ? { imported: options.imported } : {}),
+      };
+      // Digest the serialised round-trip, not the in-memory value: a body with `toJSON` (a Date, a class) would
+      // otherwise be written as one thing and digested as another, and the line would read back as damage.
+      const plain = JSON.parse(JSON.stringify(draft)) as Omit<RecordEnvelope<B>, "digest">;
+      const record: RecordEnvelope<B> = { ...plain, digest: recordDigest(plain) };
+      lines.push((prevLine = JSON.stringify(record)));
+      return record;
+    });
+    if (lines.length) await appendFile(path, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
+    return records;
   });
 }
 

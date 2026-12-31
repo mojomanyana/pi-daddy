@@ -213,9 +213,15 @@ export async function readBoundedBytes(
       };
 
     const deadline = now() + limits.timeoutMs;
-    const buffer = Buffer.allocUnsafe(limits.maxBytes + 1);
+    // As large as the file and not as the limit, which only a fault should meet. A file may grow while it is read.
+    let buffer = Buffer.allocUnsafe(Math.min(limits.maxBytes, info.size + 64 * 1024) + 1);
     let filled = 0;
-    while (filled < buffer.length) {
+    while (filled <= limits.maxBytes) {
+      if (filled === buffer.length) {
+        const larger = Buffer.allocUnsafe(Math.min(limits.maxBytes, 2 * filled) + 1);
+        buffer.copy(larger);
+        buffer = larger;
+      }
       if (now() > deadline)
         return {
           ok: false,

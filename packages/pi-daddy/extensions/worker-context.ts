@@ -21,7 +21,11 @@ export function registerWorkerContext(pi: ExtensionAPI, session: object = {}) {
   for (const event of ["session_start", "session_shutdown", "session_switch", "session_fork"])
     (pi as any).on(event, reset);
   pi.on("session_tree", reset);
+  // After /new or /reload Pi loads the main window with its sub-agents' marks in the environment, so it
+  // registers this too. By now its own depth is known, and it is no worker.
+  const mainWindow = () => (session as any).depth === 0 && !(session as any).ownExecutionId;
   pi.on("before_agent_start", (event) => {
+    if (mainWindow()) return;
     if (!meter || silenceContinuation(session) !== "resuming") {
       reset();
       meter = beginEfficiency(session, true);

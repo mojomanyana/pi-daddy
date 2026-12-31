@@ -57,7 +57,7 @@ async function emptyRepository(commit = true) {
 /** Everything the fault took away, in one repository: the snapshot, the measured change and the hold it arms. */
 async function snapshotMeasureAndHold(cwd: string, head: string) {
   const session = owner();
-  const start = beginRequestSnapshot(session, cwd);
+  const start = await beginRequestSnapshot(session, cwd);
   assert.ok(start, "a repository with nothing tracked is snapshotted");
   assert.equal(start.head, head);
   assert.equal(start.tree, EMPTY_TREE, "an empty working copy is the empty tree");
@@ -112,19 +112,37 @@ test(
     // The wrapper is the Git in use, and it refuses what the old snapshot ran.
     const probe = await emptyRepository();
     assert.throws(() => execFileSync("git", ["add", "-u", "--", "."], { cwd: probe, stdio: "ignore" }));
-    assert.ok(captureRequestSnapshot(probe), "and the snapshot does not depend on that call");
+    assert.ok(await captureRequestSnapshot(probe), "and the snapshot does not depend on that call");
 
     await snapshotMeasureAndHold(await emptyRepository(), EMPTY_TREE);
     await snapshotMeasureAndHold(await emptyRepository(false), "unborn");
   },
 );
 
+// Breaks if the repository around Pi's own profile (a home folder under Git) is staged into a snapshot for every
+// request, if leaving that out is reported as a failed snapshot, or if one that tracks files here is left out as well.
+test("a home folder under Git has no snapshot, and that is not a failure", async (t) => {
+  const cwd = await emptyRepository();
+  const saved = process.env.PI_CODING_AGENT_DIR;
+  t.after(() => {
+    if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = saved;
+  });
+  process.env.PI_CODING_AGENT_DIR = join(cwd, "profile", "agent");
+  const session = owner();
+  assert.equal(await beginRequestSnapshot(session, cwd), undefined);
+  assert.equal(snapshotFailedInRepository(session), false);
+  await writeFile(join(cwd, ".bashrc"), "# mine\n");
+  execFileSync("git", ["add", ".bashrc"], { cwd });
+  assert.ok(await beginRequestSnapshot(session, cwd));
+});
+
 // Breaks if a snapshot that fails inside a Git working copy is no longer told apart from a directory with no Git, so
 // the health line cannot say that Standard fell back to its older review rule.
 test("a snapshot that fails inside a repository is recorded as a failure; no repository is not", async (t) => {
   const outside = await tempDir("snapshot-no-git-");
   const session = owner();
-  assert.equal(beginRequestSnapshot(session, outside), undefined);
+  assert.equal(await beginRequestSnapshot(session, outside), undefined);
   assert.equal(snapshotFailedInRepository(session), false, "no repository: nothing failed");
 
   const cwd = await emptyRepository();
@@ -138,9 +156,9 @@ test("a snapshot that fails inside a repository is recorded as a failure; no rep
   t.after(() => {
     process.env.PATH = path;
   });
-  assert.equal(beginRequestSnapshot(session, cwd), undefined);
+  assert.equal(await beginRequestSnapshot(session, cwd), undefined);
   assert.equal(snapshotFailedInRepository(session), true, "a repository whose snapshot failed");
   process.env.PATH = path;
-  assert.ok(beginRequestSnapshot(session, cwd));
+  assert.ok(await beginRequestSnapshot(session, cwd));
   assert.equal(snapshotFailedInRepository(session), false, "the next request's snapshot replaces the record");
 });

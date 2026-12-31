@@ -11,9 +11,14 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { addUsage } from "../src/executors/child-usage.ts";
+import { longTextsInFiles } from "../src/executors/long-texts.ts";
+import { runningPi } from "../src/executors/portable-child.ts";
+import { startOf } from "../src/kernel/shortened.ts";
 import { modelLabel, recordedUsage, type CallOutcome, type RecordedUsage } from "./model-usage.ts";
 
 function resolvePiCommand(): { cmd: string; prefix: string[]; shell?: boolean } {
+  const own = runningPi();
+  if (own) return { cmd: process.execPath, prefix: [own] };
   if (process.platform !== "win32") return { cmd: "pi", prefix: [] };
   const pathVar = process.env.PATH ?? process.env.Path ?? "";
   for (const dir of pathVar.split(delimiter)) {
@@ -35,8 +40,13 @@ function resolvePiCommand(): { cmd: string; prefix: string[]; shell?: boolean } 
   return { cmd: "pi", prefix: [] };
 }
 
+/** How the lines of Pi's `--mode json` begin that count here. The others repeat the whole run, again and again. */
+const ANSWER = '{"type":"message_end"';
+
 /** Reads Pi's `--mode json` output a line at a time: the last answer, its stop reason, and the summed usage. */
 export function candidateOutputReader() {
+  /** The line that has not ended yet, in the pieces in which it comes: joined only once, for it can be very long. */
+  let pieces = [""];
   let plain = "";
   let lastText = "";
   let lastStop: string | undefined;
@@ -45,11 +55,31 @@ export function candidateOutputReader() {
   let missing = 0;
   let usage: RecordedUsage | undefined;
   let model: string | undefined;
-  return {
+  const keep = (piece: string) => {
+    const start = pieces[0]!;
+    if (start.length < ANSWER.length) pieces[0] = start + piece;
+    // A long line that does not count is let go while it comes.
+    else if (start.startsWith(ANSWER) || !start.startsWith("{")) pieces.push(piece);
+  };
+  const reader = {
+    /** A piece of the output as it comes: a line may end in it, or go on in the next one. */
+    take(piece: string) {
+      const [rest, ...lines] = piece.split("\n");
+      keep(rest!);
+      for (const line of lines) {
+        reader.end();
+        keep(line);
+      }
+    },
+    /** The line, or the whole output, has ended. */
+    end() {
+      reader.line(pieces.join(""));
+      pieces = [""];
+    },
     line(line: string) {
-      if (!line.startsWith('{"type":"message_end"')) {
-        // Streaming updates repeat the whole message; only plain-text output is kept, bounded as before.
-        if (!line.startsWith("{") && plain.length < 256 * 1024) plain += line + "\n";
+      if (!line.startsWith(ANSWER)) {
+        // Streaming updates repeat the whole message; only plain-text output is kept.
+        if (!line.startsWith("{") && plain.length < 4 * 1024 * 1024) plain += line + "\n";
         return;
       }
       let event: { message?: Record<string, unknown> };
@@ -85,7 +115,7 @@ export function candidateOutputReader() {
     },
     /** The final answer, or the plain output of a `pi` that did not speak JSON. */
     summary() {
-      return (answers > 0 ? lastText : plain).trim().slice(-1500);
+      return (answers > 0 ? lastText : plain).trim();
     },
     /** What the process reported; `stopped` when it did not run to its own end. */
     outcome(stopped: boolean): CallOutcome {
@@ -100,9 +130,10 @@ export function candidateOutputReader() {
       };
     },
   };
+  return reader;
 }
 
-export function runPiCandidate(input: {
+export async function runPiCandidate(input: {
   task: string;
   approach: string;
   worktree: string;
@@ -112,6 +143,8 @@ export function runPiCandidate(input: {
   signal?: AbortSignal;
   /** Explore runs: the approach is the direction to build, not an emphasis within one shared design. */
   explore?: boolean;
+  /** An extension that stops risky commands (`principalLite`). */
+  guard?: string;
   /** Called once the process has started: it returns the function that records the candidate's usage. */
   meter?: () => (outcome: CallOutcome) => void;
 }): Promise<{ ok: boolean; summary: string; error?: string }> {
@@ -129,6 +162,7 @@ export function runPiCandidate(input: {
     "json",
     "--no-session",
     "--no-extensions",
+    ...(input.guard ? ["-e", input.guard] : []),
     "--no-skills",
     "--no-mcp",
     "--tools",
@@ -139,15 +173,15 @@ export function runPiCandidate(input: {
   if (input.model) args.push("--model", input.model);
   args.push(prompt);
   const resolved = resolvePiCommand();
+  const texts = await longTextsInFiles(args);
   return new Promise((resolveDone) => {
-    const child = spawn(resolved.cmd, [...resolved.prefix, ...args], {
+    const child = spawn(resolved.cmd, [...resolved.prefix, ...texts.args], {
       cwd: input.worktree,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PI_DADDY_ACTIVITY_TIMELINE: "off" },
+      env: { ...process.env, PI_DADDY_ACTIVITY_TIMELINE: "off", ...texts.env },
       ...(resolved.shell ? { shell: true } : {}),
     });
     const output = candidateOutputReader();
-    let pending = "";
     let stderr = "";
     let settled = false;
     let stopped = false;
@@ -159,10 +193,9 @@ export function runPiCandidate(input: {
       settled = true;
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
-      if (pending) output.line(pending);
-      pending = "";
+      output.end();
       record?.(output.outcome(stopped));
-      resolveDone(res);
+      void texts.remove().then(() => resolveDone(res));
     };
     const stop = (error: string) => {
       stopped = true;
@@ -179,19 +212,13 @@ export function runPiCandidate(input: {
       input.timeoutMs,
     );
     input.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => {
-      const lines = (pending + chunk).split("\n");
-      pending = lines.pop() ?? "";
-      for (const line of lines) output.line(line);
+    child.stdout?.setEncoding("utf8").on("data", output.take);
+    child.stderr?.setEncoding("utf8").on("data", (text: string) => {
+      if (stderr.length < 1024 * 1024) stderr += text;
     });
-    child.stderr?.on("data", (d) => {
-      if (stderr.length < 64 * 1024) stderr += String(d);
-    });
-    child.once("error", (err) => finish({ ok: false, summary: "", error: err.message.slice(0, 400) }));
+    child.once("error", (err) => finish({ ok: false, summary: "", error: err.message }));
     child.once("close", (code) => {
-      if (pending) output.line(pending);
-      pending = "";
+      output.end();
       // Pi's JSON mode exits 0 when the last model request failed; that candidate built nothing it could vouch for.
       const failed = output.lastStop === "error" || output.lastStop === "aborted";
       if (code === 0 && !failed) finish({ ok: true, summary: output.summary() });
@@ -199,7 +226,7 @@ export function runPiCandidate(input: {
         finish({
           ok: false,
           summary: "",
-          error: (stderr || output.lastError || output.summary() || `exit ${code}`).trim().slice(0, 400),
+          error: startOf((stderr || output.lastError || output.summary() || `exit ${code}`).trim(), 8000),
         });
     });
   });

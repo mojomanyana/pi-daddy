@@ -53,11 +53,8 @@ test("selected inline locations describe and reach the child separately from the
   assert.equal(JSON.parse(described.content[0].text).definitionId, d.definitionId);
   assert.deepEqual(described.details.contextContract.definitionModes, ["none", "files"]);
   assert.deepEqual(described.details.contextContract.defaultRequest, { mode: "none" });
-  assert.deepEqual(described.details.contextContract.files, {
-    minItems: 1,
-    maxItems: 16,
-    paths: "repository-relative",
-  });
+  // No number of files: 16 were the most until 2026-12-29, and one more refused the whole call.
+  assert.deepEqual(described.details.contextContract.files, { minItems: 1, paths: "repository-relative" });
   assert.deepEqual(JSON.parse(described.content[0].text).contextContract, described.details.contextContract);
   assert.deepEqual(
     described.details.delegationArguments,

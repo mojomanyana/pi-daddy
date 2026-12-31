@@ -169,7 +169,7 @@ export function buildProjectSettings(input: GrantEnvInput): ProjectSettings {
     crossReferences: input.crossReferences.map((c) => ({ ...c })),
     cautions: [...input.cautions],
     ledger: PROJECT_FILES.ledger,
-    gatedByDefault: ["tool:bash"],
+    gatedByDefault: ["tool:bash", "tool:powershell"],
   };
 }
 

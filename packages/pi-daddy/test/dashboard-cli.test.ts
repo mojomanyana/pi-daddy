@@ -42,7 +42,10 @@ test("a plugin opened before pi-daddy explains exact setup without modifying pi"
 
 test("activity dashboard filters and loads exact private prompt/final only on demand", async () => {
   const cwd = await tempDir("dashboard-activity-");
-  const recorder = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-a" });
+  const recorder = new ActivityTimelineRecorder(cwd, {
+    PI_DADDY_ACTIVITY_ROOT: "root-a",
+    PI_DADDY_ACTIVITY_CONTENT: "on",
+  });
   await recorder.start("exact submitted prompt", "model-a", "high");
   await recorder.skill("skill_available", { name: "review", source: "/skills/review", digest: "a".repeat(64) });
   await recorder.finish("exact final response");
@@ -62,7 +65,7 @@ test("activity dashboard filters and loads exact private prompt/final only on de
 
 test("dashboard keeps displayed short aliases stable and resolves them only to their own root-qualified task", async () => {
   const cwd = await tempDir("dashboard-activity-alias-"),
-    recorder = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-a" });
+    recorder = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-a", PI_DADDY_ACTIVITY_CONTENT: "on" });
   await recorder.start("first prompt");
   await recorder.finish("first final");
   const display = createDashboardDisplayControls(true, true);
@@ -71,7 +74,9 @@ test("dashboard keeps displayed short aliases stable and resolves them only to t
   assert.match(await frame(), /User turn \[r1\/t1\]/);
   assert.equal(display.input("f r1/t1"), true);
   assert.match(await frame(), /first final/);
-  await new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-b" }).start("second prompt");
+  await new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-b", PI_DADDY_ACTIVITY_CONTENT: "on" }).start(
+    "second prompt",
+  );
   assert.match(
     await frame(),
     /PRIVATE FINAL · root-a:/,
@@ -81,8 +86,8 @@ test("dashboard keeps displayed short aliases stable and resolves them only to t
 
 test("dashboard detail commands select same-named tasks by root key and reject shorthand", async () => {
   const cwd = await tempDir("dashboard-activity-roots-"),
-    first = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-a" }),
-    second = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-b" });
+    first = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-a", PI_DADDY_ACTIVITY_CONTENT: "on" }),
+    second = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "root-b", PI_DADDY_ACTIVITY_CONTENT: "on" });
   await first.childStarted("same-task", undefined, "one", "first prompt");
   await first.childFinished("same-task", undefined, "one", "first final", "completed");
   await second.childStarted("same-task", undefined, "two", "second prompt");

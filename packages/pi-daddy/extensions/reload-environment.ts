@@ -10,6 +10,8 @@ export interface ReloadLifecycle {
   operationFinals?: import("./delegation-operations.ts").OperationFinalStore;
   executionSettings?: { nativeSessionId: string; wallMs?: number; idleMs?: number };
   autoMode?: import("./session-auto-mode.ts").SessionAutoLifecycle;
+  /** The user switched Auto off, and the conversation that takes over the window keeps it off. */
+  autoOff?: boolean;
   projectMemorySelection?: { sessionId: string; enabled: boolean };
   projectMemoryOwner?: { retire(): void; setEnabled(enabled: boolean): void; active(): boolean };
   runtimeSnapshotUnsubscribe?: () => void;
@@ -60,7 +62,6 @@ type SessionOwner = object;
 interface NewSessionFiles {
   previous?: string;
   target?: string;
-  cwd: string;
 }
 
 interface ReloadState {
@@ -68,7 +69,7 @@ interface ReloadState {
   latestChildPublication?: {
     lifecycle: ReloadLifecycle;
     environment: Record<string, string | undefined>;
-    next?: NewSessionFiles;
+    next?: NewSessionFiles & { autoOff: boolean };
   };
 }
 const RELOAD_STATE = Symbol.for("pi-daddy.reload-environment.v1");
@@ -87,17 +88,35 @@ function withRoot(root: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return { ...process.env, ...root };
 }
 
-/** Pi names both persisted sessions across /new. Only the outgoing publisher may designate its successor. */
-export function expectNewSession(lifecycle: ReloadLifecycle, files: NewSessionFiles): void {
+/** Does the conversation in this terminal give way to another one (/new, /resume, /fork, /clone)? */
+export function replacesSession(event: { reason?: string } | undefined, ctx: { mode?: string; hasUI?: boolean }) {
+  return ["new", "resume", "fork"].includes(event?.reason ?? "") && ctx.mode === "tui" && ctx.hasUI === true;
+}
+
+/**
+ * What tells one handover from another: the files of both conversations, as Pi names them. A window started with
+ * --no-session has none. There /new stays in the folder, so the folder stands in for them.
+ */
+export function newSessionFiles(
+  reason: string | undefined,
+  previous: string | undefined,
+  target: string | undefined,
+  folder: string,
+): NewSessionFiles {
+  return { previous, target: target ?? (reason === "new" && !previous ? `no file, in ${folder}` : undefined) };
+}
+
+/**
+ * Only the outgoing publisher may designate its successor, which can belong to another folder or be the same
+ * conversation again.
+ * `autoOff` says that the user switched Auto off and that it stays off in the successor. That can be this owner itself:
+ * with --no-session Pi keeps it for /fork and /clone.
+ */
+export function expectNewSession(lifecycle: ReloadLifecycle, files: NewSessionFiles, autoOff = false): void {
+  lifecycle.autoOff = autoOff;
   const publication = state().latestChildPublication;
-  if (
-    publication?.lifecycle === lifecycle &&
-    files.previous &&
-    files.target &&
-    files.previous !== files.target &&
-    same(snapshot(), publication.environment)
-  )
-    publication.next = files;
+  if (publication?.lifecycle === lifecycle && files.target && same(snapshot(), publication.environment))
+    publication.next = { ...files, autoOff };
 }
 
 /** Factory-time state is provisional: ExtensionAPI is recreated before the stable session owner is known. */
@@ -130,31 +149,36 @@ export function bindReloadLifecycle(
 ): {
   lifecycle: ReloadLifecycle;
   environment: NodeJS.ProcessEnv;
+  autoOff?: boolean;
 } {
   const holder = state();
   let existing = holder.owners.get(owner);
   if (!existing) {
+    let autoOff = false;
     if (replacement) {
       // Re-read at bind: another publisher or an explicit restriction can arrive after the extension factory.
       let root = beginExtensionLifecycle().lifecycle.root;
+      let runtimeSettlements: ReloadLifecycle["runtimeSettlements"];
       const publication = holder.latestChildPublication;
       const next = publication?.next;
-      if (
-        publication &&
-        next &&
-        replacement.previous === next.previous &&
-        replacement.target === next.target &&
-        replacement.cwd === next.cwd
-      ) {
+      if (publication && next && replacement.previous === next.previous && replacement.target === next.target) {
         delete publication.next;
-        if (same(snapshot(), publication.environment)) root = { ...publication.lifecycle.root };
+        autoOff = next.autoOff;
+        if (same(snapshot(), publication.environment)) {
+          root = { ...publication.lifecycle.root };
+          // This process keeps the lock on the run records of every conversation it had open. Reuse them on the way
+          // back to one: a second lock would be refused, and with it the task controls of that conversation.
+          runtimeSettlements = publication.lifecycle.runtimeSettlements;
+        }
       }
-      provisional = { root, episodeId: newEpisodeId() };
+      provisional = { root, episodeId: newEpisodeId(), ...(runtimeSettlements ? { runtimeSettlements } : {}) };
     }
     holder.owners.set(owner, provisional);
-    return { lifecycle: provisional, environment: withRoot(provisional.root) };
+    return { lifecycle: provisional, environment: withRoot(provisional.root), autoOff };
   }
 
+  const { autoOff } = existing;
+  delete existing.autoOff;
   const current = snapshot();
   if (!holder.latestChildPublication || !same(current, holder.latestChildPublication.environment)) {
     // No pi-daddy lifecycle published what is currently in process.env, so this is an explicit change to
@@ -188,7 +212,7 @@ export function bindReloadLifecycle(
     }
     existing.root = current;
   }
-  return { lifecycle: existing, environment: withRoot(existing.root) };
+  return { lifecycle: existing, environment: withRoot(existing.root), autoOff };
 }
 
 /** Publish only parent-level child state, and retain which owner made the process-global publication. */

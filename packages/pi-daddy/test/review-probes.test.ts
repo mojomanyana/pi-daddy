@@ -104,7 +104,7 @@ test("the evidence shows the last run of each probe in full, and names a probe t
   run(long, "long probe");
   noteToolStart(session, "e1", "edit", { path: "app.js" });
   run(multi, "two lines");
-  for (let n = 0; n < 6; n++) run(`echo other ${n}`, `other ${n}`);
+  for (let n = 0; n < 6; n++) run(`echo other ${n}`, `other ${n}${"\nmore".repeat(2_100)}`);
   const before = reviewEvidence(session)!;
   assert.ok(!before.includes("long probe") && !before.includes("PROBE RUNS"), "without probes: the last runs only");
   const probes = [long, "node - <<'EOF'\\nconsole.log('two lines')\\nEOF", "node -e \"console.log('never ran')\""];
@@ -118,12 +118,13 @@ test("the evidence shows the last run of each probe in full, and names a probe t
   assert.ok(rest.includes("other 5"), "the other runs follow");
 });
 
-// Breaks if the section stops saying whose words these are, or a long request is cut without saying so.
-test("the original request reaches the review whole up to 8,000 characters, with what was left out counted", () => {
+// Breaks if the section stops saying whose words these are, or a long request is cut (until 2026-12-29 the review saw
+// its first 8,000 characters and then judged the delivery against those).
+test("the original request reaches the review whole, however long it is", () => {
   const short = originalRequestSection("Add a CSV export.");
   assert.match(short, /^=== ORIGINAL REQUEST \(the user's words as Daddy recorded them/);
   assert.match(short, /The worker's task above is its own summary of this\./);
   assert.ok(short.endsWith("\nAdd a CSV export."));
-  const long = originalRequestSection("a".repeat(8_100));
-  assert.ok(long.endsWith(`${"a".repeat(10)}\n… (100 more characters not shown)`));
+  const long = "Every line of this request counts.\n".repeat(5_000) + "The last one too.";
+  assert.ok(originalRequestSection(long).endsWith(`\n${long}`));
 });

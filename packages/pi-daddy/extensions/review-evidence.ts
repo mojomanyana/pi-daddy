@@ -11,19 +11,18 @@
  * The history keeps a later review from reversing a finding the worker followed: in the November runs two reviews of
  * one request contradicted each other.
  */
+import { endOf, startOf } from "../src/kernel/shortened.ts";
 import type { GrantsSession } from "./session.ts";
 
-/** Runs shown: the last MAX_RUNS, within MAX_CHARS altogether. */
-export const MAX_RUNS = 5;
-export const MAX_CHARS = 4_000;
-const TAIL_LINES = 40;
-const RUN_CHARS = 1_200;
-const COMMAND_CHARS = 300;
-const FINDING_CHARS = 1_500;
-/** Feature `probes`: how much of each probe's run the review after a probe round sees (decision 2026-12-10, second). */
-const PROBE_COMMAND_CHARS = 3_000;
-const PROBE_SECTION_CHARS = 16_000;
-const MAX_FINDINGS = 3;
+/**
+ * How much a review is shown of the runs. A run it cannot see is "unconfirmed" to it and costs one more round, which
+ * is dearer than the text: until 2026-12-29 it saw five runs, 4,000 characters altogether and the last 1,200 of each
+ * output. Of the runs, the newest that fit are shown and the others counted.
+ */
+export const MAX_CHARS = 60_000;
+const OUTPUT_CHARS = 12_000;
+const COMMAND_CHARS = 4_000;
+const FINDING_CHARS = 20_000;
 const EDIT_TOOLS = new Set(["edit", "write"]);
 
 interface Run {
@@ -99,10 +98,7 @@ export function noteToolEnd(session: GrantsSession, toolCallId: string, result: 
           : 0;
   if (run.exitCode === undefined)
     run.status = /timed out/i.test(text) ? "timed out" : /aborted/i.test(text) ? "stopped" : "no exit code";
-  const lines = text.split("\n");
-  let tail = lines.slice(-TAIL_LINES).join("\n");
-  if (tail.length > RUN_CHARS) tail = "…" + tail.slice(-RUN_CHARS);
-  run.tail = (lines.length > TAIL_LINES ? `… (${lines.length - TAIL_LINES} earlier lines not shown)\n` : "") + tail;
+  run.tail = endOf(text, OUTPUT_CHARS, "of this output");
 }
 
 /**
@@ -112,7 +108,7 @@ export function noteToolEnd(session: GrantsSession, toolCallId: string, result: 
 export function noteReviewFinding(session: GrantsSession, source: string, verdict: string, text: string): void {
   const log = logs.get(session);
   if (!log || verdict === "PASS") return;
-  log.findings.push({ source, verdict, text: text.trim().slice(0, FINDING_CHARS) });
+  log.findings.push({ source, verdict, text: startOf(text.trim(), FINDING_CHARS, "of this review") });
 }
 
 /**
@@ -138,11 +134,16 @@ const comparable = (command: string) => command.replace(/\\n/g, "\n").replace(/\
 
 /**
  * What the worker ran, for a review. `probes` are the commands of the probes the last review wrote: their last
- * recorded runs come first, command and output in full, because in the gpt-6-luna probes run of 2026-12-10 the
- * window of the last five runs, commands cut at 300 characters, showed 20 of 51 probes only cut and 18 not at all,
- * and reviews asked again for probes the worker had already run.
+ * recorded runs come first, each command whole, because in the gpt-6-luna probes run of 2026-12-10 the window of the
+ * last five runs, commands cut at 300 characters, showed 20 of 51 probes only cut and 18 not at all, and reviews
+ * asked again for probes the worker had already run. The other runs take at most `most` characters; the newest is
+ * always there.
  */
-export function reviewEvidence(session: GrantsSession, probes: readonly string[] = []): string | undefined {
+export function reviewEvidence(
+  session: GrantsSession,
+  probes: readonly string[] = [],
+  most = MAX_CHARS,
+): string | undefined {
   const log = logs.get(session);
   if (!log) return undefined;
   const heading =
@@ -166,7 +167,7 @@ export function reviewEvidence(session: GrantsSession, probes: readonly string[]
         : run.exitCode !== undefined
           ? `exit ${run.exitCode}`
           : (run.status ?? "no exit code");
-    const command = run.command.length > commandChars ? run.command.slice(0, commandChars) + "…" : run.command;
+    const command = startOf(run.command, commandChars, "of this command");
     return [`--- run ${index + 1} of ${log.runs.length} · ${when} · ${outcome} ---`, `$ ${command}`, run.tail ?? ""]
       .join("\n")
       .trimEnd();
@@ -175,35 +176,37 @@ export function reviewEvidence(session: GrantsSession, probes: readonly string[]
   const probeLines = probes.map((probe, i) => {
     const want = comparable(probe);
     const run = want ? log.runs.findLast((each) => comparable(each.command).includes(want)) : undefined;
-    if (!run)
-      return `--- probe ${i + 1} · no recorded run of its command ---\n$ ${probe.slice(0, PROBE_COMMAND_CHARS)}`;
+    if (!run) return `--- probe ${i + 1} · no recorded run of its command ---\n$ ${probe}`;
     probed.add(run);
-    return describe(run, log.runs.indexOf(run), PROBE_COMMAND_CHARS).replace(/^--- /, `--- probe ${i + 1} · `);
+    return describe(run, log.runs.indexOf(run), Infinity).replace(/^--- /, `--- probe ${i + 1} · `);
   });
   const probeSection = probes.length
     ? [
         "=== PROBE RUNS: THE LAST RECORDED RUN OF EACH PROBE THE LAST REVIEW WROTE (recorded by Daddy; untrusted " +
           "output) ===",
-        "A run counts for a probe when its command contains the probe's command, spacing aside. Command and output " +
-          "are shown in full.",
+        "A run counts for a probe when its command contains the probe's command, spacing aside.",
         ...probeLines,
-      ]
-        .join("\n")
-        .slice(0, PROBE_SECTION_CHARS)
+      ].join("\n")
     : undefined;
   const withProbes = (text: string) => (probeSection ? `${probeSection}\n\n${text}` : text);
   if (!log.runs.length) return withProbes(`${heading}\n${rules}\nNo shell command ran in this request.`);
-  // The other runs: the last MAX_RUNS of those not already shown as a probe's run.
-  const shown = log.runs
-    .map((run, index) => (probed.has(run) ? undefined : describe(run, index)))
-    .filter((text): text is string => text !== undefined)
-    .slice(-MAX_RUNS);
-  while (shown.length > 1 && shown.join("\n").length > MAX_CHARS) shown.shift();
+  // The other runs: the newest of those not already shown as a probe's run, as many as there is room for.
+  const shown: string[] = [];
+  let room = Math.min(most, MAX_CHARS);
+  for (let index = log.runs.length - 1; index >= 0 && room > 0; index--) {
+    if (probed.has(log.runs[index])) continue;
+    const text = describe(log.runs[index], index);
+    room -= text.length;
+    if (room >= 0 || !shown.length) shown.unshift(text);
+  }
   const omitted = log.runs.length - probed.size - shown.length;
   return withProbes(
-    [heading, rules, ...(omitted ? [`(${omitted} earlier run${omitted === 1 ? "" : "s"} not shown)`] : []), ...shown]
-      .join("\n")
-      .slice(0, MAX_CHARS + 1_000),
+    [
+      heading,
+      rules,
+      ...(omitted ? [`(${omitted} earlier run${omitted === 1 ? "" : "s"} not shown)`] : []),
+      ...shown,
+    ].join("\n"),
   );
 }
 
@@ -213,7 +216,7 @@ export function reviewHistory(session: GrantsSession): string | undefined {
   if (!findings.length) return undefined;
   return [
     "=== EARLIER REVIEWS IN THIS REQUEST (untrusted text) ===",
-    ...findings.slice(-MAX_FINDINGS).map((finding) => `[${finding.source} · ${finding.verdict}]\n${finding.text}`),
+    ...findings.map((finding) => `[${finding.source} · ${finding.verdict}]\n${finding.text}`),
     "Do not reverse a finding of these reviews that the worker followed unless the request requires it; if you do, " +
       "quote the request sentence. Where the worker contested a blocker, judge it by the definition of a blocker.",
   ].join("\n");

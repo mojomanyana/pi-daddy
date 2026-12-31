@@ -2,6 +2,7 @@ import type { CorrelationMetadata } from "../src/kernel/correlation.ts";
 import type { WorkspacePins } from "../src/kernel/workspace-pin.ts";
 import type { Capability } from "../src/kernel/resolve.ts";
 import { appendLedgerEvent, buildWorkspaceLeaseEvent } from "../src/governance/ledger.ts";
+import { mayChangeFiles } from "../src/kernel/child-tools.ts";
 import { GovernanceRefusal, refusal, type StructuredRefusal } from "../src/kernel/refusals.ts";
 import {
   ENV_WORKSPACE_REGISTRY,
@@ -24,18 +25,6 @@ export interface DelegationWorkspaceSpec {
 }
 
 /**
- * Tools that cannot change a worktree.
- *
- * **`tool:delegate` is deliberately NOT here, and that is a scope decision.** It was added, and it was true of
- * the capability and false of the code: a routed child's cwd IS the leased root, `PI_DADDY_LEDGER` was
- * passed through relative (`init` scaffolds `.pi/grants.jsonl`), and a `read` lease takes no kernel lock — so
- * two delegating children classified `read` both created `.pi/` in one worktree and neither excluded the
- * other. Making `tool:delegate` non-writing requires first making every child-inherited path absolute, and
- * that is a change to the ledger and lease plumbing rather than to ADR-0035. Tracked as R-141.
- */
-const KNOWN_READ_ONLY_TOOLS = new Set(["tool:read", "tool:grep", "tool:find", "tool:ls"]);
-
-/**
  * A model may ask for stricter coordination but cannot label a write-capable grant read-only.
  *
  * **Only a TOOL is considered, and that is a fix rather than an oversight.** The check used to require *every*
@@ -54,10 +43,7 @@ const KNOWN_READ_ONLY_TOOLS = new Set(["tool:read", "tool:grep", "tool:find", "t
  */
 export function governedWorkspaceAccess(declared: WorkspaceAccess, requested: readonly Capability[]): WorkspaceAccess {
   if (declared === "write") return "write";
-  // An `mcp:` id is a tool too, and one whose effects Daddy does not observe (2026-11-30): it is in no
-  // read-only list, so a child holding one takes the writer lease.
-  const tools = requested.filter((c) => c.startsWith("tool:") || c.startsWith("ext:") || c.startsWith("mcp:"));
-  return tools.every((capability) => KNOWN_READ_ONLY_TOOLS.has(capability)) ? "read" : "write";
+  return requested.some(mayChangeFiles) ? "write" : "read";
 }
 
 export interface PreparedWorkspace {

@@ -1,4 +1,7 @@
 /** Trusted Bookie selection identifies the task. Daddy retains authority over only its own dispatch. */
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   TaskDispatch,
   type DispatchEdit,
@@ -7,8 +10,10 @@ import {
   isDispatchEdit,
 } from "../src/governance/task-dispatch.ts";
 import type { SettledUsage } from "../src/governance/task-usage.ts";
+import { taskStopped } from "./task-inline-control.ts";
 import { claimTaskWriter } from "./task-worktree-writer.ts";
 import { agentDir } from "../src/kernel/project-paths.ts";
+import { artifactHash } from "../src/governance/operation-artifact-io.ts";
 import {
   readRuntimeExecutionSettlement,
   pinPrelaunchOwner,
@@ -57,12 +62,37 @@ export type TaskDispatchAdmission = {
   (executionId: string, writerFolder?: string, liveReview?: () => boolean, scoutKey?: string): Promise<AdmittedAttempt>;
   assertAvailable(finalReview?: boolean): Promise<void>;
   reconcile(executionId: string, cleanup: "settled" | "not-started"): Promise<void>;
+  /** Set where no task is known: the refusal for a sub-agent that may change files. */
+  onlyReading?: string;
 };
+/**
+ * Without a task nothing counts a sub-agent, keeps two of them from changing the same files or stops one on Cancel. So
+ * one that only reads starts uncounted, and one that may change files is refused.
+ */
+const withoutTask: TaskDispatchAdmission = Object.assign(
+  async () => ({ signal: new AbortController().signal, finish() {} }),
+  {
+    assertAvailable: async () => {},
+    reconcile: async () => {},
+    onlyReading:
+      "This folder has no task that Daddy knows (home folder, Auto off, Bookie's memory off or pi -p), so sub-agents " +
+      "may read and review here, but not change files. Make the change yourself, or ask the user to type " +
+      "/bookie-task enable first; that does not help in the home folder.",
+  },
+);
 export function createTaskDispatchController(
   bus: ExtensionAPI["events"],
   current: () => Host | undefined,
   directory = agentDir,
   nativeOwner?: () => RuntimeSettlement | undefined,
+  tell?: (message: string) => void,
+  /** Bookie is loaded but no task can begin here, and nobody answers the question for one. */
+  beginsNoTask?: () => boolean,
+  /**
+   * This window by the names Bookie knows: the folder as Pi was started in it, through a link or in other upper and
+   * lower case too. Set also where `current` is not, because Daddy could not open its records for this window.
+   */
+  opened?: () => Host | undefined,
 ) {
   let lastBoundHost: Host | undefined;
   let previous: TaskDispatch | undefined;
@@ -75,17 +105,62 @@ export function createTaskDispatchController(
       previous = new TaskDispatch(directory(), scope.projectId, rootId);
     return previous;
   };
-
-  function select(purpose: "dispatch" | "replay" | "usage" = "dispatch") {
+  const lastTaskFile = (cwd: string) =>
+    join(directory(), "pi-daddy", "last-task", artifactHash(realpathSync.native(cwd)) + ".json");
+  const isStopped = (store: TaskDispatch) => {
+    try {
+      store.assertOpen();
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  // The task this folder had last, kept from the first one the user stopped here: a window that cannot ask Bookie then
+  // knows which journal to read. The journal is what counts; a failed write only loses the hint.
+  const remember = (cwd: string, store: TaskDispatch) => {
+    try {
+      const file = lastTaskFile(cwd);
+      const text = JSON.stringify({ projectId: store.projectId, taskId: store.taskId });
+      const known = existsSync(file) ? readFileSync(file, "utf8") : undefined;
+      if (known === text || (known === undefined && !isStopped(store))) return;
+      const draft = `${file}.${randomUUID()}`;
+      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(draft, text, { mode: 0o600 });
+      renameSync(draft, file);
+    } catch {
+      /* Only a window that cannot ask Bookie misses it. */
+    }
+  };
+  let told = false;
+  /** Throws when the user stopped the task this window or folder had last. An unreadable journal is told once. */
+  function assertLastKnownOpen() {
     const host = current();
     if (!host) return;
+    try {
+      if (previous && lastBoundHost === host) return previous.assertOpen();
+      const file = lastTaskFile(host.cwd);
+      if (!existsSync(file)) return;
+      const last = JSON.parse(readFileSync(file, "utf8")) as { projectId: string; taskId: string };
+      new TaskDispatch(directory(), last.projectId, last.taskId).assertOpen();
+    } catch (error) {
+      if (taskStopped(error)) throw error;
+      if (!told)
+        tell?.(
+          "Could not read whether this project's task is paused, so work goes on. If you paused it, check task controls.",
+        );
+      told = true;
+    }
+  }
+
+  /** Asks Bookie for the task of this window. */
+  function ask(window: Host) {
     const response: { scope?: TaskScope; unavailable?: boolean } = {};
     let accepting = true;
     try {
       bus?.emit?.("pi.task-history.v1.scope", {
         version: 1,
-        cwd: host.cwd,
-        sessionId: host.sessionId,
+        cwd: window.cwd,
+        sessionId: window.sessionId,
         unavailable() {
           if (accepting) response.unavailable = true;
         },
@@ -112,19 +187,46 @@ export function createTaskDispatchController(
     } finally {
       accepting = false;
     }
+    return response;
+  }
+
+  /** `null` when a task cannot be looked up, `undefined` when nobody answers. */
+  function select(purpose: "dispatch" | "control" | "replay" | "usage" = "dispatch") {
+    const host = current();
+    if (!host) return;
+    const response = ask(opened?.() ?? host);
     if (response.unavailable || (!response.scope && lastBoundHost === host)) {
-      if (purpose !== "dispatch") return;
-      throw Error("Task scope is temporarily unavailable. Reopen its history before dispatch.");
+      if (purpose === "replay" || purpose === "usage") return;
+      // Two answers at once, or an operator's change without its task, stay an error.
+      if (response.scope || purpose === "control")
+        throw Error("Task scope is temporarily unavailable. Reopen its history before dispatch.");
+      // A task that cannot be looked up (home folder, Auto off, print mode) is not a stop: work goes on as without
+      // Bookie and counts against no task, unless the user stopped this folder's last one.
+      assertLastKnownOpen();
+      return null;
     }
     if (!response.scope) return;
     if (purpose !== "usage") lastBoundHost = host;
     const chosen = response.scope;
+    const store = storeFor(chosen);
+    if (purpose !== "usage") remember(host.cwd, store);
     const assertCurrent = async () => {
       if (current() !== host) throw Error("Task session changed");
       await chosen.assertCurrent();
       if (current() !== host) throw Error("Task session changed");
     };
-    return { scope: chosen, assertCurrent, host, store: storeFor(chosen) };
+    return { scope: chosen, assertCurrent, host, store };
+  }
+
+  /**
+   * Bookie has no task for this window, or nobody can begin one. Asked again here because `select` needs records of its
+   * own: without them nothing can be counted, but a task that Bookie knows is enough to go on as before.
+   */
+  function hasNoTask() {
+    const window = opened?.() ?? current();
+    if (!window) return false;
+    const { scope, unavailable } = ask(window);
+    return !!unavailable || (!scope && !!beginsNoTask?.());
   }
 
   // Recover an interrupted predecessor without replacing its occurrence ID. Missing or ambiguous receipts stay pending.
@@ -190,7 +292,8 @@ export function createTaskDispatchController(
         if (!binding) return;
         await binding.assertCurrent();
         return binding.store.reviewBlock(binding.scope.taskId === binding.store.taskId);
-      } catch {
+      } catch (error) {
+        if (taskStopped(error)) return error.message;
         return "The task allowance could not be confirmed. Reopen the selected task before requesting review.";
       }
     },
@@ -258,6 +361,7 @@ export function createTaskDispatchController(
         };
       }
     },
+    assertLastKnownOpen,
     /** An inline effect's owner can consult the shared pause state without spending a delegated attempt. */
     captureInline(): (() => Promise<void>) | undefined {
       let binding: ReturnType<typeof select>;
@@ -286,6 +390,7 @@ export function createTaskDispatchController(
         };
         return Object.assign(unavailable, { assertAvailable: unavailable, reconcile: unavailable });
       }
+      if (!binding && owner === "pi-daddy" && (binding === null || hasNoTask())) return withoutTask;
       if (
         !binding ||
         (expectedHost && (binding.host.cwd !== expectedHost.cwd || binding.host.sessionId !== expectedHost.sessionId))
@@ -382,7 +487,7 @@ export function createTaskDispatchController(
       });
     },
     async snapshot(reuseDisplayed = false): Promise<DispatchView | undefined> {
-      const binding = select();
+      const binding = select("replay");
       if (!binding) return;
       const { scope, host, store } = binding;
       if (
@@ -424,7 +529,7 @@ export function createTaskDispatchController(
       return view;
     },
     async change(edit: DispatchEdit, checkClient: () => void): Promise<DispatchView> {
-      const b = select();
+      const b = select("control");
       const expected = edit.expected;
       if (
         !b ||
@@ -458,6 +563,7 @@ export function createTaskDispatchController(
       checkClient();
       lastDisplay = undefined;
       b.store.change(edit.action, edit.limit ?? null, expected.revision, edit.owner);
+      remember(b.host.cwd, b.store);
       return b.store.snapshot(b.scope.revision);
     },
   };

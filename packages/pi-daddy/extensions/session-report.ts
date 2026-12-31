@@ -18,7 +18,7 @@
 
 import { verifyLedger } from "../src/governance/ledger.ts";
 import { AGENT_WILDCARD } from "../src/kernel/resolve.ts";
-import { ENV_PARENT_TOOLS, ENV_REPLAY_RETRY } from "../src/kernel/env-names.ts";
+import { ENV_PARENT_TOOLS, ENV_REPLAY_RETRY, ENV_VERBOSE } from "../src/kernel/env-names.ts";
 import { parentToolsSwitch } from "../src/kernel/parent-tools.ts";
 import { replayRetrySwitch } from "../src/kernel/replay-safe.ts";
 import { planWithApprovals } from "./run-delegation.ts";
@@ -38,7 +38,15 @@ export interface SessionReportContext {
   ui: { notify(message: string, level: "info" | "warning" | "error"): void };
 }
 
-export async function reportSessionStart(session: GrantsSession, ctx: SessionReportContext): Promise<void> {
+const GOVERNANCE_OFF =
+  "grants: governance off by PI_DADDY_GOVERNANCE; observation and the local timeline remain independent.";
+
+/** `quiet`: Director leads the window, so of the ordinary lines only the one that governance is off is said. */
+export async function reportSessionStart(
+  session: GrantsSession,
+  ctx: SessionReportContext,
+  quiet = false,
+): Promise<void> {
   if (session.capacityRefusal) ctx.ui.notify(`grants: ${session.capacityRefusal.message}`, "warning");
   // A malformed bound is now loud as well as safe. Silently disabling spawning would be just as
   // confusing as silently disabling the limit was dangerous — the operator set the variable, so
@@ -100,15 +108,12 @@ export async function reportSessionStart(session: GrantsSession, ctx: SessionRep
   // file" is not true of everything it covers. Paired with a shell that is every body on disk running
   // with `bash`. The README calls the combination poor and nothing detected it, which is R-47's
   // shape in a control shipped one day later.
-  if (
-    session.ownGrant.includes(AGENT_WILDCARD) &&
-    session.gated.length === 0 &&
-    session.ownGrant.includes("tool:bash")
-  ) {
+  const shell = session.ownGrant.find((id) => id === "tool:bash" || id === "tool:powershell");
+  if (session.ownGrant.includes(AGENT_WILDCARD) && session.gated.length === 0 && shell) {
     ctx.ui.notify(
-      `grants: PI_DADDY_GRANT pairs agent:* with tool:bash and gates nothing — every SKILL.md in ` +
+      `grants: PI_DADDY_GRANT pairs agent:* with ${shell} and gates nothing — every SKILL.md in ` +
         `this project AND in ~/.pi/agent/skills (which other tools install into) may run with a shell. ` +
-        `Enumerate the agent: ids you mean, or leave PI_DADDY_GATED at its default so bash is asked for.`,
+        `Enumerate the agent: ids you mean, or leave PI_DADDY_GATED at its default so a shell is asked for.`,
       "warning",
     );
   }
@@ -188,13 +193,16 @@ export async function reportSessionStart(session: GrantsSession, ctx: SessionRep
   //
   // Warnings and errors are NOT folded in — they go to different components (`showError`), survive on their
   // own, and each says something an operator may need to act on separately.
-  const info: string[] = [];
-  if (session.depth === 0 && session.governed && session.grantSource === "default" && !session.malformedBounds.length)
+  // One short sentence, and only what changes what the operator may expect. PI_DADDY_VERBOSE=1 shows the full report.
+  const full = process.env[ENV_VERBOSE] === "1";
+  const info: string[] = full ? [] : ["Pi Daddy is on. /grants shows permissions and sub-agents."];
+  const defaults = session.grantSource === "default" && !session.malformedBounds.length;
+  if (full && session.depth === 0 && session.governed && defaults)
     info.push("Pi Daddy started with session permissions. Use /grants to inspect access.");
   if (session.depth === 0 && session.governed && session.grantSource === "stored")
     info.push("Pi Daddy restored this project's saved permissions.");
 
-  if (session.mayDelegate && !session.executor.refusal) {
+  if (full && session.mayDelegate && !session.executor.refusal) {
     info.push(`grants: executor — ${session.executor.disclosure}`);
   }
   if (session.mayDelegate && session.executor.refusal) {
@@ -203,12 +211,12 @@ export async function reportSessionStart(session: GrantsSession, ctx: SessionRep
     ctx.ui.notify(`grants: executor — ${session.executor.disclosure}`, "error");
   }
 
-  if (!session.governed)
-    info.push("grants: governance off by PI_DADDY_GOVERNANCE; observation and the local timeline remain independent.");
+  if (!session.governed) info.push(GOVERNANCE_OFF);
   if (session.governed) {
-    info.push(
-      `grants: depth ${session.depth}/${session.maxDepth}, holding [${session.ownGrant.join(", ") || "nothing"}]`,
-    );
+    if (full)
+      info.push(
+        `grants: depth ${session.depth}/${session.maxDepth}, holding [${session.ownGrant.join(", ") || "nothing"}]`,
+      );
     // B1 / P4. The grant alone never named the definitions, never said where they came from, and never
     // said which ones were being WITHHELD — so an operator who had just installed a package of
     // `SKILL.md` files could not tell governance-is-working from did-the-install-fail. Classified by the
@@ -218,7 +226,7 @@ export async function reportSessionStart(session: GrantsSession, ctx: SessionRep
     // exactly — one added `await` inside the blanket catch cancelling every control below it in
     // silence.
     try {
-      const line = await selectedDefinitionsSummary(session);
+      const line = await selectedDefinitionsSummary(session, !full);
       if (line) info.push(line);
     } catch (error) {
       ctx.ui.notify(
@@ -232,7 +240,8 @@ export async function reportSessionStart(session: GrantsSession, ctx: SessionRep
 
   // One call, so nothing can overwrite anything else. `/grants` already worked this way, which is why its
   // multi-line status screen has always survived while these separate lines did not.
-  if (info.length > 0) ctx.ui.notify(info.join("\n"), "info");
+  const said = quiet ? info.filter((line) => line === GOVERNANCE_OFF) : info;
+  if (said.length > 0) ctx.ui.notify(said.join("\n"), "info");
 }
 
 /** Public selected resources become available after session start; report their frozen snapshot then. */
@@ -240,7 +249,7 @@ export async function reportSelectedDefinitions(session: GrantsSession, ctx: Ses
   const lifecycle = session.reloadLifecycle;
   for (const reason of session.definitionSkips)
     ctx.ui.notify(`grants: a definition was not loaded — ${reason}`, "warning");
-  if (!session.governed) return;
+  if (!session.governed || process.env[ENV_VERBOSE] !== "1") return;
   try {
     const line = await selectedDefinitionsSummary(session);
     if (session.reloadLifecycle !== lifecycle) return;
@@ -253,7 +262,7 @@ export async function reportSelectedDefinitions(session: GrantsSession, ctx: Ses
     );
   }
 }
-function selectedDefinitionsSummary(session: GrantsSession): Promise<string | null> {
+function selectedDefinitionsSummary(session: GrantsSession, short = false): Promise<string | null> {
   return summariseSpawnable(
     session.definitions,
     (name) => planWithApprovals(session, { task: "(preview)", agent: name }, {}, "listing"),
@@ -268,5 +277,5 @@ function selectedDefinitionsSummary(session: GrantsSession): Promise<string | nu
       replayRetry: replayRetrySwitch(process.env[ENV_REPLAY_RETRY]).enabled,
       executor: session.executor.kind,
     },
-  ).then((summary) => renderSpawnableSummary(summary, session.definitions.size));
+  ).then((summary) => renderSpawnableSummary(summary, session.definitions.size, short));
 }

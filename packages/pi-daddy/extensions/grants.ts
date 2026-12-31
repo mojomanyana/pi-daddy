@@ -5,6 +5,7 @@ import { registerWorkMode } from "./work-mode.ts";
 import { registerCommandLimit } from "./command-limit.ts";
 import { registerModelSilence } from "./model-silence.ts";
 import { registerQuality } from "./quality.ts";
+import { registerNotices } from "./conversation-view.ts";
 import { registerTournamentTools } from "./tournament.ts";
 import { registerWebDashboard } from "./web-dashboard.ts";
 import { registerDashboardSettings, childExecutionLimits, closeDashboardTelemetry } from "./dashboard-settings.ts";
@@ -67,10 +68,11 @@ import {
 } from "./session.ts";
 import { acceptWorkspaces } from "../src/governance/workspace-acceptance.ts";
 import { loadWorkspaceRegistry } from "../src/kernel/workspace.ts";
-import { bindReloadLifecycle, expectNewSession } from "./reload-environment.ts";
+import { bindReloadLifecycle, expectNewSession, newSessionFiles, replacesSession } from "./reload-environment.ts";
 import { reconcileActiveDelegationTools } from "./delegation-activation.ts";
 import { resolveExecutor } from "./executor-session.ts";
 import { reportSelectedDefinitions, reportSessionStart, type SessionReportContext } from "./session-report.ts";
+import { directorsTool, quietStart } from "./director-here.ts";
 import { taskInlineControl } from "./task-inline-control.ts";
 import { SPAWN_TOOLS, tripwireReason } from "./tripwire.ts";
 import { reportGrantStoreRefusal } from "./grant-store-refusal.ts";
@@ -78,8 +80,13 @@ import { registerActivityTimeline } from "./activity-timeline.ts";
 import { resolveDefinitionRuntime } from "./definition-runtime.ts";
 import { changeSessionModels, renderSessionModels } from "./session-model-prompt.ts";
 import { registerChildUsageReport } from "./child-usage-report.ts";
+import { registerOldCopies } from "./old-copies.ts";
+import { clearLeftFolders, openPrivateFolder } from "../src/kernel/private-session.ts";
 /** Optional trusted session injection is composition-only, never provider payload input. */
 export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
+  // Before anything else looks for a place to write.
+  openPrivateFolder();
+  void clearLeftFolders().catch(() => {});
   // The path pi loads as the extension, so a child granted `tool:delegate` can be started with `-e <this>`.
   const extensionPath = (() => {
     try {
@@ -110,6 +117,8 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   if (session.depth > 0 || session.ownExecutionId) registerWorkerContext(pi, session);
   // After work mode: its before_agent_start begins the request's contract, which the ledger may fill.
   registerQuality(pi, session);
+  registerNotices(pi);
+  const startOldCopies = registerOldCopies(pi, session);
   const projectMemory = registerProjectMemoryOwner(pi, session);
   // Definitions are registered only after owner-bound session_start. Until then there is no delegation
   // dispatch surface; afterwards this callback refreshes their model-facing spawnable-definition text.
@@ -117,6 +126,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
   // Supported public discovery is ready at the first real request/tool execution, not session_start.
   let selectedReady: Promise<void> | undefined;
   let selectedReportContext: SessionReportContext | undefined;
+  session.commands = () => pi.getCommands?.() ?? [];
   if (typeof pi.getCommands === "function")
     session.ensureDefinitions = () =>
       (selectedReady ??= (async () => {
@@ -140,10 +150,9 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
     // Real SDK contexts always supply SessionManager. The fallback keeps lightweight wiring fixtures
     // isolated; it cannot carry state into another extension instance.
     const owner = (ctx as { sessionManager?: object }).sessionManager ?? session;
-    const replacement =
-      event?.reason === "new" && ctx.mode === "tui" && ctx.hasUI
-        ? { previous: event.previousSessionFile, target: ctx.sessionManager?.getSessionFile?.(), cwd: ctx.cwd }
-        : undefined;
+    const replacement = replacesSession(event, ctx)
+      ? newSessionFiles(event.reason, event.previousSessionFile, ctx.sessionManager?.getSessionFile?.(), ctx.cwd)
+      : undefined;
     const reload = bindReloadLifecycle(owner, session.reloadLifecycle, replacement);
     // A describe binds only for the conversation that saw it: `/reload` keeps it, every other start drops it.
     if (event?.reason !== "reload") forgetDescribedDefinitions(reload.lifecycle);
@@ -168,7 +177,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
     try {
       try {
         const nativeId = (owner as { getSessionId?: () => string }).getSessionId?.() ?? session.episodeId;
-        await initializeSessionAutoMode(session, reload.environment, nativeId, ctx);
+        await initializeSessionAutoMode(session, reload.environment, nativeId, ctx, reload.autoOff);
         if (session.reloadLifecycle !== reload.lifecycle) return undefined;
         beginWorkMode(ctx, event?.reason ?? "startup", reload.environment);
       } catch (error) {
@@ -254,7 +263,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
       // Naming that distinction is the difference between an operator checking their configuration and an
       // operator distrusting their governance.
       try {
-        await reportSessionStart(session, ctx);
+        await reportSessionStart(session, ctx, quietStart(pi, session));
       } catch (error) {
         if (session.reloadLifecycle !== reload.lifecycle) return undefined;
         ctx.ui.notify(
@@ -273,6 +282,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
         );
       }
       if (session.reloadLifecycle !== reload.lifecycle) return undefined;
+      startOldCopies(ctx);
     } catch (error) {
       if (session.reloadLifecycle !== reload.lifecycle) return undefined;
       // Rule 8 — fail closed, and be LOUD about it. Swallowing is still right: a startup fault must not
@@ -301,20 +311,21 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
 
   pi.on("session_shutdown", async (event, ctx) => {
     runtimeSnapshot.retireDelivery();
+    const authority = session.reloadLifecycle.autoMode?.authority;
     if (
-      event.reason === "new" &&
-      ctx.mode === "tui" &&
-      ctx.hasUI &&
+      replacesSession(event, ctx) &&
       session.depth === 0 &&
       !session.ownExecutionId &&
       !session.malformedBounds.length &&
-      session.reloadLifecycle.autoMode?.authority
-    )
-      expectNewSession(session.reloadLifecycle, {
-        previous: ctx.sessionManager.getSessionFile(),
-        target: event.targetSessionFile,
-        cwd: ctx.cwd,
-      });
+      authority
+    ) {
+      const { enabled, source } = authority.snapshot();
+      expectNewSession(
+        session.reloadLifecycle,
+        newSessionFiles(event.reason, ctx.sessionManager.getSessionFile(), event.targetSessionFile, ctx.cwd),
+        event.reason !== "new" && !enabled && source === "session",
+      );
+    }
     projectMemory.close();
     await closeDashboardTelemetry(session);
     if (event.reason !== "reload") await closeSessionAutoMode(session);
@@ -379,6 +390,7 @@ export default function (pi: ExtensionAPI, trustedSession?: GrantsSession) {
     const held = await taskInlineControl(event.toolName, session);
     if (held) return held;
     if (!session.governed || !SPAWN_TOOLS.has(event.toolName)) return undefined;
+    if (directorsTool(pi, session, event.toolName)) return undefined;
 
     const reason = tripwireReason(event.toolName);
 

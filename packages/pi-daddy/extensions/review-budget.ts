@@ -4,8 +4,9 @@
  * (agent_before_settle → continue) belong to the same request and keep it.
  *
  * - A review delegate, a parallel review call and a `quick_review` in the review role each count as one review round
- *   the model started itself. It may start one for large work (REVIEW_ROUNDS_BY_SIZE), and one at any size when the
- *   user's own request asks for a review; none otherwise. The same in Standard and Ambitious.
+ *   the model started itself. It may start one for large work (REVIEW_ROUNDS_BY_SIZE) or when it stated no size, and
+ *   one at any size when the user's own request speaks of a review; none otherwise, and none when the user refused one
+ *   (reviewWish). The same in Standard and Ambitious.
  * - The verify review a settle hold asks for is not a round; every call that launches a review child counts toward
  *   MAX_SIGNOFF_REVIEWS (final-review.ts), verdict or not. A call that ended before one was launched (a refused tools
  *   list, an operation identity conflict, a grant refusal) gives its claim back when the call ends and counts toward
@@ -23,13 +24,14 @@ import {
 } from "./final-review.ts";
 import type { GrantsSession } from "./session.ts";
 import {
-  asksForReview,
   delegationUnits,
   reviewAfterPassRefusal,
   reviewRoundLimit,
   reviewRoundRefusal,
+  reviewWish,
   startsReviewRound,
   statedTaskSize,
+  type ReviewWish,
   type TaskSize,
 } from "../src/kernel/work-mode.ts";
 
@@ -46,11 +48,12 @@ export const signoffUnlaunchedRefusal = (told: string | undefined) =>
 type Refusal = { block: true; reason: string };
 
 export function createReviewBudget(session: GrantsSession) {
-  // The size the model (or the prompt) last stated, review rounds started, and whether the user's own request asks
-  // for a review.
+  // The size the model (or the prompt) last stated, review rounds started, and what the user's own request says about
+  // a review.
   let size: TaskSize | undefined;
   let rounds = 0;
-  let requested = false;
+  let wish: ReviewWish = "none";
+  const limit = () => (wish === "refused" ? 0 : reviewRoundLimit(size, wish !== "none"));
   return {
     /**
      * `prompt` is the request as the model receives it; `typed` is what the user typed before Pi expanded a
@@ -59,17 +62,17 @@ export function createReviewBudget(session: GrantsSession) {
     begin(prompt: string, typed: string = prompt) {
       size = statedTaskSize(prompt);
       rounds = 0;
-      requested = asksForReview(typed);
+      wish = reviewWish(typed);
     },
     reset() {
       size = undefined;
       rounds = 0;
-      requested = false;
+      wish = "none";
     },
     availability() {
       return {
         used: rounds,
-        remaining: signoffPassed(session) ? 0 : Math.max(0, reviewRoundLimit(size, requested) - rounds),
+        remaining: signoffPassed(session) ? 0 : Math.max(0, limit() - rounds),
       };
     },
     noteText(text: string) {
@@ -90,7 +93,7 @@ export function createReviewBudget(session: GrantsSession) {
         return { block: true, reason: signoffUnlaunchedRefusal(unlaunchedSignoffRefusal(session)) };
       const review = startsReviewRound(toolName, input);
       if (review && signoffPassed(session)) return { block: true, reason: reviewAfterPassRefusal(toolName) };
-      if (review && rounds >= reviewRoundLimit(size, requested))
+      if (review && rounds >= limit())
         return { block: true, reason: reviewRoundRefusal(toolName, rounds, signoffFollowsDelivery(session)) };
       if (review) rounds++;
     },

@@ -63,6 +63,7 @@ const KEYS = [
   ENV_WORKSPACE_REGISTRY,
   ENV_WORKSPACE_LEASE_DIR,
   ENV_WORKSPACE_PIN,
+  "PI_DADDY_VERBOSE", // the full start-up report
   "PATH",
   "PI_CODING_AGENT_DIR",
   "REPLAY_FIXTURE_DIR",
@@ -276,7 +277,7 @@ test("a second failure reports both attempts and there is never a third", async 
 
 test("delegate_describe and the startup summary mark replay-safe definitions from their tools", async () => {
   const { call, notes } = await harness(
-    { [ENV_GRANT]: `${GRANT},tool:bash,agent:look,agent:fix` },
+    { [ENV_GRANT]: `${GRANT},tool:bash,agent:look,agent:fix`, PI_DADDY_VERBOSE: "1" },
     { definitions: { look: "read, grep, context:files", fix: "read, bash" } },
   );
   const describe = async (agent: string) => JSON.parse((await call("delegate_describe", { agent })).content[0].text);
@@ -295,7 +296,7 @@ test("delegate_describe and the startup summary mark replay-safe definitions fro
 
 test("PI_DADDY_REPLAY_RETRY=0 stops the retry and the marking stays", async () => {
   const { call, launches, notes } = await harness(
-    { [ENV_GRANT]: `${GRANT},agent:look`, [ENV_REPLAY_RETRY]: "0" },
+    { [ENV_GRANT]: `${GRANT},agent:look`, [ENV_REPLAY_RETRY]: "0", PI_DADDY_VERBOSE: "1" },
     { definitions: { look: "read, grep" } },
   );
   const result = await call("delegate", { task: "fail-always look", agent: "look" });

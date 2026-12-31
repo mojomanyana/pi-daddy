@@ -27,6 +27,11 @@ export function pinInspection(
     throw new Error("Inspection scope, model or effort changed. Recheck the selection before starting.");
   };
   const initial = profileId(ctx.model, thinking);
+  if (inspection && inspection.length > MAX_WINDOW)
+    throw new Error(
+      `Inspection of ${inspection.length} files did not start: one inspection takes at most ${MAX_WINDOW}. ` +
+        "Split the files over several inspections.",
+    );
   if (!initial || !validWindow(inspection)) return fail();
   const check = (resolved: { model?: string; thinking?: string } = request) => {
     const current = ctx.model;
@@ -45,18 +50,20 @@ export function pinInspection(
   return { scope: { files: [...inspection], profile: initial }, check };
 }
 export const inspectionToken = "^[a-f0-9]{64}:[a-f0-9]{64}$";
+/** The list goes to the child in one value of the environment. Windows takes 32,767 characters for it. */
+const MAX_WINDOW = 200;
 export function validWindow(v: unknown): v is string[] {
   return (
     Array.isArray(v) &&
     v.length > 0 &&
-    v.length <= 4 &&
+    v.length <= MAX_WINDOW &&
     v.every((s) => typeof s === "string" && new RegExp(inspectionToken).test(s)) &&
     new Set(v.map((s) => s.slice(0, 64))).size === v.length
   );
 }
 const allowedPath = (p: unknown): p is string =>
   typeof p === "string" &&
-  p.length <= 360 &&
+  p.length <= 4_096 &&
   p.split("/").every((s) => /^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$/u.test(s) && !/[. ]$/.test(s));
 export function inspectionReader(pi: ExtensionAPI, raw = process.env.PI_DADDY_INSPECTION_V1) {
   if (raw === undefined) return;
@@ -99,9 +106,10 @@ export function inspectionReader(pi: ExtensionAPI, raw = process.env.PI_DADDY_IN
     name: "read",
     label: "Read assigned file",
     description: "Read a complete assigned text file by its exact relative path. No other paths are available.",
-    parameters: Type.Object({ path: Type.String({ maxLength: 360 }) }, { additionalProperties: false }),
+    parameters: Type.Object({ path: Type.String() }, { additionalProperties: false }),
     async execute(_id, { path }, signal, _update, ctx) {
       signal?.throwIfAborted();
+      let unread = "";
       if (!blocked && selected(ctx.model) && matches(path)) {
         const r = await loadBoundedWorkspaceFiles(ctx.cwd, [path]);
         const token = stamp(path) + ":" + r.reviewedDigests[0];
@@ -109,9 +117,10 @@ export function inspectionReader(pi: ExtensionAPI, raw = process.env.PI_DADDY_IN
         if (r.filesRead.length === 1 && r.skippedFiles.length === 0 && scope.includes(token) && selected(ctx.model)) {
           return { content: [{ type: "text" as const, text: r.blocks[0] }], details: { inspectionRead: token } };
         }
+        if (r.skippedFiles.length) unread = ` It could not be read: ${r.skippedFiles[0]}.`;
       }
       blocked = true;
-      throw new Error(message);
+      throw new Error(message + unread);
     },
   });
 }

@@ -34,6 +34,24 @@ test("a feature is on when PI_DADDY_FEATURES names it, and only then", () => {
   assert.equal(featureOn("editcheck", { PI_DADDY_FEATURES: "all" }), true);
 });
 
+// Two paid rounds of nine jobs on 2026-12-30: ten of twelve answers held a whole test output, most had parts that only
+// said "none", and a question to the user stood in the middle.
+test("the final answer begins with a plain sentence, quotes one line of a check and ends with the question", () => {
+  const words = [
+    /begin it with one plain sentence: is everything done that the user asked for, also before an interruption/,
+    /what they have now, in everyday words and without names of files or code/,
+    /exactly as you ran it after the last change, and the line of its output that matters/,
+    /for a change that you did not check, write `not run`/,
+    /what changed, in a few lines, also what nobody asked for/,
+    /wrong beside the request and left alone: name every fault you saw, the way the user meets it/,
+    /Leave out a part that would only say none/,
+    /run no check again when nothing changed since/,
+    /A question to the user comes last, in a line of its own, and only when it matters for what they asked/,
+  ];
+  for (const word of words) assert.match(FINAL_ANSWER_GUIDANCE, word);
+  assert.doesNotMatch(FINAL_ANSWER_GUIDANCE, /what it printed/);
+});
+
 // Breaks if a feature acts without being named, the brief repeats on every request, or a child session is touched.
 test("as a request begins: the final-answer section, and the brief once per session", async () => {
   const cwd = await tempDir("quality-begin-");

@@ -72,14 +72,24 @@ export interface ProtectedSnapshot {
   readonly entries: ReadonlyMap<string, ProtectedEntry>;
 }
 
-const MAX_COMMAND_CHARS = 500;
-const MAX_PROTECTED_PATHS = 32;
-const MAX_PATH_CHARS = 300;
-const MAX_PROTECTED_ENTRIES = 2000;
-const MAX_PROTECTED_MIB = 16;
+/** What a shell can be given: cmd.exe takes 8,191 characters, and Linux 131,072 bytes for one argument. */
+const MAX_COMMAND_CHARS = process.platform === "win32" ? 8_000 : 100_000;
+/** The protected files are held in memory while the candidates work. */
+const MAX_PROTECTED_ENTRIES = 20_000;
+const MAX_PROTECTED_MIB = 256;
 
 function refuse(message: string): never {
   throw new Error(`Tournament refused: ${message}`);
+}
+
+/** A command that the shell could not start would only fail after every candidate has worked. */
+export function checkCommandLength(name: string, command: string): void {
+  const length = process.platform === "win32" ? command.length : Buffer.byteLength(command);
+  if (length > MAX_COMMAND_CHARS)
+    refuse(
+      `${name} is ${length} characters long and may be at most ${MAX_COMMAND_CHARS}. ` +
+        `Put it in a script file and run that. Nothing was started.`,
+    );
 }
 
 function protectedPath(raw: unknown): string {
@@ -88,7 +98,6 @@ function protectedPath(raw: unknown): string {
   const parts = unified.split("/").filter((part) => part !== "" && part !== ".");
   if (
     !text ||
-    text.length > MAX_PATH_CHARS ||
     text.includes("\0") ||
     isAbsolute(text) ||
     unified.startsWith("/") ||
@@ -114,11 +123,9 @@ export function checkScoreOptions(input: TournamentScoreOptions): TournamentScor
   const score: Partial<Record<keyof TournamentScoreOptions, unknown>> | null | undefined = input;
   if (!score || typeof score !== "object") refuse("score must be an object with command, better and protect.");
   const { command, better, protect, target } = score;
-  if (typeof command !== "string" || !command.trim() || command.length > MAX_COMMAND_CHARS)
-    refuse(
-      `score.command must be a command of 1 to ${MAX_COMMAND_CHARS} characters ` +
-        `that prints the score as its last stdout line.`,
-    );
+  if (typeof command !== "string" || !command.trim())
+    refuse("score.command must be a command that prints the score as its last stdout line.");
+  checkCommandLength("score.command", command);
   if (better !== "higher" && better !== "lower")
     refuse('score.better is required with a score command. Set it to "higher" or "lower".');
   if (target !== undefined && (typeof target !== "number" || !Number.isFinite(target)))
@@ -128,8 +135,6 @@ export function checkScoreOptions(input: TournamentScoreOptions): TournamentScor
       "score.protect is required. List the files or directories the measurement depends on, " +
         "or pass [] when no file in the repository is part of it.",
     );
-  if (protect.length > MAX_PROTECTED_PATHS)
-    refuse(`score.protect lists more than ${MAX_PROTECTED_PATHS} paths. Name their enclosing directories instead.`);
   return {
     command,
     better,

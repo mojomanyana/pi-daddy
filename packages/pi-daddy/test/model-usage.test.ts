@@ -27,7 +27,7 @@ const usage = (tokens: number, cost: number) => ({
   cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
 });
 
-function host() {
+function host(authority: object = {}) {
   const tools = new Map<string, any>();
   const entries: any[] = [];
   const pi = {
@@ -37,7 +37,13 @@ function host() {
       entries.push(structuredClone(data));
     },
   };
-  const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
+  const session = {
+    ownerBound: true,
+    mayDelegate: true,
+    ownGrant: ["tool:*"],
+    autoMode: { read: async () => ({ enabled: true }) },
+    ...authority,
+  };
   registerTournamentTools(pi as never, session as never);
   return { tools, entries };
 }
@@ -105,6 +111,22 @@ test("quick_review records its call's usage and returns it as the tool result's 
       ["tool", undefined, 1],
     ],
   );
+});
+
+test("quick_review needs the same permission as delegate", async () => {
+  // Breaks if: a session that may not delegate can still start a model call of its own through quick_review.
+  for (const [authority, reason] of [
+    [{ mayDelegate: false }, /does not hold tool:delegate/],
+    [{ ownerBound: false }, /ownership is not bound/],
+  ] as const) {
+    const { tools, entries } = host(authority);
+    const ctx = { cwd: "/", modelRegistry: registry(() => assert.fail("no model is called")) };
+    await assert.rejects(
+      tools.get("quick_review").execute("qr-0", { role: "review", question: "ok?" }, undefined, undefined, ctx),
+      reason,
+    );
+    assert.deepEqual(entries, []);
+  }
 });
 
 test("a refused tournament still closes with zero calls", async () => {

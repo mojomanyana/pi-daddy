@@ -692,6 +692,26 @@ test("a capability the operator gated is described as gated, not as ungated", as
   assert.doesNotMatch(write, /it is not gated/, "the sentence must not contradict the operator's own gate");
 });
 
+// Breaks if the question for PowerShell hides that a yes covers writing too, or a yes to it still asks about writing.
+test("the question for a shell says that it confers writing, for PowerShell as for bash", async () => {
+  for (const [tool, consequence] of [
+    ["Bash", "and bash also confers write and edit"],
+    ["PowerShell", "and powershell also confers write and edit"],
+  ]) {
+    const cwd = await project();
+    await skillPackage(cwd, "s-pkg", "1.0.0", { runner: DECLARED.replace("Read, Grep", `Read, ${tool}, Write`) });
+    const asked: string[] = [];
+    const select = async (question: string) => (asked.push(question), "Yes");
+    const session = { reloadLifecycle: { root: {} }, gated: [], adoptGrant: () => {} };
+    await runInit(session as never, { cwd, ui: { select, notify: () => {} } } as never, async () => {});
+    assert.equal(asked.length, 1, asked.join("\n"));
+    assert.ok(asked[0].includes(`grant tool:${tool!.toLowerCase()} to sub-agents?`), asked[0]);
+    assert.ok(asked[0].includes(consequence!), asked[0]);
+    const settings = JSON.parse(await readFile(join(cwd, ".pi", "pi-daddy", "settings.json"), "utf8"));
+    assert.deepEqual(settings.gatedByDefault, ["tool:bash", "tool:powershell"]);
+  }
+});
+
 /**
  * A package may declare a slash-bearing workspace id — the FIFTH site of the grammar split.
  *

@@ -4,9 +4,11 @@ import { initiativeDashboard } from "./initiative-dashboard.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { agentDir } from "../src/kernel/project-paths.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
 import { validOperationId, type OperationRequest } from "../src/kernel/dispatch-operation.ts";
 import {
   validInitiativeTask,
+  type InitiativeAttempt,
   type InitiativeTask,
   type InitiativeTaskIdentity,
   type InitiativeEffectReconciliation,
@@ -28,6 +30,11 @@ export interface InitiativeOperationBinding {
     | undefined;
 }
 type Owner = { sessionId: string; cwd: string; lifecycle: object };
+/** Where the report of an attempt lies. A private window keeps its own apart from the profile. */
+const reportsOf = (attempt: InitiativeAttempt): string => {
+  const own = privateFolder();
+  return own && openOperationArtifacts(own, attempt.owner).history(attempt.operationId, false) ? own : agentDir();
+};
 export function registerInitiativeRuntime(
   pi: ExtensionAPI,
   session: GrantsSession,
@@ -266,7 +273,10 @@ export function registerInitiativeRuntime(
                   }
                 : undefined,
             async resolveAttempt(attempt) {
-              const original = openOperationArtifacts(agentDir(), attempt.owner).history(attempt.operationId, false);
+              const original = openOperationArtifacts(reportsOf(attempt), attempt.owner).history(
+                attempt.operationId,
+                false,
+              );
               if (!original) return attempt.state === "not-admitted" ? "not-started" : "unknown";
               if (
                 original.operation.executionId !== attempt.executionId ||
@@ -315,7 +325,7 @@ export function registerInitiativeRuntime(
           assertExecutionScope: r.assertExecutionScope,
           assertHandoffScope,
         };
-        selected = s;
+        select(s);
         lastDisplay = { owner, dashboard: s.dashboard };
         try {
           await s.dashboard.refresh();
@@ -350,7 +360,7 @@ export function registerInitiativeRuntime(
                 const bound = await coordinator.handoffAttempt(identity, task);
                 if (!bound) return;
                 const assertScope = s.assertHandoffScope;
-                return retainedInitiativeHandoff(agentDir(), bound.attempt, async (scope) => {
+                return retainedInitiativeHandoff(reportsOf(bound.attempt), bound.attempt, async (scope) => {
                   await stillObserved(s);
                   const revision = coordinator.revision();
                   await bound.assertCurrent();
@@ -378,13 +388,13 @@ export function registerInitiativeRuntime(
               async release() {
                 await stillSelected(s);
                 await coordinator.release();
-                if (selected === s) selected = undefined;
+                if (selected === s) select(undefined);
                 s.dashboard.close();
               },
               async close() {
                 s.dashboard.close();
                 if (selected === s) {
-                  selected = undefined;
+                  select(undefined);
                   ++selectionEpoch;
                 }
                 await coordinator.close();
@@ -393,7 +403,7 @@ export function registerInitiativeRuntime(
           });
         } catch (error) {
           s.dashboard.close();
-          if (selected === s) selected = undefined;
+          if (selected === s) select(undefined);
           await coordinator.close();
           throw error;
         }
@@ -413,11 +423,15 @@ export function registerInitiativeRuntime(
     });
   };
   if (!deferEvents) start();
-  if (session.mayDelegate)
+  function select(next: typeof selected) {
+    selected = next;
+    if (!session.mayDelegate) return;
     pi.registerTool?.({
       name: "initiative_task",
       label: "Associate initiative task",
-      exposure: "deferred" as const,
+      // Without a selected map it could only refuse, so tool_search and codemode find it only while there is one. Pi
+      // cannot take a tool back; registering it again as hidden withdraws it.
+      exposure: selected ? ("deferred" as const) : ("hidden" as const),
       defaultActive: false,
       description:
         "Associate one exact task from the human-selected work map with a planned operation_id. Does not dispatch or grant permissions.",
@@ -433,12 +447,14 @@ export function registerInitiativeRuntime(
         return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result };
       },
     });
+  }
+  select(undefined);
   return {
     start,
     async reset() {
       ++selectionEpoch;
       const old = selected;
-      selected = undefined;
+      if (old) select(undefined);
       old?.dashboard.close();
       await old?.coordinator.close();
     },

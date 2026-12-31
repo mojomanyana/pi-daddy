@@ -143,7 +143,7 @@ test("parallel calls reserve disjoint shares and sequential calls count one actu
   }
   assert.deepEqual(
     (await h.readStarts()).slice(3).map((x) => x.allowance),
-    ["2", "2", "2", "2"],
+    ["0", "0", "0", "0"],
   );
 });
 

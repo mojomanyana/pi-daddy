@@ -1,14 +1,15 @@
 /** Durable, local-only activity facts. Timeline events never infer skill compliance or provider reasoning. */
-import { safeDashboardSummary } from "./activity-summary.ts";
+import { contentAllowed, safeDashboardSummary } from "./activity-summary.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { appendFile, mkdir, open, readFile, realpath, rename, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
-import { activityTimelinePath } from "../kernel/project-paths.ts";
+import { activityTimelinePath, PROJECT_FILES } from "../kernel/project-paths.ts";
+import { privateFolder } from "../kernel/private-session.ts";
 import { prepareDefaultActivityStorage } from "./activity-storage.ts";
 import { isEpisodeId, newEpisodeId } from "../kernel/episode-id.ts";
 import { ENV_EPISODE_ID } from "../kernel/env-names.ts";
-import { appendRecord, readRecords } from "../governance/record.ts";
+import { appendRecords, readRecords } from "../governance/record.ts";
 
 export const ACTIVITY_TIMELINE_VERSION = 1 as const;
 export const ENV_ACTIVITY_TIMELINE = "PI_DADDY_ACTIVITY_TIMELINE";
@@ -19,7 +20,8 @@ export const ENV_ACTIVITY_ROOT = "PI_DADDY_ACTIVITY_ROOT";
 export const ENV_ACTIVITY_TASK = "PI_DADDY_ACTIVITY_TASK";
 export const ENV_ACTIVITY_PARENT_TASK = "PI_DADDY_ACTIVITY_PARENT_TASK";
 const MAX_EVENT_BYTES = 16 * 1024,
-  MAX_CONTENT_BYTES = 256 * 1024;
+  /** Of one kept message or answer. Pi-daddy up to 2.5.0 leaves out an entry whose text is over 256 KiB. */
+  MAX_CONTENT_BYTES = 16 * 1024 * 1024;
 const DIGEST = /^[a-f0-9]{64}$/,
   REF = /^content\/[a-f0-9]{64}$/;
 export type TimelineFilter = "everything" | "agents" | "skills" | "needs-you";
@@ -162,13 +164,13 @@ function eventOf(value: unknown): ActivityEvent | null {
     return null;
   return event as ActivityEvent;
 }
-export function parseActivityTimeline(text: string): ActivityTimeline {
+export function parseActivityTimeline(text: string, fromMiddle = false): ActivityTimeline {
   const tasks = new Map<string, TimelineTask>(),
     refusals: string[] = [];
   // ADR-0076 PR 3d: the timeline is record envelopes of kind "activity"; bodies are the events. Everything
   // before the first damaged line is read and the damage is one refusal naming its line, never its bytes.
-  const read = readRecords(text);
-  for (const [index, record] of read.records.entries()) {
+  const read = readRecords(text, fromMiddle);
+  for (const record of read.records) {
     let event: ActivityEvent | null = null;
     try {
       event = record.kind === "activity" ? eventOf(record.body) : null;
@@ -176,7 +178,7 @@ export function parseActivityTimeline(text: string): ActivityTimeline {
       /* reported below */
     }
     if (!event) {
-      refusals.push(`line ${index + 1}: invalid or unsafe timeline event`);
+      refusals.push(`line ${record.seq}: invalid or unsafe timeline event`);
       continue;
     }
     const key = `${event.rootId}\0${event.taskId}`;
@@ -561,12 +563,15 @@ export function renderActivityTimeline(timeline: ActivityTimeline, options: Acti
 export const defaultActivityTimelinePath = (cwd: string) => activityTimelinePath(cwd);
 export function activityIdentity(cwd: string, env: NodeJS.ProcessEnv = process.env): ActivityIdentity {
   const configured = env[ENV_ACTIVITY_TIMELINE]?.trim(),
-    transported = env[ENV_ACTIVITY_PATH]?.trim();
+    transported = env[ENV_ACTIVITY_PATH]?.trim(),
+    own = privateFolder(env);
   const path = transported
     ? resolve(transported)
-    : configured && configured !== "1" && configured !== "off" && configured !== "0"
-      ? resolve(cwd, configured)
-      : defaultActivityTimelinePath(cwd);
+    : own
+      ? join(own, PROJECT_FILES.activityTimeline)
+      : configured && configured !== "1" && configured !== "off" && configured !== "0"
+        ? resolve(cwd, configured)
+        : defaultActivityTimelinePath(cwd);
   return {
     rootId: env[ENV_ACTIVITY_ROOT]?.trim() || randomUUID(),
     path,
@@ -574,6 +579,7 @@ export function activityIdentity(cwd: string, env: NodeJS.ProcessEnv = process.e
     ...(env[ENV_ACTIVITY_PARENT_TASK]?.trim() ? { parentTaskId: env[ENV_ACTIVITY_PARENT_TASK].trim() } : {}),
   };
 }
+type EventFields = Omit<Partial<ActivityEvent>, "version" | "id" | "kind" | "at" | "rootId" | "taskId">;
 export class ActivityTimelineRecorder {
   readonly enabled: boolean;
   readonly contentEnabled: boolean;
@@ -587,8 +593,7 @@ export class ActivityTimelineRecorder {
     this.cwd = cwd;
     const configured = env[ENV_ACTIVITY_TIMELINE]?.trim();
     this.enabled = configured !== "off" && configured !== "0";
-    this.contentEnabled =
-      env[ENV_ACTIVITY_CONTENT]?.trim() !== "metadata-only" && env[ENV_ACTIVITY_CONTENT]?.trim() !== "off";
+    this.contentEnabled = contentAllowed(env);
     const identity = activityIdentity(cwd, env);
     this.path = identity.path;
     this.rootId = identity.rootId;
@@ -675,26 +680,32 @@ export class ActivityTimelineRecorder {
   ): Promise<void> {
     if (this.taskId) await this.append(kind, { skill });
   }
-  async append(
-    kind: string,
-    fields: Omit<Partial<ActivityEvent>, "version" | "id" | "kind" | "at" | "rootId" | "taskId">,
-  ): Promise<void> {
-    if (!this.enabled || !this.taskId) return;
+  /** All skills a turn starts with, in one write: the request to the model waits for it. */
+  async skillsAvailable(skills: readonly ActivitySkill[]): Promise<void> {
+    if (skills.length)
+      await this.append(
+        "skill_available",
+        skills.map((skill) => ({ skill })),
+      );
+  }
+  async append(kind: string, fields: EventFields | readonly EventFields[]): Promise<void> {
+    const { taskId } = this;
+    if (!this.enabled || !taskId) return;
     await this.prepareStorage();
-    const event: ActivityEvent = {
+    const events = [fields].flat().map((each): ActivityEvent => ({
       version: 1,
       id: randomUUID(),
       kind,
       at: new Date().toISOString(),
       rootId: this.rootId,
       episodeId: this.episodeId,
-      taskId: this.taskId,
-      ...fields,
-    };
-    const text = JSON.stringify(event);
-    if (Buffer.byteLength(text) > MAX_EVENT_BYTES) throw Error("activity timeline event exceeds bound");
+      taskId,
+      ...each,
+    }));
+    if (events.some((event) => Buffer.byteLength(JSON.stringify(event)) > MAX_EVENT_BYTES))
+      throw Error("activity timeline event exceeds bound");
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
-    await appendRecord(this.path, "activity", event); // ADR-0076 PR 3d: envelope, lock, damage refusal
+    await appendRecords(this.path, "activity", events); // ADR-0076 PR 3d: envelope, lock, damage refusal
   }
   private async content(value: string): Promise<ContentReference> {
     await this.prepareStorage();
@@ -743,6 +754,6 @@ export async function detailForTimeline(
   const timeline = parseActivityTimeline(await readFile(timelinePath, "utf8"));
   const task = timeline.tasks.find((value) => value.rootId === identity.rootId && value.id === identity.taskId);
   const reference = task?.[field];
-  if (!reference) throw Error("TIMELINE_DETAIL_UNAVAILABLE");
+  if (!reference?.ref) throw Error("TIMELINE_DETAIL_UNAVAILABLE");
   return { taskKey, field, text: await readActivityContent(timelinePath, reference) };
 }

@@ -26,6 +26,16 @@ test("gating write also gates bash, because bash can write", () => {
   assert.deepEqual(r.effective, []);
 });
 
+// Breaks if one shell is a way around a gate on the other, or on writing: either can start the other and write files.
+test("a gate on writing or on one shell holds for both shells", () => {
+  for (const gated of ["tool:write", "tool:edit", "tool:bash", "tool:powershell"])
+    for (const shell of ["tool:bash", "tool:powershell"]) {
+      const r = R({ requested: [shell], parentGrant: [shell], gated: [gated] });
+      assert.deepEqual(r.gatedBlocked, [shell], `${shell} with a gate on ${gated}`);
+      assert.deepEqual(r.effective, []);
+    }
+});
+
 test("gating write still gates write directly", () => {
   const r = R({ requested: ["tool:write"], parentGrant: ["tool:write"], gated: ["tool:write"] });
   assert.deepEqual(r.gatedBlocked, ["tool:write"]);

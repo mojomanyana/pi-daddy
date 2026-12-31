@@ -320,9 +320,9 @@ test("every finished candidate's patch is preserved whole and applies to the che
   assert.equal(existsSync(join(repo, "run.log")), false, "the patch holds the reported files and no others");
 });
 
-test("a candidate that only added a file the shortened diff leaves out is preserved all the same", async () => {
-  // Breaks when: preserveCompletedCandidates goes back to keeping only candidates with a non-empty shortened
-  // diff. A direction that added one image or one long new file would then have no patch to choose.
+test("a candidate that only added a file that is not text is preserved all the same", async () => {
+  // Breaks when: preserveCompletedCandidates keeps only candidates whose changes can be shown as text. A direction
+  // that added one image would then have no patch to choose.
   const repo = await makeRepo();
   const hero = randomBytes(40 * 1024);
   const outcome = await runWorktreeTournament({
@@ -332,14 +332,17 @@ test("a candidate that only added a file the shortened diff leaves out is preser
     ...directions(["cards", (worktree) => writeFile(join(worktree, "hero.bin"), hero)]),
   });
   const image = outcome.candidates[1];
-  assert.deepEqual([image.diff, image.changedFiles], ["", ["hero.bin"]]);
+  assert.deepEqual(
+    [image.diff, image.changedFiles],
+    ["(new file b/hero.bin: 40960 bytes, not text, so it is not shown here)", ["hero.bin"]],
+  );
   gitIn(repo, "apply", image.patch!);
   assert.deepEqual(await readFile(join(repo, "hero.bin")), hero);
 });
 
 test("a candidate whose patch is too large to keep says so and cannot be a starting point", async () => {
-  // Breaks when: capture() lets a failed patch pass in silence, or the shortened diff that is kept in its place
-  // is marked complete. The result would then offer a reference that applies only part of the candidate.
+  // Breaks when: capture() lets a failed patch pass in silence, or the text that is kept in its place is marked
+  // complete. The result would then offer a reference that applies only part of the candidate.
   const repo = await makeRepo();
   const explore = (plans: Plan[], moreLike?: string) =>
     runWorktreeTournament({
@@ -353,13 +356,13 @@ test("a candidate whose patch is too large to keep says so and cannot be a start
     "cards",
     async (worktree) => {
       await writeFile(join(worktree, "page.txt"), "a film\n");
-      await writeFile(join(worktree, "film.bin"), randomBytes(9 * 1024 * 1024));
+      await writeFile(join(worktree, "film.bin"), randomBytes(55 * 1024 * 1024));
     },
   ]);
   const film = outcome.candidates[1];
   assert.deepEqual(film.changedFiles, ["film.bin", "page.txt"]);
   assert.equal(film.patch, undefined);
-  assert.equal(film.patchProblem, "The patch is larger than 8 MiB, so no complete patch was preserved.");
+  assert.equal(film.patchProblem, "The patch is larger than 64 MiB, so no complete patch was preserved.");
   assert.match(outcome.rationale, /1 of 2 candidates have a preserved patch\./);
   const kept = outcome.preservedPatches![1];
   assert.equal("exact" in kept, false);
@@ -565,7 +568,7 @@ test("an explore run adds no objects to the repository and leaves no worktree or
   assert.deepEqual(await leftBehind(), []);
 });
 
-test("without explore a tournament is unchanged: a winner is applied, a fourth approach is dropped and the preserved patch is the shortened diff", async () => {
+test("without explore a tournament is unchanged: a winner is applied, a fourth approach is dropped and the preserved patch is the text for a reader", async () => {
   // Breaks when: explore's rules reach a normal tournament: its cap or its refusals, a complete patch written
   // by default, or explore fields in the result.
   const repo = await makeRepo();
@@ -618,8 +621,8 @@ test(
   async () => {
     // Breaks when: the tool stops handing explore or moreLike to the executor, fills in default approaches for an
     // explore call, accepts more than three approaches without explore now that the schema allows six, gives an
-    // explore candidate the "design emphasis" prompt, drops summary or patch from the result, or the two
-    // parameters' schema text grows past the ceiling below.
+    // explore candidate the "design emphasis" prompt, drops summary or patch from the result, does not say that a
+    // private window deletes its patches, or the two parameters' schema text grows past the ceiling below.
     const tools = new Map<string, any>();
     const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
     registerTournamentTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as never, session as never);
@@ -636,7 +639,11 @@ test(
     const bin = await tempDir("explore-tool-bin-");
     await writeFile(join(bin, "pi"), INERT_PI);
     await chmod(join(bin, "pi"), 0o755);
-    const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+    const saved = {
+      PATH: process.env.PATH,
+      PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR,
+      PI_DADDY_PRIVATE_DIR: process.env.PI_DADDY_PRIVATE_DIR,
+    };
     process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
     process.env.PI_CODING_AGENT_DIR = await tempDir("explore-tool-agent-");
     const call = (params: Record<string, unknown>) =>
@@ -692,6 +699,12 @@ test(
       assert.equal(second.details.applied, false);
       gitIn(repo, "apply", second.details.candidates[1].patch);
       assert.equal(await readFile(join(repo, "page.txt"), "utf8"), "plain\na table\na table with totals\n");
+
+      const folder = (process.env.PI_DADDY_PRIVATE_DIR = await tempDir("explore-tool-private-"));
+      const inPrivate = await call({ explore: true, approaches: ["cards", "a list"] });
+      for (const { patch } of inPrivate.details.candidates) assert.ok(patch.startsWith(folder), patch);
+      assert.match(inPrivate.details.note, /deleted when it closes/);
+      assert.equal(first.details.note, undefined);
     } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key];

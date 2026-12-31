@@ -6,7 +6,8 @@ export const DASHBOARD_SOURCE_LIMIT = 8;
 export const DASHBOARD_SOURCE_BYTES = 4096;
 export const DASHBOARD_INVENTORY_BYTES = 8192;
 export const DASHBOARD_INVENTORY_ENTRIES = 12;
-export const DASHBOARD_RESPONSE_BYTES = 64 * 1024 + DASHBOARD_SOURCE_LIMIT * DASHBOARD_INVENTORY_BYTES;
+/** What the session answers to its own dashboard: every source, and a question of Bookie with all its options. */
+export const DASHBOARD_RESPONSE_BYTES = 4 * 1024 * 1024;
 export type DashboardContributionKind = "goal" | "next" | "work" | "review" | "evidence" | "status";
 export type DashboardObservedState =
   | "observed"

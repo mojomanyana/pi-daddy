@@ -240,7 +240,7 @@ test("observation loss and missing receipt bytes never become complete evidence"
   const dir = await tempDir("p02-loss-");
   const h = beginExecutionRetention(identity, dir);
   h.capture("stdout", Buffer.alloc(1024 * 1024 + 1, 65));
-  h.capture("checkReceipt", Buffer.alloc(1024 * 1024 + 1, 66));
+  h.capture("checkReceipt", Buffer.alloc(4 * 1024 * 1024 + 1, 66));
   h.finish({ ...terminal, aborted: true });
   const m = await manifest((await h.flush()).manifestPath!);
   assert.equal(m.content.stdout.bytes, 1024 * 1024);

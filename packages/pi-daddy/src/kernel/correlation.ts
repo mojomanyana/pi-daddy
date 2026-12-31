@@ -167,7 +167,11 @@ export function normaliseCorrelation(input: CorrelationMetadata | undefined): Co
   }
   if (encoded === undefined) throw correlationRefusal("must be a JSON object");
   if (Buffer.byteLength(encoded) > MAX_CORRELATION_BYTES) {
-    throw correlationTooLarge(`exceeds ${MAX_CORRELATION_BYTES} bytes`, { limit: MAX_CORRELATION_BYTES });
+    const actual = Buffer.byteLength(encoded);
+    throw correlationTooLarge(
+      `exceeds ${MAX_CORRELATION_BYTES} bytes: it has ${actual}. Send only the labels of the workflow and put the rest in the task`,
+      { limit: MAX_CORRELATION_BYTES, actual },
+    );
   }
   const parsed = JSON.parse(encoded) as unknown;
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -188,7 +192,8 @@ export function normaliseCorrelation(input: CorrelationMetadata | undefined): Co
     if (key === "assurance_scope") {
       const size = Buffer.byteLength(JSON.stringify(value) ?? "");
       if (size > MAX_CORRELATION_SCOPE_BYTES) {
-        throw correlationTooLarge(`assurance_scope exceeds ${MAX_CORRELATION_SCOPE_BYTES} bytes`, {
+        const what = `assurance_scope exceeds ${MAX_CORRELATION_SCOPE_BYTES} bytes: it has ${size}`;
+        throw correlationTooLarge(`${what}. Name fewer selectors and list the rest in the task`, {
           limit: MAX_CORRELATION_SCOPE_BYTES,
           actual: size,
         });
@@ -211,7 +216,8 @@ export function normaliseCorrelation(input: CorrelationMetadata | undefined): Co
       });
     }
     if (value.length > MAX_CORRELATION_FIELD_CHARS) {
-      throw correlationTooLarge(`${key} exceeds ${MAX_CORRELATION_FIELD_CHARS} characters`, {
+      const what = `${key} exceeds ${MAX_CORRELATION_FIELD_CHARS} characters: it has ${value.length}`;
+      throw correlationTooLarge(`${what}. Use a short label here and put the text in the task`, {
         field: key,
         limit: MAX_CORRELATION_FIELD_CHARS,
         actual: value.length,

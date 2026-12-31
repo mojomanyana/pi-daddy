@@ -44,23 +44,40 @@ function pair(id: string, value = text) {
     },
   ];
 }
-function fixture() {
+function fixture(session?: object) {
   const hooks = new Map<string, Function>();
   const entries: any[] = [];
-  registerWorkerContext({
-    on(name: string, fn: Function) {
-      hooks.set(name, fn);
-    },
-    appendEntry(type: string, data: unknown) {
-      entries.push({ type, data });
-    },
-  } as unknown as ExtensionAPI);
+  registerWorkerContext(
+    {
+      on(name: string, fn: Function) {
+        hooks.set(name, fn);
+      },
+      appendEntry(type: string, data: unknown) {
+        entries.push({ type, data });
+      },
+    } as unknown as ExtensionAPI,
+    session,
+  );
   return {
     entries,
     run: (name: string, event: any = {}) => hooks.get(name)!(event, { model: { contextWindow: 100 } }),
   };
 }
 const user = { role: "user", content: "open" };
+test("a main window that Pi loaded again with a sub-agent's marks in its environment measures nothing as a sub-agent", () => {
+  for (const [session, written] of [
+    [{ depth: 0 }, 0],
+    [{ depth: 0, ownExecutionId: "leaf" }, 1],
+    [{ depth: 1 }, 1],
+    [{}, 1],
+  ] as const) {
+    const { entries, run } = fixture(session);
+    run("before_agent_start");
+    run("message_end", { message: { role: "assistant", usage: { input: 5, cacheWrite: 1 } } });
+    run("agent_settled");
+    assert.equal(entries.length, written, JSON.stringify(session));
+  }
+});
 test("retained turns cannot trigger pressure or suppress fresh guidance after compaction", () => {
   const { run } = fixture();
   run("before_agent_start");

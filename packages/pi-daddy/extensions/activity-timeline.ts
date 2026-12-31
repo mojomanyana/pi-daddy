@@ -2,10 +2,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { registerWorkerContext } from "./worker-context.ts";
+import { quietStart } from "./director-here.ts";
 import { resolve } from "node:path";
 import { observedPurpose } from "../src/products/activity-summary.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { ENV_EPISODE_ID } from "../src/kernel/env-names.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
 import { Type } from "typebox";
 import {
   ActivityTimelineRecorder,
@@ -16,6 +18,10 @@ import {
 } from "../src/products/activity-timeline.ts";
 
 export interface ActivitySessionState {
+  /** How deep this session is: 0 is the main window. */
+  depth?: number;
+  ownExecutionId?: string;
+  ownerBound?: boolean;
   activityRootId?: string;
   episodeId?: string;
   activity?: ActivityIdentity & { taskId?: string };
@@ -82,13 +88,18 @@ export function registerActivityTimeline(pi: ExtensionAPI, session?: ActivitySes
     const entries =
       (event as { systemPromptOptions?: { skills?: Array<{ name?: string; filePath?: string }> } }).systemPromptOptions
         ?.skills ?? [];
-    for (const item of entries) {
-      if (!item.name || !item.filePath) continue;
-      const source = await readFile(item.filePath, "utf8");
-      if (Buffer.byteLength(source) > 256 * 1024) continue;
-      const fact = { name: item.name, source: item.filePath, digest: digest(source) };
-      available.set(resolve(item.filePath), fact);
-      await target.skill("skill_available", fact);
+    try {
+      for (const item of entries) {
+        if (!item.name || !item.filePath) continue;
+        const source = await readFile(item.filePath, "utf8");
+        available.set(resolve(item.filePath), {
+          name: item.name,
+          source: item.filePath,
+          digest: digest(source),
+        });
+      }
+    } finally {
+      await target.skillsAvailable([...available.values()]);
     }
   };
   const messageText = (content: unknown): string =>
@@ -180,9 +191,15 @@ export function registerActivityTimeline(pi: ExtensionAPI, session?: ActivitySes
         ...(recorder.task ? { taskId: recorder.task } : {}),
       };
       if (session) session.activity = identity;
+      if (quietStart(pi, session)) return undefined;
+      const kept = privateFolder()
+        ? "metadata only, deleted when this private window closes"
+        : recorder.contentEnabled
+          ? "private prompt/final content"
+          : "metadata only";
       ctx.ui.notify(
         recorder.enabled
-          ? `pi-daddy activity: local observation on (${recorder.contentEnabled ? "private prompt/final content" : "metadata only"}); governance is unchanged.`
+          ? `pi-daddy activity: local observation on (${kept}); governance is unchanged.`
           : "pi-daddy activity: observation off; governance is unchanged.",
         "info",
       );
@@ -269,23 +286,24 @@ export function registerActivityTimeline(pi: ExtensionAPI, session?: ActivitySes
   // Pi preflights every sibling before running any of them. Waiting here for a sibling's
   // tool_execution_end deadlocks the entire batch. Leave native tools and their origins intact.
   let mutationOwner: string | undefined;
-  if (Number(process.env.PI_DADDY_DEPTH ?? 0) > 0) {
-    const mutations = new Set(["edit", "edit-diff", "write", "bash", "powershell"]);
-    pi.on("turn_start", () => {
-      mutationOwner = undefined;
-    });
-    pi.on("tool_call", (event) => {
-      if (!mutations.has(event.toolName)) return;
-      if (mutationOwner !== undefined)
-        return {
-          block: true,
-          reason:
-            `This ${event.toolName} call did not run. A sibling shell or edit call was admitted first. ` +
-            "Inspect its result, then reissue only this call in a new turn if it is still needed.",
-        };
-      mutationOwner = event.toolCallId;
-    });
-  }
+  // The main window writes the depth of its sub-agents into its own environment, where it still is when /new or /reload
+  // loads this code again. So the depth of the session counts, which session_start has put right by the first call.
+  const isSubAgent = () => (session?.depth ?? Number(process.env.PI_DADDY_DEPTH ?? 0)) > 0;
+  const mutations = new Set(["edit", "edit-diff", "write", "bash", "powershell"]);
+  pi.on("turn_start", () => {
+    mutationOwner = undefined;
+  });
+  pi.on("tool_call", (event) => {
+    if (!mutations.has(event.toolName) || !isSubAgent()) return;
+    if (mutationOwner !== undefined)
+      return {
+        block: true,
+        reason:
+          `This ${event.toolName} call did not run. A sibling shell or edit call was admitted first. ` +
+          "Inspect its result, then reissue only this call in a new turn if it is still needed.",
+      };
+    mutationOwner = event.toolCallId;
+  });
 
   pi.on("tool_execution_end", async (event) => {
     try {

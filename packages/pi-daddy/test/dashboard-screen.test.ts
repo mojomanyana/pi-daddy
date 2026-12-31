@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { dashboardFrame } from "../src/products/dashboard-cli.ts";
 import { createDashboardDisplayControls } from "../src/products/dashboard-display-controls.ts";
@@ -165,10 +165,16 @@ test("owner activity enriches only its exact task; explicit selectors fail close
   const cwd = await tempDir("dashboard-owner-task-"),
     ledgerPath = join(cwd, "ledger.jsonl");
   await writeFile(ledgerPath, "");
-  const owner = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "owner-root" });
+  const owner = new ActivityTimelineRecorder(cwd, {
+    PI_DADDY_ACTIVITY_ROOT: "owner-root",
+    PI_DADDY_ACTIVITY_CONTENT: "on",
+  });
   await owner.start("Repair the current dashboard\u001b[2J safely");
   await owner.finish("owner final");
-  const other = new ActivityTimelineRecorder(cwd, { PI_DADDY_ACTIVITY_ROOT: "other-root" });
+  const other = new ActivityTimelineRecorder(cwd, {
+    PI_DADDY_ACTIVITY_ROOT: "other-root",
+    PI_DADDY_ACTIVITY_CONTENT: "on",
+  });
   await other.start("unrelated private request");
   await other.finish("unrelated private final");
   const path = defaultActivityTimelinePath(cwd),
@@ -203,6 +209,36 @@ test("owner activity enriches only its exact task; explicit selectors fail close
   display.key("escape");
   assert.match(await frame(), /CURRENT REQUEST\nUser turn/);
   assert.doesNotMatch(await frame(), /must not be retained|Repair the current dashboard/);
+});
+
+// Breaks if p and f answer with a code or a file name: since 2026-12-29 Daddy keeps no text unless it is asked to.
+test("p and f say in plain words that there is no copy of a text", async () => {
+  const cwd = await tempDir("dashboard-no-copy-");
+  const path = defaultActivityTimelinePath(cwd);
+  for (const env of [{}, { PI_DADDY_ACTIVITY_CONTENT: "on" }]) {
+    const recorder = new ActivityTimelineRecorder(cwd, env);
+    await recorder.start("a question");
+    await recorder.finish("an answer");
+  }
+  // The texts of the second one were kept and deleted since.
+  await rm(join(dirname(path), "content"), { recursive: true });
+  for (const { rootId, id, prompt } of parseActivityTimeline(await readFile(path, "utf8")).tasks) {
+    const session = { ...snapshot(), pendingApprovals: [], activity: { rootId, taskId: id, path } };
+    for (const field of ["p", "f"]) {
+      const display = createDashboardDisplayControls(false, true);
+      const options = { cwd, ledgerPath: path, session, activityAliases: display.aliases };
+      const frame = () =>
+        dashboardFrame({ ...options, width: 42, height: 24, screen: display.screen, ...display.state });
+      await frame();
+      display.input(`${field} ${activityTaskKey(rootId, id)}`);
+      assert.match(await frame(), /^! Daddy has no copy of this text\./m);
+      assert.equal((await frame()).includes("p prompt / f final"), !!prompt?.ref, "no hint to what was never kept");
+      assert.match(
+        await dashboardFrame({ cwd, ...display.state }),
+        /Daddy has no copy of this text\..*PI_DADDY_ACTIVITY_CONTENT=on, and never in a window started with --no-session\. Pi has the conversation itself\./,
+      );
+    }
+  }
 });
 
 test("an explicitly selected activity envelope stays a timeline in compact and redirected views", async () => {

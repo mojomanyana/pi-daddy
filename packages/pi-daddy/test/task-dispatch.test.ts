@@ -174,6 +174,23 @@ test("working copies permit simultaneous writers on separate roots; subfolders o
   next("not-started");
 });
 
+// Breaks if a person whose Pi was killed is refused without the way out, or if the folder that is named is not the one.
+test("the refusal names the folder to delete", async (t) => {
+  const profile = mkdtempSync(join(tmpdir(), "daddy-left-behind-"));
+  t.after(() => rmSync(profile, { recursive: true, force: true }));
+  const host = { cwd: profile, sessionId: "next" };
+  await claimTaskWriter(profile, profile, { ...host, sessionId: "killed" }, "left-behind");
+  await assert.rejects(claimTaskWriter(profile, profile, host, "refused"), {
+    message:
+      "A writer already owns this working copy. Reuse its result or select a separate registered worktree. " +
+      "If no other Pi window works here, an earlier Pi was killed: close all Pi windows and delete the folder " +
+      "pi-daddy/task-writers in the Pi profile.",
+  });
+  rmSync(join(profile, "pi-daddy", "task-writers"), { recursive: true });
+  const release = await claimTaskWriter(profile, profile, host, "after-deleting");
+  release("not-started");
+});
+
 test("a conflicting Bookie scope declines background replay and still blocks new work", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "daddy-replay-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -329,11 +346,46 @@ test("optional task broker distinguishes absent, revoked, stale and admitted sco
 
   revoked = true;
   await assert.rejects(readPage(), /revoked/);
-  assert.match((await controller.reviewBlock())!, /could not be confirmed/);
-  await assert.rejects(bind()({ operationId: "next" }), /unavailable/);
+  assert.match((await controller.reviewBlock())!, /stopped/, "the pause holds where the task can no longer be asked");
+  await assert.rejects(bind()({ operationId: "next" }), /stopped/);
   await assert.rejects(
     controller.change(action.edit, () => {}),
     /unavailable/,
+  );
+});
+
+// Breaks if the rule for a folder without a task holds only in a window whose records Daddy has open. On Linux only one
+// of two windows with the same conversation has them, and on a Mac none has.
+test("without records of its own a window follows the same rule for sub-agents where no task is known", () => {
+  const task = (r: any) => r.accept({ projectId: "p", taskId: "t", revision: 1, assertCurrent: async () => {} });
+  const refusal = (bookie: (r: any) => void, beginsNoTask: boolean, window?: { cwd: string; sessionId: string }) =>
+    createTaskDispatchController(
+      { on: () => () => {}, emit: (_: string, r: any) => bookie(r) } as never,
+      () => undefined,
+      () => "unused",
+      undefined,
+      undefined,
+      () => beginsNoTask,
+      () => window,
+    ).capture()?.onlyReading;
+  const window = { cwd: "/as/typed", sessionId: "s" };
+  const known = (r: any) => assert.deepEqual({ cwd: r.cwd, sessionId: r.sessionId }, window);
+  assert.match(
+    String(refusal((r) => (known(r), r.unavailable()), false, window)),
+    /but not change files/,
+    "home folder",
+  );
+  assert.match(String(refusal(() => {}, true, window)), /but not change files/, "Auto off");
+  assert.equal(refusal(task, true, window), undefined, "Auto off, the task switched on by hand");
+  assert.equal(
+    refusal(() => {}, false, window),
+    undefined,
+    "without Bookie",
+  );
+  assert.equal(
+    refusal(() => {}, true),
+    undefined,
+    "a sub-agent that starts one itself",
   );
 });
 

@@ -14,9 +14,11 @@ import { realpath } from "node:fs/promises";
 import { openRuntimeSettlement, settlementHash } from "../src/governance/runtime-settlement.ts";
 import { reconcileDelegationCapacity } from "./session-capacity.ts";
 import { agentDir } from "../src/kernel/project-paths.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
 import { operationArtifactInstance } from "../src/governance/operation-artifact-scan.ts";
 import type { GrantsSession } from "./session.ts";
 import { bindOperationFinals, operationFinal } from "./delegation-operations.ts";
+import { beginsNoTask } from "./project-memory-owner.ts";
 export const OPERATION_HISTORY_EVENT = "pi-daddy:operation-history:v1";
 export const OPERATION_STATUS_EVENT = "pi-daddy:operation-status:v1";
 export const RUNTIME_SNAPSHOT_EVENT = "pi-daddy:runtime-snapshot:v1";
@@ -29,6 +31,7 @@ export function registerRuntimeSnapshot(
 } {
   let bound: { sessionId: string; cwd: string; lifecycle: object } | undefined, problem: string | undefined;
   let observationOwner: typeof bound;
+  let lastCtx: ExtensionContext | undefined;
   const generation = {};
   let bindSequence = 0;
   let ending = false;
@@ -69,13 +72,16 @@ export function registerRuntimeSnapshot(
       taskOwner,
       agentDir,
       filesOnly ? undefined : () => session.reloadLifecycle.runtimeSettlement,
+      (message) => (lastCtx?.hasUI ? lastCtx.ui.notify(message, "warning") : console.warn(`pi-daddy: ${message}`)),
+      () => beginsNoTask(session, lastCtx?.hasUI === true),
+      () => (!ending && isRoot() ? currentObservation() : undefined),
     );
     session.taskDispatch = taskDispatch;
     session.bindTaskObservation = () => {
       const owner = taskOwner();
       if (!owner) return;
       return bindTaskHistory(pi.events, "pi-daddy", {
-        cwd: owner.cwd,
+        cwd: currentObservation()?.cwd ?? owner.cwd,
         sessionManager: { getSessionId: () => owner.sessionId },
       });
     };
@@ -327,6 +333,7 @@ export function registerRuntimeSnapshot(
     },
     async bind(ctx) {
       ending = false;
+      lastCtx = ctx;
       ensureBridges().reset();
       const sequence = ++bindSequence,
         lifecycle = session.reloadLifecycle;
@@ -361,7 +368,7 @@ export function registerRuntimeSnapshot(
           if (sequence !== bindSequence || session.reloadLifecycle !== lifecycle) return;
           lifecycle.runtimeSettlement = runtime;
         }
-        const agentDirectory = agentDir();
+        const agentDirectory = privateFolder() ?? agentDir();
         const selected = {
           owner: { sessionId, cwd },
           agentDirectory,
