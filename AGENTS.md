@@ -252,6 +252,24 @@ window has no terminal, and only there does Daddy hand the window over to the ne
 `childMayDelegate` (`session-capacity.ts`) gives a child without `delegate` no places for descendants, with and without
 Director. Before, the first `delegate` call took all free places and the next one was refused.
 
+### 2026-12-29 — A quiet start, tools on demand, and no task where none can be looked up
+
+- **The start report is one line** (`extensions/session-report.ts`). It grows for restored permissions, governance that is
+  off and definitions that cannot start. `PI_DADDY_VERBOSE=1` shows the full report.
+- **Where Pi's `tool_search` is on**, `delegate`, `delegate_all` and `quick_review` wait for it
+  (`extensions/delegation-activation.ts`). A request that may owe a verify review starts with `delegate`, because the
+  hold asks for a call of that tool.
+- **Sub-agents start with the running Pi** (`runningPi` in `src/executors/portable-child.ts`), so that they have its
+  version. A `pi` on PATH that is not an installed Pi or its npm launcher is the user's own and is still started.
+- **`principal-lite` goes to every sub-agent and tournament candidate** when the main session loaded it (`principalLite`
+  in `extensions/specialist-helpers.ts`). It is the one extension that a child gets without a setting.
+- **Where no task can be looked up** (Bookie is loaded, but the folder is the home folder, Auto is off or there is no
+  window: `beginsNoTask` in `extensions/project-memory-owner.ts`, `withoutTask` in `extensions/task-dispatch-controller.ts`)
+  the main window works on, and a sub-agent that may change files is refused: nothing would count it, keep a second
+  writer away or stop it on a cancel.
+- **Auto that the user switched off stays off** after `/resume`, `/fork` and `/clone`. A conversation from `/new` starts
+  with the launch default.
+
 ### 2026-12-29 — A size limit stops a fault, not work (owner decision)
 The owner, about the limits on sizes and numbers of lines: "i think it is more damage than help". Going through all of
 them showed how. One character or one entry too many refused a whole call, and the model paid again to send it once
@@ -435,6 +453,7 @@ What 2.0.0 is:
   delegation budget were removed; a stored selection that names emphases still reads, without them.
 - **Review rounds the model starts itself**: one at `Size: large`, none below, one at any size when the request
   asks for a review, in both modes (the round table in `src/kernel/work-mode.ts`).
+  2026-12-29: one also when the model stated no size, and none when the request turns a review down (`reviewWish`).
 - **Off by default, switchable**: `tournament` offers `delegate_tournament` (a dashboard setting, applied at once;
   `PI_DADDY_OFFER_TOOLS` still offers it).
 
@@ -2294,6 +2313,7 @@ sandbox for any grant containing `bash` (the only true fix, disproportionate for
 fallible or prompt-injected agents; it becomes live if a deliberately adversarial child is ever in scope). The
 revisit trigger fired 2026-09-04 when a child in an empty working directory edited a file in another checkout
 (probe `g38-cwd-is-not-containment`); that confirmed the boundary and did not select the sandbox option.
+2026-12-29: `powershell` is gated like `bash`, by default and when `write` is gated. It is the same hole.
 
 **ADR-0016 — this package is the spawner, not a fence.** `delegate` was the only spawn path and can spawn a named
 definition; **amended 2026-08-17:** the governed `delegate`, `delegate_all` and `delegate_chain` family is the only
@@ -3311,7 +3331,9 @@ the user typed, taken from Pi's `input` event before a `/skill:name` command or 
 prompt itself when no such event was seen). The cold review never uses that allowance. A refused round is told that
 Daddy asks for one final sign-off review when the change is large enough and not to start its own; unlike the
 2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
-are unchanged.
+are unchanged. 2026-12-29: the word alone no longer asks. `reviewWish` reads the request clause by clause: one that
+starts with a review as the thing to do asks for it, one that starts by turning it down refuses it, and every other use
+of the word only allows the model one round.
 
 What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
 with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition

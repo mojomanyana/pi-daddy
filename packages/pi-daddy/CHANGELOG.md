@@ -1,32 +1,90 @@
 # Changelog — pi-daddy
 
-## Unreleased
+## 2.5.0-v4.3
 
-Daddy keeps no second copy of your conversations. Since 0.28.0 it saved your messages, the final answers, and the tasks and reports of sub-agents word for word beside Pi's own file, also with `--no-session`, and never deleted them. That is off now, on purpose the opposite of the 0.28.0 default. What you lose: the dashboard no longer opens whole messages with **p** and **f**, and `pi-daddy outcomes` says `unknown` where it needed the text of your next message. Set `PI_DADDY_ACTIVITY_CONTENT=on` to keep the texts as before. `metadata-only` still leaves out the short descriptions in the dashboard too.
+Daddy keeps no second copy of your conversations, and large work is no longer refused or cut. There is nothing to set. Two things may surprise you: the first start may ask whether to delete old copies, and with Bookie loaded Daddy refuses sub-agents that may change files where it knows no task. Both are explained below.
 
-Daddy leaves nothing of what was said in a window started with `pi --no-session`. The reports and running conversations of its sub-agents, the activity timeline and the picture of the project that a review compares with go into one folder in the temp folder. It is deleted when the window closes, or at the next start of Pi if it was killed. The settings for keeping evidence are ignored there. Copy a patch that a tournament preserved in such a window before you close it. Pi's own temporary file for the long output of a command stays, and so does what other packages save.
+### Your conversations
 
-The first time this version runs in a window it counts the copies that older versions left and asks once whether to delete them. Escape, closing the window and "Keep them" keep them. Type `/daddy-delete-old-copies` to decide later. Reports of sub-agents written from now on are deleted after 30 days; copy a report that you want to keep longer.
+- **No second copy.** Since 0.28.0 Daddy saved your messages, the final answers, and the tasks and reports of sub-agents word for word beside Pi's own file, also with `--no-session`, and never deleted them. That is off now. What you lose: the dashboard no longer opens whole messages with **p** and **f**, and `pi-daddy outcomes` says `unknown` where it needed the text of your next message. Set `PI_DADDY_ACTIVITY_CONTENT=on` to keep the texts as before. `metadata-only` still leaves out the short descriptions in the dashboard too.
+- **Private windows.** Daddy leaves nothing of what was said in a window started with `pi --no-session`. The reports and running conversations of its sub-agents, the activity timeline and the picture of the project that a review compares with go into one folder in the temp folder. It is deleted when the window closes, or at the next start of Pi if it was killed. The settings for keeping evidence are ignored there. Copy a patch that a tournament preserved in such a window before you close it. Pi's own temporary file for the long output of a command stays, and so does what other packages save.
+- **Old copies.** The first time this version runs in a window it counts the copies that older versions left and asks once whether to delete them. Escape, closing the window and "Keep them" keep them. A project that you open later and that still has some asks once itself. Type `/daddy-delete-old-copies` to decide later.
+- **Reports.** Reports of sub-agents written from now on are deleted after 30 days. Copy a report that you want to keep longer.
 
-Size limits no longer get in the way of work. There is nothing to set or to do. What was refused or cut before now goes through, and where a text must be shortened it says how much is missing and where the rest is:
+### Starting and changing conversations
 
-- **Sub-agents.** A task and a role can be as long as you like, also on Windows, where about 32,000 characters were the most for them and the handed-over context together. What does not fit on a command line goes through files that only you can open and that are deleted afterwards. A context may hold 400 KiB (32 before), any number of files and any number of turns. A caption of more than 160 characters is shortened instead of refusing the call.
+- The start report is one short line. It grows only when saved permissions were restored, governance is off or a sub-agent cannot start at all. `PI_DADDY_VERBOSE=1` shows the full report.
+- After `/resume`, `/fork` and `/clone`, and after `/new` in a window started with `--no-session`, the window can start sub-agents as before. It was taken for a sub-agent of the conversation before it.
+- After any change of conversation and after `/reload`, all edits and commands of one message run again. Only the first one ran, and the model had to send the others again one by one.
+- Auto that you switched off stays off after `/resume`, `/fork` and `/clone`. A conversation from `/new` starts with your launch default.
+
+### Sub-agents
+
+- One that cannot start others takes one place instead of all that are free. Several `delegate` calls now run side by side where the second one was refused before. One that has `delegate` still takes the free places for its own sub-agents.
+- They start with the Pi that is running, also when `pi` is not on the PATH or another version is. If your `pi` is a launcher of your own, it is still used.
+- When `principal-lite` is loaded in your window, every sub-agent and every tournament candidate gets it too. It stops commands that leave the machine or cannot be undone, because nobody can be asked there.
+- On Windows they also start when other accounts can open your temp folder.
+- One that only searches, reads and takes notes with Scout and Bookie works next to one that changes files.
+- Where Pi's `tool_search` is on, `delegate`, `delegate_all` and `quick_review` are loaded when they are needed. The dashboard shows them as "loaded when needed". A tool that you switch off there stays off for the session.
+- `quick_review` needs the same permission to delegate as `delegate`.
+- Their results show ten lines until you expand them, and Daddy's own messages carry the name "Pi Daddy".
+
+### Tasks
+
+- Daddy cannot look up the task in your home folder, with Auto off or in print mode (`pi -p`). Your own window goes on working there, unless you paused or cancelled the last task of the folder. Before, its edits and commands could be blocked.
+- Sub-agents may read and review there, but one that may change files is refused, because nothing would count it or stop it when you cancel. With Auto off, type `/bookie-task enable` first. Without Bookie nothing is refused.
+- When Pi was killed while a sub-agent changed files, the next refusal says which folder to delete.
+
+### Permissions
+
+- PowerShell is asked for like `bash`. Before, a sub-agent got it without a question.
+- A sub-agent that needs many permissions at once is asked for. Before, it was refused without a question.
+- `/grants` lists every sub-agent instead of the first twelve.
+
+### Reviews
+
+- A request asks for a review when one of its instructions does, such as "review it" or "have it reviewed". One that only mentions the word, such as "add a reviewer field", no longer brings one on. "No review needed" or "I'll review it myself" turns the review off for that request, also in Ambitious.
+- The model may start one review of its own for large work, and now also when it did not say how large the work is.
+- The reviewer gets the whole request, every line of a `Done when:` list, the change up to 240,000 characters (24,000 before) and far more of the recorded runs. A long lock file no longer hides what changed in the other files. Your uncommitted work is compared in every file, not in the first 40.
+- A deleted picture or a very large file no longer blocks a delivery. The review names what it could not see, and so does the line at the end of the request: look at those files yourself.
+- A question, or a request that only reads, runs no Git command any more. In a large project the window stays usable while Daddy looks at the files.
+- On Windows Daddy looks through a project with thousands of files clearly faster. New files that Git does not know may have 256 MiB together (64 before), and there may be 20,000 of them, on Windows 8,000 (4,096 before). When something is in the way of a review, the line at the end of the request names it.
+- A large file that changes all the time, such as a database, belongs in `.gitignore`. Daddy copies it into `.git` until it has made 1 GiB of copies in one window, and then names it.
+- A home folder that is itself a Git repository is no longer taken for your project.
+
+### Size limits
+
+What was refused or cut before now goes through. Where a text must be shortened, it says how much is missing.
+
+- **Tasks and roles** can be as long as you like, also on Windows, where about 32,000 characters were the most for them and the handed-over context together. What does not fit on a command line goes through files that only you can open and that are deleted afterwards.
+- **Context** may hold 400 KiB (32 before), any number of files and any number of turns. A caption of more than 160 characters is shortened instead of refusing the call. An inspection takes 200 files (4 before).
 - **Answers.** A sub-agent that looked at many large pictures keeps its answer. Scout and Bookie, when a sub-agent uses them through its parent, take 1 MiB and return 4 MiB (64 KiB before).
-- **Reviews.** The verify review gets the whole request, every line of a `Done when:` list, the change up to 240,000 characters (24,000 before) and far more of the recorded runs. A deleted picture or a very large file no longer blocks a delivery. The review names what it could not see, and so does the line at the end of the request: look at those files yourself. A long lock file no longer hides what changed in the other files. Your uncommitted work is compared in every file, not in the first 40.
 - **Small models.** A reviewer, a quick review and the judge of a tournament get about as much as their model holds, and are told what is missing. When a model refuses a request as too long, or stops at its greatest length, the main session reads that in the provider's words. Before, it read "no eligible current terminal assistant message".
-- **Large projects.** On Windows Daddy looks through 10,000 files in about a second instead of three. New files that Git does not know may have 256 MiB together (64 before), and there may be 20,000 of them, on Windows 8,000 (4,096 before). When something is in the way of a review, the line at the end of the request names it. A large file that changes all the time, such as a database, belongs in `.gitignore`: Daddy copies it into `.git` until it has made 1 GiB of copies in one window, and then names it.
-- **Permissions.** A sub-agent that needs more than about five permissions at once is asked for. Before, it was refused without a question.
-- **Tournaments.** Candidates start with every uncommitted file (one over 512 KiB, a renamed one, or one with other than English letters in its name was missing without a word), keep every new file, and are judged on 240,000 characters of their changes. The result names new files that were not taken because they begin with a dot or end in `.log`. When your uncommitted changes have more than 256 MiB, the tournament says so before it starts: commit the large file first.
 - **Dashboard.** A project's activity file of more than 2 MiB, about thirty requests, is shown again, its newest 8 MiB. An answer to a question of Bookie can have 4,000 characters (240 before) and a message in the web panel 16 MiB.
-- **Edit check.** Files of up to 16 MiB are checked (1 MB before), and a long error keeps its end, where the reason is.
-- **Costs.** With a provider that gives its calls very long ids, the health line said "at least" before a cost that was complete. It no longer does.
 - **Diagnostic export.** A session with one very long line or text is exported. Before, the whole file was left out.
+- **Costs.** With a provider that gives its calls very long ids, the health line said "at least" before a cost that was complete. It no longer does.
 
-A sub-agent that cannot start others takes one of the eight places instead of all that are free. Several `delegate` calls now run side by side where the second one was refused before. There is nothing to set. A sub-agent that has `delegate` still takes the free places for its own sub-agents.
+### Tournaments
 
-When the package Director leads the window, Daddy leaves the talking to it: no entries in the status line, no start lines, no health message, and no review that Daddy asks for. Warnings, errors and the line that governance is off still appear. Type `/dashboard` for what Daddy records, or set `PI_DADDY_VERBOSE=1` for the full start report. Sub-agents that Director starts in the background never open a question; switch Auto on if they may use tools that need a permission. Their report is kept when you open a new conversation while they work. They only read, also when a skill of your own or of the project has the name of a role, such as `review`, and asks for more: it runs with its reading tools, and does not start when it has none. Director's tool `subagent` is not refused. Another package's tool of that name still is, unless that package answers in Director's place. Without Director nothing of this changes.
+- Candidates start with your uncommitted files, up to 256 MiB together. A file over 512 KiB, a renamed one, or one with other than English letters in its name was missing without a word. When changed files that Git knows are larger than that together, the tournament says so before it starts: commit the large file first. A new file that Git does not know and that is too large is left out and named.
+- They keep every new file, except those that begin with a dot or end in `.log`, which the result names. The judge reads up to 240,000 characters of their changes.
 
-If you go back to 2.5.0, it leaves out a kept text of more than 256 KiB and an archived run of more than 1 MiB, and reads everything else.
+### Edit check and final answer
+
+- The edit check reads files of up to 16 MiB (1 MB before), and a long error keeps its end, where the reason is.
+- It works for Python on Windows. It no longer calls a file broken because Python is missing, because `tsconfig.json` and similar files have comments, or because a `.js` file holds JSX.
+- When a request changed files, Daddy asks the model to begin its final answer with one plain sentence that says whether everything is done, to quote the command and the line of its output that matters, to name every fault it saw, and to put a question to you last.
+
+### With Director
+
+- When the package Director leads the window, Daddy leaves the talking to it: no entries in the status line, no start lines, no health message, and no review that Daddy asks for. Warnings, errors and the line that governance is off still appear. Type `/dashboard` for what Daddy records.
+- Sub-agents that Director starts in the background never open a question. Switch Auto on if they may use tools that need a permission. Their report is kept when you open a new conversation while they work.
+- They only read, also when a skill of your own or of the project has the name of a role, such as `review`, and asks for more: it runs with its reading tools, and does not start when it has none.
+- Director's tool `subagent` is not refused. Another package's tool of that name still is, unless that package answers in Director's place. Without Director nothing of this changes.
+
+### Going back
+
+If you go back to 2.5.0-v4.2, it leaves out a kept text of more than 256 KiB and an archived run of more than 1 MiB, and reads everything else.
 
 ## 2.5.0-v4.2
 
