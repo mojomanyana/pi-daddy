@@ -19,7 +19,7 @@ import { privateFolder } from "../kernel/private-session.ts";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { runOwnedChild } from "./owned-worker.ts";
-import { applyWorktreeChanges } from "./tournament-apply.ts";
+import { applyWorktreeChanges, namesIn } from "./tournament-apply.ts";
 import { isUnderPiProjectDir, NAMES_AS_THEY_ARE } from "../kernel/project-paths.ts";
 import { endOf, startOf } from "../kernel/shortened.ts";
 import { checkExploreRequest, mapBounded, MAX_CONCURRENT_CANDIDATES, openExplore } from "./tournament-explore.ts";
@@ -149,12 +149,6 @@ function sha256(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
-const listed = (output: string) =>
-  output
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
 /**
  * The person's uncommitted files, as every candidate starts with them. A changed file is never left out: a candidate
  * would then work on the last commit, and its version would later replace the person's own.
@@ -170,15 +164,14 @@ async function snapshotParentWorkspace(repoRoot: string): Promise<{
   const notCopied: string[] = [];
   let total = 0;
   // `--no-renames`: a renamed file is otherwise named "old -> new", and no file has that name.
-  const status = await git(root, ["status", "--porcelain", "--no-renames", "-uall"]).catch((error: Error) => {
+  const status = await git(root, ["status", "--porcelain", "-z", "--no-renames", "-uall"]).catch((error: Error) => {
     throw new Error(
       `Tournament refused: git could not list the uncommitted files (${error.message.trim()}). Nothing was started.`,
     );
   });
-  for (const line of status.split(/\r?\n/)) {
-    if (line.length < 4) continue;
-    const rel = line.slice(3).trim().replace(/^"|"$/g, "");
-    if (!rel || isUnderPiProjectDir(rel) || rel.startsWith(".principal/")) continue;
+  for (const line of namesIn(status)) {
+    const rel = line.slice(3);
+    if (isUnderPiProjectDir(rel) || rel.startsWith(".principal/")) continue;
     const abs = resolve(root, rel);
     if (!abs.startsWith(root)) continue;
     // A deleted or unreadable path is passed over.
@@ -297,7 +290,7 @@ export async function collectWorktreeChanges(
     }
   };
   // `--no-renames`: of a renamed file git otherwise names only the new one, and the old one would stay.
-  for (const rel of listed(await git(worktree, ["diff", "--name-only", "--no-renames", baseSha])))
+  for (const rel of namesIn(await git(worktree, ["diff", "--name-only", "--no-renames", "-z", baseSha])))
     // The person has a file of this name that no candidate saw. Git may hold no copy of it, so it is never replaced.
     if (notCopied.includes(rel)) leftOut.push(rel);
     else if (!(await unchangedFromPre(rel))) files.add(rel);
@@ -307,7 +300,7 @@ export async function collectWorktreeChanges(
   });
   const parts = [diff.trim()];
   let shown = diff.length;
-  for (const rel of listed(await git(worktree, ["ls-files", "--others", "--exclude-standard"]))) {
+  for (const rel of namesIn(await git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]))) {
     if (await unchangedFromPre(rel)) continue;
     if (rel.startsWith(".") || rel.endsWith(".log") || notCopied.includes(rel)) {
       leftOut.push(rel);
@@ -643,7 +636,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
     let worktree = "";
     try {
       if (created[index]) await removeDetachedWorktree(repoRoot, created[index]!);
-      worktree = await createDetachedWorktree(repoRoot, index, dirtyFiles);
+      worktree = await createDetachedWorktree(repoRoot, index, dirtyFiles, baseSha);
       created[index] = worktree;
       await exploring?.seed(worktree);
       const run = await options.runCandidate({ index, approach, worktree, signal: options.signal });
@@ -809,28 +802,32 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
 
     let applied = false;
     const autoAllowed = options.autoApplyAllowed !== false;
+    // Those kept before a candidate ran again do not have what it made then.
+    const keepPatches = async () => {
+      if (!preserved || retriedCandidates.length) preserved = (await preserveCompletedCandidates(settled)) ?? preserved;
+    };
     if (winnerIndex !== null && options.applyWinner !== false && !inconclusive) {
       const stopped = options.signal?.aborted;
       if (autoAllowed && !stopped) {
         const winner = settled[winnerIndex];
         try {
-          applied = await applyWorktreeChanges(repoRoot, winner.worktree, winner.changedFiles);
+          const start = { commit: baseSha, uncommitted: dirtyFiles };
+          applied = await applyWorktreeChanges(repoRoot, winner.worktree, winner.changedFiles, start);
         } catch (error) {
           // The worktree is removed, so the patch is what stays of the winner, unless that disk is full too.
           needsDecision = true;
-          preserved ??= await preserveCompletedCandidates(settled).catch(() => undefined);
-          rationale += ` ${(error as Error).message}`;
+          await keepPatches().catch(() => {});
+          const patch = preserved?.patches.find((kept) => kept.candidateIndex === winnerIndex)?.patchPath;
+          rationale += ` ${(error as Error).message}${patch ? ` Its patch is kept: ${patch}` : ""}`;
         }
       } else {
         needsDecision = true;
-        preserved ??= await preserveCompletedCandidates(settled);
+        await keepPatches();
         rationale += stopped
           ? " The tournament was stopped, so nothing was applied. The patches are preserved."
           : " Auto is off: preserved winning patch; ask the operator before applying.";
       }
-    } else if (inconclusive && !preserved) {
-      preserved = await preserveCompletedCandidates(settled);
-    }
+    } else if (inconclusive) await keepPatches();
     return {
       candidates: settled,
       winnerIndex,

@@ -1,0 +1,352 @@
+/**
+ * The person goes on working while a tournament runs. Its winner is written only where their folder still holds what the
+ * candidates started from, all of it or nothing, and "applied" means that the files are there. No model runs. Each test
+ * names the change that breaks it.
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
+import { applyWorktreeChanges } from "../src/executors/tournament-apply.ts";
+import { runWorktreeTournament, type TournamentOutcome } from "../src/executors/worktree-tournament.ts";
+import { cleanupTempDirs, tempDir } from "./tmp.ts";
+
+after(cleanupTempDirs);
+
+const windows = process.platform === "win32";
+const gitIn = (repo: string, ...args: string[]) =>
+  execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+const commitIn = (repo: string, message = "work") => {
+  gitIn(repo, "add", "-A");
+  gitIn(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", message);
+};
+type Files = Record<string, string | undefined>;
+/** Writes files, or deletes those without a text. */
+async function put(folder: string, files: Files) {
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(dirname(join(folder, name)), { recursive: true });
+    await (text === undefined ? rm(join(folder, name)) : writeFile(join(folder, name), text));
+  }
+}
+/** Everything in a folder except Git's own files: names, and the text of each file. */
+async function all(folder: string, below = ""): Promise<Files> {
+  const found: Files = {};
+  for (const entry of await readdir(join(folder, below), { withFileTypes: true })) {
+    const name = below + entry.name;
+    if (name === ".git") continue;
+    if (entry.isDirectory()) Object.assign(found, { [`${name}/`]: "" }, await all(folder, `${name}/`));
+    else found[name] = await readFile(join(folder, name), "utf8");
+  }
+  return found;
+}
+async function makeRepo(files: Files) {
+  const repo = await tempDir("conflict-tournament-");
+  gitIn(repo, "init", "-q");
+  gitIn(repo, "config", "core.autocrlf", "false");
+  await put(repo, files);
+  commitIn(repo);
+  return repo;
+}
+/** A tournament whose two candidates make the same change. `meanwhile` runs while the judge compares them. */
+const tournament = (repo: string, change: Files | ((worktree: string) => unknown), meanwhile: () => unknown) =>
+  runWorktreeTournament({
+    repoRoot: repo,
+    task: "x",
+    approaches: ["a", "b"],
+    runCandidate: async ({ worktree }) => {
+      await (typeof change === "function" ? change(worktree) : put(worktree, change));
+      return { ok: true, summary: "" };
+    },
+    judgeWinner: async () => {
+      await meanwhile();
+      return { winnerIndex: 0, rationale: "The first is better." };
+    },
+  });
+/** The winner was not applied, the result names `files`, and the patch is where the result says. */
+async function refused(outcome: TournamentOutcome, files: string, patch: RegExp) {
+  assert.deepEqual([outcome.winnerIndex, outcome.applied, outcome.needsDecision], [0, false, true], outcome.rationale);
+  const kept = outcome.preservedPatches!.find((item) => item.candidateIndex === 0)!.patchPath;
+  assert.equal(
+    outcome.rationale,
+    "The first is better. The winner could not be written into your folder, and nothing there was changed (these files " +
+      `there are not what the candidates started from: ${files}). Its patch is kept: ${kept}`,
+  );
+  assert.match(await readFile(kept, "utf8"), patch);
+  await rm(outcome.preservedPatchesDir!, { recursive: true });
+}
+
+test("a file that the person changed, deleted or made while the tournament ran stays as they left it", async () => {
+  // Breaks when: the winner is written without a look at what is there now. The newer text of the person was lost, with
+  // "applied: true". `uncommitted` is a file that the person had changed before the start, too.
+  const start = { "page.txt": "plain\n", "uncommitted.txt": "committed\n" };
+  const cases: Array<[what: string, winner: Files, meanwhile: Files, conflict: string]> = [
+    ["changed", { "page.txt": "winner\n" }, { "page.txt": "mine\n" }, "page.txt"],
+    ["changed again", { "uncommitted.txt": "winner\n" }, { "uncommitted.txt": "mine again\n" }, "uncommitted.txt"],
+    // The commit has this text, but the candidates did not start with it.
+    ["changed back", { "uncommitted.txt": "winner\n" }, { "uncommitted.txt": "committed\n" }, "uncommitted.txt"],
+    ["deleted", { "page.txt": "winner\n" }, { "page.txt": undefined }, "page.txt"],
+    ["deleted, not committed", { "note.txt": "winner\n" }, { "note.txt": undefined }, "note.txt"],
+    ["made", { "new.txt": "winner\n" }, { "new.txt": "mine\n" }, "new.txt"],
+    ["changed where the winner deletes", { "page.txt": undefined }, { "page.txt": "mine\n" }, "page.txt"],
+  ];
+  for (const [what, winner, meanwhile, conflict] of cases) {
+    const repo = await makeRepo(start);
+    await put(repo, { "uncommitted.txt": "mine\n", "note.txt": "my note\n" });
+    let mine: Files = {};
+    const outcome = await tournament(repo, winner, async () => {
+      await put(repo, meanwhile);
+      mine = await all(repo);
+    });
+    assert.deepEqual(await all(repo), mine, what);
+    await refused(
+      outcome,
+      conflict,
+      winner["page.txt"] === undefined && what.includes("where") ? /^-plain$/m : /winner/,
+    );
+  }
+});
+
+test("one file in conflict keeps every file of the winner out, and the result names all that are", async () => {
+  // Breaks when: the files are looked at one by one while they are written. Those before the first conflict would then be
+  // the winner's and the rest the person's, and a folder made for a new file would stay.
+  const repo = await makeRepo({ "a.txt": "plain\n", "b.txt": "plain\n", "c.txt": "plain\n", "z.txt": "plain\n" });
+  await put(repo, { "own.txt": "mine\n" });
+  const winner = {
+    "a.txt": "winner\n",
+    "a/deep/new.txt": "winner\n",
+    "b.txt": "winner\n",
+    "c.txt": undefined,
+    "made.txt": "winner\n",
+    "own.txt": "winner\n",
+    "z.txt": "winner\n",
+  };
+  let mine: Files = {};
+  const outcome = await tournament(repo, winner, async () => {
+    await put(repo, { "b.txt": "mine\n", "c.txt": "mine\n", "made.txt": "mine\n" });
+    mine = await all(repo);
+  });
+  assert.deepEqual(await all(repo), mine);
+  await refused(outcome, "b.txt, c.txt, made.txt", /^\+winner$/m);
+});
+
+test("work of the person that does not touch the winner's files does not stop the winner", async () => {
+  // Breaks when: any change in the folder counts as a conflict, a commit of the same contents does, or a file where the
+  // person did just what the winner does.
+  const repo = await makeRepo({
+    "page.txt": "plain\n",
+    "other.txt": "plain\n",
+    "old.txt": "plain\n",
+    "same.txt": "a\n",
+  });
+  await put(repo, { "own.txt": "mine\n", "old.txt": undefined });
+  const winner = { "page.txt": "winner\n", "own.txt": "winner\n", "old.txt": undefined, "same.txt": "b\n" };
+  const outcome = await tournament(repo, winner, async () => {
+    commitIn(repo, "the person commits");
+    await utimes(join(repo, "page.txt"), new Date(), new Date());
+    await put(repo, { "other.txt": "mine\n", "new of mine.txt": "mine\n", "same.txt": "b\n" });
+  });
+  assert.equal(outcome.applied, true, outcome.rationale);
+  assert.equal(outcome.preservedPatchesDir, undefined);
+  assert.deepEqual(await all(repo), {
+    "new of mine.txt": "mine\n",
+    "other.txt": "mine\n",
+    "own.txt": "winner\n",
+    "page.txt": "winner\n",
+    "same.txt": "b\n",
+  });
+});
+
+test("a file of the person that Git does not show as changed is not replaced either", async () => {
+  // Breaks when: git status decides what is the person's. It is silent about ignored files and about files that it was
+  // told not to look at, and so the candidates did not get them.
+  const repo = await makeRepo({ ".gitignore": "local.txt\n", "settings.txt": "plain\n" });
+  gitIn(repo, "config", "core.ignoreStat", "true");
+  gitIn(repo, "update-index", "--assume-unchanged", "settings.txt");
+  await put(repo, { "local.txt": "mine\n", "settings.txt": "mine\n" });
+  const winner = async (worktree: string) => {
+    await put(worktree, { "local.txt": "winner\n", "settings.txt": "winner\n" });
+    gitIn(worktree, "update-index", "--no-assume-unchanged", "settings.txt");
+    gitIn(worktree, "add", "-f", "local.txt", "settings.txt");
+  };
+  const outcome = await tournament(repo, winner, () => {});
+  assert.equal(await readFile(join(repo, "local.txt"), "utf8"), "mine\n");
+  assert.equal(await readFile(join(repo, "settings.txt"), "utf8"), "mine\n");
+  await refused(outcome, "local.txt, settings.txt", /^\+winner$/m);
+});
+
+test("other line ends than a fresh checkout has are no change", async () => {
+  // Breaks when: the file on disk is compared with a new checkout or with the commit byte by byte. Where Git converts
+  // line ends, as it usually does on Windows, an editor's file with other ones is not changed for Git.
+  const repo = await makeRepo({ "lf.txt": "one\ntwo\n", "crlf.txt": "one\r\ntwo\r\n" });
+  gitIn(repo, "config", "core.autocrlf", "true");
+  gitIn(repo, "config", "diff.autoRefreshIndex", "false");
+  const winner = { "lf.txt": "winner\n", "crlf.txt": "winner\r\n" };
+  const outcome = await tournament(repo, winner, () => {});
+  assert.equal(outcome.applied, true, outcome.rationale);
+  assert.deepEqual(await all(repo), winner);
+});
+
+test("a change in the moment before the first file is replaced is seen too", async () => {
+  // Breaks when: the files are not looked at again after they were compared and copied.
+  const repo = await makeRepo({ "a.txt": "plain\n", "b.txt": "plain\n" });
+  await put(repo, { "a.txt": "mine\n", "b.txt": "mine\n" });
+  const worktree = await tempDir("conflict-tournament-winner-");
+  await put(worktree, { "a.txt": "winner\n", "b.txt": "winner\n", "new/c.txt": "winner\n" });
+  const uncommitted = new Map(["a.txt", "b.txt"].map((name) => [name, Buffer.from("mine\n")]));
+  const commit = gitIn(repo, "rev-parse", "HEAD").trim();
+  const files = ["a.txt", "b.txt", "new/c.txt"];
+  const get = uncommitted.get.bind(uncommitted);
+  uncommitted.get = (name) => {
+    // "a.txt" has been compared by now.
+    if (name === "b.txt") writeFileSync(join(repo, "a.txt"), "MINE\n");
+    return get(name);
+  };
+  await assert.rejects(applyWorktreeChanges(repo, worktree, files, { commit, uncommitted }), {
+    message:
+      "The winner could not be written into your folder, and nothing there was changed " +
+      "(these files there are not what the candidates started from: a.txt).",
+  });
+  assert.deepEqual(await all(repo), { "a.txt": "MINE\n", "b.txt": "mine\n" });
+});
+
+test("a candidate that runs again starts from the same commit, and its patch is among those kept", async () => {
+  // Breaks when: it starts from the newest commit, so that what the person committed since counts as its work. Or when
+  // only the patches from before it ran again are kept.
+  const repo = await makeRepo({ "page.txt": "plain\n", "other.txt": "plain\n" });
+  let runs = 0;
+  const outcome = await runWorktreeTournament({
+    repoRoot: repo,
+    task: "x",
+    approaches: ["a"],
+    runCandidate: async ({ worktree }) => {
+      if (runs++ === 0) {
+        await put(repo, { "other.txt": "the person commits\n" });
+        commitIn(repo);
+        return { ok: false, summary: "", error: "timed out" };
+      }
+      await put(worktree, { "page.txt": "winner\n" });
+      await put(repo, { "page.txt": "mine\n" });
+      return { ok: true, summary: "" };
+    },
+  });
+  assert.deepEqual(outcome.candidates[0]!.changedFiles, ["page.txt"]);
+  assert.equal(outcome.applied, false);
+  assert.deepEqual(await all(repo), { "other.txt": "the person commits\n", "page.txt": "mine\n" });
+  assert.match(await readFile(outcome.preservedPatches![0]!.patchPath, "utf8"), /^\+winner$/m);
+  await rm(outcome.preservedPatchesDir!, { recursive: true });
+});
+
+test("files with unusual names reach the candidates and come back as the winner has them", async () => {
+  // Breaks when: git's list is split at line ends, or names come in quotes. No file has such a name, so the winner's was
+  // taken for deleted: "applied: true", and the person's file had its old text.
+  const names = windows
+    ? [" first.txt", "ключ ß.txt", "it's {one}.txt"]
+    : ["tab\there.txt", 'say "hi".txt', "two\nlines.txt", "back\\slash.txt", " first.txt", "last ", "ключ ß.txt"];
+  const files = (text: string, prefix = "") => Object.fromEntries(names.map((name) => [prefix + name, text]));
+  const repo = await makeRepo({
+    ...files("original\n"),
+    ...files("original\n", "changed/"),
+    ...files("go\n", "gone/"),
+  });
+  await put(repo, { ...files("mine\n", "changed/"), ...files("mine\n", "untracked/") });
+  const winner = {
+    ...files("winner\n"),
+    ...files("winner\n", "changed/"),
+    ...files("winner\n", "untracked/"),
+    ...files("winner\n", "new/"),
+  };
+  const change = async (worktree: string) => {
+    for (const name of names)
+      for (const folder of ["changed", "untracked"])
+        assert.equal(await readFile(join(worktree, folder, name), "utf8"), "mine\n", `${folder}/${name}`);
+    await put(worktree, { ...winner, ...Object.fromEntries(names.map((name) => [`gone/${name}`, undefined])) });
+  };
+  const outcome = await tournament(repo, change, () => {});
+  assert.equal(outcome.applied, true, outcome.candidates[0]!.error ?? outcome.rationale);
+  const now = Object.entries(await all(repo)).filter(([name]) => !name.endsWith("/"));
+  assert.deepEqual(Object.fromEntries(now), winner);
+  // And they are protected like any other.
+  commitIn(repo);
+  const again = await tournament(repo, files("winner 2\n"), () => put(repo, files("mine\n")));
+  assert.equal(again.applied, false);
+  for (const name of names) {
+    assert.equal(await readFile(join(repo, name), "utf8"), "mine\n");
+    assert.ok(again.rationale.includes(name), name);
+  }
+  await rm(again.preservedPatchesDir!, { recursive: true });
+});
+
+test("nothing is called applied that is not there afterwards", { skip: windows }, async () => {
+  // Breaks when: what cannot be taken over is passed over in silence: a repository inside the winner's, a name that is
+  // not UTF-8. Or when a link of the winner is copied as one into its worktree, which is deleted a moment later.
+  const repo = await makeRepo({ "page.txt": "plain\n", "target.txt": "plain\n" });
+  const latin = Buffer.concat([Buffer.from(`${repo}/caf`), Buffer.from([0xe9]), Buffer.from(".txt")]);
+  await writeFile(latin, "plain\n");
+  commitIn(repo);
+  const before = gitIn(repo, "status", "--porcelain");
+  for (const [change, reason] of [
+    [
+      async (worktree: string) => {
+        const name = Buffer.concat([Buffer.from(`${worktree}/caf`), Buffer.from([0xe9]), Buffer.from(".txt")]);
+        await writeFile(name, "winner\n");
+        await put(worktree, { "page.txt": "winner\n" });
+      },
+      /nothing there was changed \(the name of caf\ufffd\.txt is not UTF-8\)\. Its patch is kept: /,
+    ],
+    [
+      async (worktree: string) => {
+        await put(worktree, { "inner/a.txt": "winner\n", "page.txt": "winner\n" });
+        gitIn(join(worktree, "inner"), "init", "-q");
+        commitIn(join(worktree, "inner"));
+      },
+      /nothing there was changed \(the winner has a folder in place of a file: inner\/\)\. Its patch is kept: /,
+    ],
+  ] as const) {
+    const outcome = await tournament(repo, change, () => {});
+    assert.equal(outcome.applied, false);
+    assert.match(outcome.rationale, reason);
+    assert.equal(gitIn(repo, "status", "--porcelain"), before);
+    await rm(outcome.preservedPatchesDir!, { recursive: true });
+  }
+  const linked = await tournament(
+    repo,
+    async (worktree) => {
+      await rm(join(worktree, "page.txt"));
+      await symlink("target.txt", join(worktree, "page.txt"));
+      await symlink("nowhere", join(worktree, "open.txt"));
+    },
+    () => {},
+  );
+  assert.equal(linked.applied, true, linked.rationale);
+  assert.equal(await readFile(join(repo, "page.txt"), "utf8"), "plain\n");
+  assert.equal(gitIn(repo, "diff", "--stat", "--", "page.txt").includes("page.txt"), true);
+  assert.equal(
+    execFileSync("readlink", [join(repo, "page.txt"), join(repo, "open.txt")]).toString(),
+    "target.txt\nnowhere\n",
+  );
+});
+
+test("a renamed file is refused when the person changed it under its old name, also if only the case differs", async () => {
+  // Breaks when: on Windows the old name is passed over as the same file, without a look at it. The rename then replaces
+  // the person's newer text.
+  for (const name of ["start.txt", "Page.txt"]) {
+    const repo = await makeRepo({ "page.txt": "one\ntwo\nthree\n" });
+    const outcome = await tournament(
+      repo,
+      (worktree) => gitIn(worktree, "mv", "page.txt", name),
+      () => put(repo, { "page.txt": "mine\n" }),
+    );
+    assert.deepEqual(await all(repo), { "page.txt": "mine\n" });
+    await refused(outcome, "page.txt", /^rename to (?:start|Page)\.txt$/m);
+  }
+  // A new file of the person whose name differs from the winner's only in the case is theirs on Windows too.
+  const repo = await makeRepo({ "page.txt": "plain\n" });
+  const outcome = await tournament(repo, { "Notes.txt": "winner\n" }, () => put(repo, { "notes.txt": "mine\n" }));
+  assert.equal(await readFile(join(repo, "notes.txt"), "utf8"), "mine\n");
+  const same = existsSync(join(repo, "NOTES.TXT"));
+  assert.equal(outcome.applied, !same, outcome.rationale);
+  if (same) await refused(outcome, "Notes.txt", /winner/);
+  else assert.equal(await readFile(join(repo, "Notes.txt"), "utf8"), "winner\n");
+});

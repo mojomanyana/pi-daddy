@@ -188,38 +188,42 @@ test(
     // Breaks when: any failed copy passes for a file the candidate deleted. On a full disk the person's file, with its
     // uncommitted work, was deleted, and the result said "applied". Or when the files before it are written already.
     // On Windows also when a file that some program has open, or that is read-only, stops the winner.
-    const [project, worktree] = [await tempDir("safe-tournament-own-"), await tempDir("safe-tournament-winner-")];
     const files = ["a.txt", "b.txt", "gone.txt"];
-    for (const name of files) await writeFile(join(project, name), "mine\n");
+    const project = await makeRepo(Object.fromEntries(files.map((name) => [name, "mine\n"])));
+    const worktree = await tempDir("safe-tournament-winner-");
+    const start = { commit: "HEAD", uncommitted: new Map<string, Buffer>() };
+    const names = async () => (await readdir(project)).filter((name) => name !== ".git").sort();
     for (const name of ["a.txt", "b.txt"]) await writeFile(join(worktree, name), "winner\n");
     const unlock = await lock(join(worktree, "b.txt"));
     try {
       await assert.rejects(
-        applyWorktreeChanges(project, worktree, files),
+        applyWorktreeChanges(project, worktree, files, start),
         /^Error: The winner could not be written into your folder, and nothing there was changed \(E\w+: /,
       );
     } finally {
       await unlock();
     }
-    assert.deepEqual((await readdir(project)).sort(), files);
+    assert.deepEqual(await names(), files);
     for (const name of files) assert.equal(await readFile(join(project, name), "utf8"), "mine\n", name);
     const reader = openSync(join(project, "a.txt"), "r");
     await chmod(join(project, "b.txt"), 0o444);
     try {
-      assert.equal(await applyWorktreeChanges(project, worktree, files), true);
+      assert.equal(await applyWorktreeChanges(project, worktree, files, start), true);
     } finally {
       closeSync(reader);
     }
-    assert.deepEqual((await readdir(project)).sort(), ["a.txt", "b.txt"], "what the winner deleted is deleted");
+    assert.deepEqual(await names(), ["a.txt", "b.txt"], "what the winner deleted is deleted");
     for (const name of ["a.txt", "b.txt"]) assert.equal(await readFile(join(project, name), "utf8"), "winner\n");
 
+    // The person has a folder where the winner has a file.
+    gitIn(project, "checkout", "-q", "--", ".");
     await rm(join(project, "b.txt"));
     await mkdir(join(project, "b.txt/kept"), { recursive: true });
     await assert.rejects(
-      applyWorktreeChanges(project, worktree, files),
-      /^Error: The winner could not be written into your folder, and only these files there were changed: a\.txt \(/,
+      applyWorktreeChanges(project, worktree, files, start),
+      /^Error: The winner could not be written into your folder, and nothing there was changed \(these .*: b\.txt\)\.$/,
     );
-    assert.deepEqual((await readdir(project)).sort(), ["a.txt", "b.txt"], "no copy is left behind");
+    assert.deepEqual(await names(), files, "no copy is left behind");
   },
 );
 
