@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import fsp, { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
@@ -394,6 +394,155 @@ test("on a disk without hard links the winner is written too, and replaces nothi
   const again = await readyToApply(["a.txt"]);
   assert.equal(await again.apply(), undefined);
   assert.deepEqual(await all(again.repo), { "a.txt": "winner\n" });
+});
+
+/** Replaces functions of `node:fs/promises` until the test ends, or until the function that comes back is called. */
+function instead(t: TestContext, functions: Partial<typeof fsp>) {
+  const real = Object.fromEntries(Object.keys(functions).map((name) => [name, fsp[name as keyof typeof fsp]]));
+  Object.assign(fsp, functions);
+  syncBuiltinESMExports();
+  const stop = () => {
+    Object.assign(fsp, real);
+    syncBuiltinESMExports();
+  };
+  t.after(stop);
+  return stop;
+}
+
+test("a repository inside the person's that the winner deletes stays, with what only it knows", async () => {
+  // Breaks when: a folder is moved aside like a file. It could not be deleted afterwards and lay there under a hidden
+  // name, and the result said "applied".
+  const repo = await makeRepo({ "a.txt": "mine\n" });
+  const sub = join(repo, "sub");
+  await put(sub, { "code.txt": "code\n", ".gitignore": "notes.txt\n" });
+  gitIn(sub, "init", "-q");
+  commitIn(sub);
+  commitIn(repo);
+  await put(sub, { "notes.txt": "only here\n" });
+  const change = async (worktree: string) => {
+    await put(worktree, { "a.txt": "winner\n" });
+    await rm(join(worktree, "sub"), { recursive: true });
+  };
+  const outcome = await tournament(repo, change, () => {});
+  assert.equal(outcome.applied, false);
+  assert.match(outcome.rationale, /nothing there was changed \(there is a folder in the place of sub\)/);
+  assert.equal(readFileSync(join(sub, "notes.txt"), "utf8"), "only here\n");
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "mine\n");
+  await rm(outcome.preservedPatchesDir!, { recursive: true });
+});
+
+test("a file that cannot be looked at after it was moved aside goes back to its place", async (t) => {
+  // Breaks when: it is looked at before it is moved back. In WSL, on a Windows disk, a file that a program has open is
+  // not found under its new name until that program closes it.
+  const { repo, apply } = await readyToApply(["a.txt", "b.txt"]);
+  const real = fsp.lstat;
+  const stop = instead(t, {
+    lstat: (async (path: string, options: object) => {
+      if (String(path).includes("-before-")) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return real(path, options);
+    }) as unknown as typeof fsp.lstat,
+  });
+  const message = await apply();
+  stop();
+  assert.match(message!, /nothing there was changed \(a\.txt was changed at this moment\)/);
+  assert.deepEqual(await all(repo), { "a.txt": "mine\n", "b.txt": "mine\n" });
+});
+
+test("a file saved into the place of a link is kept", { skip: windows }, async (t) => {
+  // Breaks when: links are renamed into their place, which replaces what has just come there.
+  const { repo, worktree, apply } = await readyToApply(["a.txt"]);
+  await symlink("old", join(repo, "l"));
+  commitIn(repo);
+  await symlink("new", join(worktree, "l"));
+  const start = { commit: gitIn(repo, "rev-parse", "HEAD").trim(), uncommitted: new Map<string, Buffer>() };
+  const stop = watchMoves(t, {
+    before: (to, from) => {
+      if (to === join(repo, "l") && from.includes("-winner-")) writeFileSync(to, "edit\n");
+    },
+  });
+  await assert.rejects(applyWorktreeChanges(repo, worktree, ["l"], start), /not as they were: l \(another version/);
+  stop();
+  assert.equal(readFileSync(join(repo, "l"), "utf8"), "edit\n");
+  assert.equal(await apply(), undefined);
+});
+
+test("a change that neither the size nor the time of a file tells is not lost", async (t) => {
+  // Breaks when: only these are compared. A program that writes through mapped memory changes none of them at once.
+  const { repo, apply } = await readyToApply(["a.txt", "b.txt"]);
+  const path = join(repo, "a.txt");
+  utimesSync(path, 1000, 1000);
+  const stop = watchMoves(t, {
+    after: (to, from) => {
+      if (from !== path) return;
+      writeFileSync(to, "mind\n");
+      utimesSync(to, 1000, 1000);
+    },
+  });
+  const message = await apply();
+  stop();
+  assert.match(message!, /nothing there was changed \(a\.txt was changed at this moment\)/);
+  assert.deepEqual(await all(repo), { "a.txt": "mind\n", "b.txt": "mine\n" });
+});
+
+test("a move that was done and is reported as failed is no failure", async (t) => {
+  // Breaks when: the error is believed without a look. Network disks do this, and the person's file lay beside its place
+  // while the message said that nothing was changed.
+  for (const which of ["-before-", "-winner-"]) {
+    const { repo, apply } = await readyToApply(["a.txt", "b.txt"]);
+    let once = true;
+    const stop = watchMoves(t, {
+      after: (to, from) => {
+        if (!once || !`${to} ${from}`.includes(which)) return;
+        once = false;
+        throw failed("EIO");
+      },
+    });
+    assert.equal(await apply(), undefined, which);
+    stop();
+    assert.equal(once, false);
+    assert.deepEqual(await all(repo), { "a.txt": "winner\n", "b.txt": "winner\n" });
+  }
+});
+
+test("a file whose name changes only in the case gets its old name back, and a folder can change so too", async (t) => {
+  const { repo, worktree } = await readyToApply(["page.txt", "z.txt"]);
+  await rm(join(worktree, "page.txt"));
+  await put(worktree, { "Page.txt": "winner\n" });
+  const start = { commit: gitIn(repo, "rev-parse", "HEAD").trim(), uncommitted: new Map<string, Buffer>() };
+  let fails = true;
+  const real = fsp.rm;
+  const stop = watchMoves(t, {
+    before: (to, from) => {
+      if (to === join(repo, "z.txt") && from.includes("-winner-")) throw failed("EIO");
+    },
+  });
+  // Another program has the winner's copy open for a moment: it does not stay there either.
+  const free = instead(t, {
+    rm: async (path, options) => {
+      if (fails && String(path).includes(".pi-daddy-winner-") && dirname(String(path)) === repo) {
+        fails = false;
+        throw failed("EBUSY");
+      }
+      return real(path, options);
+    },
+  });
+  const names = ["Page.txt", "page.txt", "z.txt"];
+  await assert.rejects(applyWorktreeChanges(repo, worktree, names, start), /nothing there was changed \(EIO/);
+  free();
+  stop();
+  assert.deepEqual(await all(repo), { "page.txt": "mine\n", "z.txt": "mine\n" });
+  const folders = await makeRepo({ "src/x.txt": "one\ntwo\nthree\n" });
+  const outcome = await tournament(
+    folders,
+    async (tree) => {
+      gitIn(tree, "mv", "src", "between");
+      gitIn(tree, "mv", "between", "Src");
+      await put(tree, { "Src/x.txt": "one\ntwo\nwinner\n" });
+    },
+    () => {},
+  );
+  assert.equal(outcome.applied, true, outcome.rationale);
+  assert.equal(readFileSync(join(folders, "Src", "x.txt"), "utf8"), "one\ntwo\nwinner\n");
 });
 
 test("a candidate that runs again starts from the same commit, and its patch is among those kept", async () => {

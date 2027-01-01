@@ -11,9 +11,9 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { type BigIntStats, createReadStream } from "node:fs";
-import { cp, link, lstat, mkdir, mkdtemp, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
+import { cp, link, lstat, mkdir, mkdtemp, readdir, readlink, realpath, rename, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
 import { privateFolder } from "../kernel/private-session.ts";
 
@@ -85,6 +85,13 @@ async function isTaken(root: string, rel: string, files: readonly string[]): Pro
   return twin === undefined || (await look(join(root, twin)))?.ino !== found.ino;
 }
 
+/** Is a file of the winner called exactly so, its folders too? */
+async function isCalled(worktree: string, rel: string): Promise<boolean> {
+  const folder = dirname(resolve(worktree, rel));
+  if (relative(await realpath(worktree), await realpath(folder)) !== relative(resolve(worktree), folder)) return false;
+  return (await readdir(folder)).includes(basename(rel));
+}
+
 /** The files that are in the person's folder neither as the candidates started with them nor as the winner has them. */
 async function conflictsIn(root: string, worktree: string, files: readonly string[], start: StartingState) {
   const sinceCommit = await changedSinceCommit(root, start.commit, files);
@@ -124,17 +131,20 @@ async function patiently(what: () => Promise<unknown>): Promise<void> {
 /** Moves a file to a place that has to be empty. Renaming alone would replace what somebody has just put there. */
 async function moveToEmpty(from: string, to: string): Promise<void> {
   const taken = () => new Error(`something is in the place of ${to} now`);
-  if ((await lstat(from)).isFile()) {
-    try {
-      await link(from, to);
-      return await patiently(() => rm(from, { force: true })).catch(() => {});
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw taken();
-      // Not every disk has hard links.
-    }
+  const info = await look(from);
+  // macOS makes a link to what a symbolic link names.
+  if (info?.isFile() || (info?.isSymbolicLink() && process.platform !== "darwin")) {
+    const done = await link(from, to).then(
+      () => true,
+      // A network disk can have made it and still report an error. Not every disk has hard links.
+      async () => (await look(to))?.ino === info.ino,
+    );
+    if (done) return await patiently(() => rm(from, { force: true })).catch(() => {});
   }
-  if (await look(to)) throw taken();
-  await patiently(() => rename(from, to));
+  await patiently(async () => {
+    if (await look(to)) throw taken();
+    await rename(from, to);
+  });
 }
 
 /** One file of the winner on its way into the person's folder. */
@@ -146,6 +156,11 @@ interface Change {
   readonly copy?: string;
   /** What the person had there when everything was compared. */
   readonly before: string | undefined;
+  /** The bytes of that, and of the winner's file. The time of a file does not tell every change. */
+  readonly had?: string;
+  has?: string;
+  /** Where the person's file goes back to, when its name differs from the winner's only in the case. */
+  back?: string;
   /** Where the person's file lies meanwhile. */
   own?: string;
   /** The winner's file as it was put in place. */
@@ -155,11 +170,15 @@ interface Change {
 }
 
 /** Moves what is in the place of a change aside, but only the expected file: any other goes back, and it throws. */
-async function takeAside(change: Change, expected: string, to: string): Promise<void> {
+async function takeAside(change: Change, expected: string, bytes: string | undefined, to: string): Promise<void> {
   const { rel, dst } = change;
   if ((await stateAt(dst)) !== expected) throw notExpected(rel);
-  await patiently(() => rename(dst, to));
-  if ((await stateAt(to).catch(() => undefined)) === expected) return;
+  const isAside = async () => (await stateAt(to)) === expected && (await contentsOf(to)) === bytes;
+  // A network disk can have moved it and still report an error.
+  await patiently(() => rename(dst, to)).catch(async (error) => {
+    if ((await stateAt(to).catch(() => undefined)) !== expected) throw error;
+  });
+  if (await isAside().catch(() => false)) return;
   await moveToEmpty(to, dst).catch(() => {
     change.stray = to;
   });
@@ -170,7 +189,7 @@ async function replaceOne(change: Change): Promise<void> {
   const { rel, dst, copy, before } = change;
   if (before !== undefined) {
     const own = beside(dst, "before");
-    await takeAside(change, before, own);
+    await takeAside(change, before, change.had, own);
     change.own = own;
   } else if (await look(dst)) throw notExpected(rel);
   if (!copy) return;
@@ -186,10 +205,10 @@ async function undo(change: Change): Promise<string[]> {
   try {
     if (placed !== undefined) {
       const winners = beside(dst, "winner");
-      await takeAside(change, placed, winners);
+      await takeAside(change, placed, change.has, winners);
       await patiently(() => rm(winners, { force: true })).catch(() => {});
     }
-    if (own !== undefined) await moveToEmpty(own, dst);
+    if (own !== undefined) await moveToEmpty(own, change.back ?? dst);
   } catch {
     back = false;
   }
@@ -213,6 +232,7 @@ export async function applyWorktreeChanges(
   const twins = new Set(
     changedFiles.map((rel) => rel.toLowerCase()).filter((name) => seen.size === seen.add(name).size),
   );
+  const skipped: string[] = [];
   const states = () => Promise.all(changedFiles.map((rel) => stateAt(join(root, rel))));
   try {
     const checked = await states();
@@ -223,11 +243,17 @@ export async function applyWorktreeChanges(
       const before = checked[index];
       const info = await look(src);
       // After `git mv page.txt Page.txt` Windows finds the new file under its old name too.
-      if (info && twins.has(rel.toLowerCase()) && !(await readdir(dirname(src))).includes(basename(rel))) continue;
+      if (info && twins.has(rel.toLowerCase()) && !(await isCalled(worktree, rel))) {
+        skipped.push(dst);
+        continue;
+      }
+      // A repository inside this one can hold work that no git command here shows.
+      if ((await look(dst))?.isDirectory()) throw new Error(`there is a folder in the place of ${rel}`);
+      const had = await contentsOf(dst);
       // Only a file that is not there any more was deleted by the candidate. One whose name is not UTF-8 is not found.
       if (!info && rel.includes("\ufffd")) throw new Error(`the name of ${rel} is not UTF-8`);
       if (!info) {
-        planned.push({ rel, src, dst, before });
+        planned.push({ rel, src, dst, before, had });
         continue;
       }
       if (!info.isFile() && !info.isSymbolicLink())
@@ -237,22 +263,26 @@ export async function applyWorktreeChanges(
       made.unshift(...missing);
       await mkdir(dirname(dst), { recursive: true });
       const copy = beside(dst, "winner");
-      planned.push({ rel, src, dst, copy, before });
+      const change: Change = { rel, src, dst, copy, before, had };
+      planned.push(change);
       await cp(src, copy, { verbatimSymlinks: true });
+      change.has = await contentsOf(copy);
     }
+    for (const change of planned) change.back = skipped.find((old) => old.toLowerCase() === change.dst.toLowerCase());
     // Copying can take long. Looked at once more, before the first file is replaced, so that all conflicts are named.
     const now = await states();
     refuseConflicts(changedFiles.filter((_, index) => now[index] !== checked[index]));
     for (const change of planned) await replaceOne(change);
-    for (const { rel, src, dst, copy, own, before } of planned) {
+    for (const { rel, src, dst, copy, own, before, had } of planned) {
       if ((await contentsOf(dst)) !== (copy && (await contentsOf(src)))) throw notExpected(rel);
       // A program that had the person's file open may have gone on writing to it.
-      if (own !== undefined && (await stateAt(own)) !== before) throw notExpected(rel);
+      if (own !== undefined && ((await stateAt(own)) !== before || (await contentsOf(own)) !== had))
+        throw notExpected(rel);
     }
   } catch (error) {
     const left: string[] = [];
     for (const change of planned.toReversed()) left.push(...(await undo(change)));
-    for (const { copy } of planned) if (copy) await rm(copy, { force: true }).catch(() => {});
+    for (const { copy } of planned) if (copy) await patiently(() => rm(copy, { force: true })).catch(() => {});
     // A folder that was made for nothing goes again. One with something in it stays.
     for (const folder of made) await rmdir(folder).catch(() => {});
     const changed = left.length
@@ -260,6 +290,7 @@ export async function applyWorktreeChanges(
       : "nothing there was changed";
     throw new Error(`The winner could not be written into your folder, and ${changed} (${(error as Error).message}).`);
   }
-  for (const { own } of planned) if (own !== undefined) await patiently(() => rm(own, { force: true })).catch(() => {});
+  for (const { own, copy } of planned)
+    for (const path of [own, copy]) if (path) await patiently(() => rm(path, { force: true })).catch(() => {});
   return true;
 }
