@@ -3344,7 +3344,9 @@ that turns a review down is a refusal by default. It only puts the review off wh
 ("until the tests are green", never "until I ..." or "unless ..."), and only mentions it when the user speaks of his own
 time or of the past. Behind such a clause "or review it" refuses too. The worst mistake is a paid review that the user
 ruled out, then a missed one, then a blocked one. `test/review-wish.test.ts` holds the sentences, and a new pattern
-needs one there.
+needs one there. 2027-01-01: headings, code blocks, quoted lines and words in quotes (`SHOWN`) ask for nothing, because a
+heading "Review the document" in a text to correct demanded a review. They still turn one down, and a request that is
+nothing but such text is read whole. "# Done when" is no such heading.
 
 What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
 with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition

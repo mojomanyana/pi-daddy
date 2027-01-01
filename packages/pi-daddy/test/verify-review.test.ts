@@ -541,6 +541,45 @@ test("a request that refuses a review gets none; one that only uses the word may
   f.settled();
 });
 
+// Breaks if the change goes through without the review that these words demand.
+test("the delivery of a request that requires a review is held for one", async (t) => {
+  const f = await hooked(t);
+  features(t, "");
+  await f.start("Fix the typo. I require a code review.");
+  f.say("Size: small. Fixed the typo.");
+  await f.deliver(["app.ts"]);
+  const hold = await f.settle();
+  assert.equal(typeOf(hold), "pi-daddy-final-review");
+  assert.equal(hold.continue, true);
+  assert.equal(finalReviewHold(f.session, f.cwd), "open");
+});
+
+// Breaks if the model may start a review, or Ambitious demands one, although the user wants no second agent for it.
+test("a second agent that the user turned down for the review is neither started nor asked for", async (t) => {
+  const f = await hooked(t);
+  features(t, "");
+  for (const mode of [standardWorkMode(), { mode: "ambitious" as const, emphases: [] }]) {
+    setWorkMode(f.session, mode, "session");
+    await f.start("Fix the typo. Do not use a second agent to review it.");
+    for (const [tool, input] of reviewCalls) assert.equal(f.call(tool, input)?.block, true, `${mode.mode}: ${tool}`);
+    f.say("Size: small. Fixed the typo.");
+    await f.deliver(["app.ts", "lib.ts"]);
+    assert.equal(await f.settle(), undefined, `${mode.mode}: no hold`);
+    f.settled();
+  }
+});
+
+// Breaks if a heading of the document that the request is about counts as the user's own word.
+test("a heading of a document that speaks of a review does not hold the delivery", async (t) => {
+  const f = await hooked(t);
+  features(t, "");
+  await f.start("Fix the typo in guide.md:\n\n# Review the document\n\nOpen teh file and sign it.");
+  f.say("Size: small. Fixed the typo.");
+  await f.deliver(["app.ts", "lib.ts"]);
+  assert.equal(await f.settle(), undefined);
+  assert.equal(finalReviewHold(f.session, f.cwd), undefined);
+});
+
 // Breaks if Ambitious stops turning the verify review on, or if an owner that cannot answer a hold (no reviewer, or
 // `delegate` not among its active tools) is held by its delivery.
 test("Ambitious: the verify review of every change of size; an owner that cannot be asked is not held", async (t) => {

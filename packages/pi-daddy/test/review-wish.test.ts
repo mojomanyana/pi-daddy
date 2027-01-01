@@ -488,6 +488,47 @@ const SENTENCES: Record<ReviewWish, string> = {
     Fix the lock and schedule a review of src/lock.ts at the end.
     Fix the bug. Schedule a review of these changes.
     Please schedule a review of my branch.
+    Fix the typo. I require a code review.
+    I require a review by a second agent.
+    We require an independent review.
+    I also require a code review.
+    Fix the typo. I still need a code review.
+    Fix the typo, we always require a review.
+    I do expect a review.
+    I demand a code review.
+    I must have a code review.
+    I'm asking for a review.
+    We are expecting a code review.
+    I require that it is reviewed.
+    I expect that the change be reviewed.
+    I insist that it is reviewed.
+    Please note that I require a code review.
+    Remember that we need a review.
+    I require it to be reviewed.
+    We expect this to be reviewed.
+    I expect this change reviewed.
+    I expect you to have it reviewed.
+    I require you to get a review.
+    You are required to get a review.
+    This change requires a code review.
+    The fix requires a review before we merge.
+    My change needs a review.
+    It requires an independent review.
+    Ich verlange ein Review.
+    Ich erwarte ein Code-Review.
+    # Review the diff
+    # Fix the typo and review it
+    "Fix the typo" is done. Now review it.
+    ## Task\\nFix the typo.\\n## Review\\nHave it reviewed by a second agent.
+    ## Done when\\n- the tests pass\\n- the change was reviewed by a second agent
+    > the button is broken\\nFix this and have it reviewed.
+    Fix this:\\n\`\`\`\\nTypeError: x\\n\`\`\`\\nThen have it reviewed.
+    Fix the bug. Have it reviewed.\\n-----\\nTypeError: x
+    Fix the heading "Review the document" and have the change reviewed.
+    Change the title: Review the document. Then have it reviewed.
+    Fix the title: it is wrong, then review the change.
+    Review \`src/foo.ts\` and fix what you find
+    Don't change the users' names, review the reviewers' ones
   `,
   // The user does not want one, or does it: no review at all, in any mode.
   refused: `
@@ -965,6 +1006,44 @@ const SENTENCES: Record<ReviewWish, string> = {
     Fix it without a review!!!
     Fix it. No review... thanks.
     Don't start a review if possible.
+    Do not use a second agent to review it
+    Fix the typo. Don't use a second agent to review it.
+    Do not use a second agent for the review.
+    Never use a second agent to review my changes.
+    Don't use a second agent to review it, just fix it.
+    Do not use a second independent agent to review the change.
+    Do not let a second agent review it.
+    Don't let a different agent review this.
+    Don't have a second model review the change.
+    Do not use a fresh agent to review it.
+    Don't spawn a new agent to review the change.
+    Do not launch a separate agent for the review.
+    Don't use any other agent to review it.
+    I don't want a second agent reviewing it.
+    You don't need a second agent to review it.
+    Avoid using a second agent to review it.
+    Do it without a second agent reviewing it.
+    Without letting another agent review it.
+    There is no need for a second agent to review it.
+    No need to use a second agent to review it.
+    No second agent to review it.
+    No second agent for the review.
+    No other agent should review it.
+    No agent needs to review this.
+    Nobody else should review it.
+    Don't send it to a reviewer.
+    Do not submit it for review.
+    Don't send the change to another agent for review.
+    Do not give it to a second agent to review.
+    Don't involve a reviewer.
+    I do not require a review.
+    The change does not require a review.
+    We don't expect a code review.
+    It requires no review.
+    I expect no review.
+    Lass es nicht von einem zweiten Agenten reviewen.
+    ## Review the document\\nFix the typo in this heading, no review needed.
+    # Fix the typo, no review\\n\\nIt says "teh".
   `,
   // The word names something of the product, a file or an earlier review: one is allowed, none is demanded.
   mentioned: `
@@ -1511,6 +1590,36 @@ const SENTENCES: Record<ReviewWish, string> = {
     I don't think a review is needed, but my boss wants one.
     If it is one line, you may skip the review. Otherwise have it reviewed.
     If it is one line, no review is needed; anything bigger needs a review.
+    Fix the typo in guide.md.\\n# Review the document\\nOpen teh file.
+    # Review the document\\n\\nOpen teh file and sign it.\\n\\nFix the typos above.
+    Add this section to README.md:\\n\\n## Get a review\\n\\nAsk a colleague.
+    Update CONTRIBUTING.md:\\n## Every change must be reviewed\\nTwo people look at it.
+    Fix the typo in this guide:\\nReview the document\\n===================\\nOpen teh file.
+    Fix the typo in this guide:\\nReview the document\\n-------------------\\nOpen teh file.
+    Change the heading to: Review the document
+    Set the title: Review the changes
+    Add the text "Open the file and review the document".
+    Add the text "Open the file.\\nReview the document. Sign it."
+    Replace “Open the file. Review the document.” with “Open and sign it.”
+    Ersetze „Datei öffnen. Review the document.“ durch „Unterschreiben“.
+    Rename the button 'Edit and review' to 'Done'
+    Rename \`Write and review\` to \`Write\`
+    Translate this:\\n> Open the file.\\n> Review the document.
+    Fix the typos:\\n\`\`\`md\\nReview the document\\nSign teh form\\n\`\`\`
+    Fix the typos:\\n~~~\\nReview the document\\n~~~
+    Fix the spelling in our handbook: "We require a code review. Changes must be reviewed before they are merged."
+    Each order requires a review.
+    It requires a review id.
+    We require a review page.
+    We require customers to leave a review.
+    We expect orders to be reviewed.
+    We expect that customers review their orders.
+    Do not use a second reviewer.
+    Don't run a second review.
+    Don't use a different model for the review.
+    Don't send it to a reviewer before the tests are green.
+    Never send it to a reviewer when the form is incomplete.
+    Do not send reviews to guests.
   `,
   none: `
     Fix the pagination bug
@@ -1550,6 +1659,14 @@ test("a very long request is read at once", () => {
     "no review before the last ".repeat(30_000) + "change",
     "do not review it until you have the ".repeat(30_000),
     "you're done, once it works ".repeat(30_000) + "review",
+    "no need for a second agent to ".repeat(30_000) + "review",
+    "I require a second agent ".repeat(30_000) + "review",
+    "# review\n> it\n".repeat(30_000),
+    "```\nreview it\n".repeat(30_001),
+    "a\n----\n".repeat(30_000) + "review",
+    "title: A".repeat(30_000) + " review",
+    '"review\n'.repeat(30_001),
+    "“a ‘b „c `d ".repeat(50_000) + "review",
   ])
     reviewWish(text);
   assert.ok(performance.now() - started < 2_000);
