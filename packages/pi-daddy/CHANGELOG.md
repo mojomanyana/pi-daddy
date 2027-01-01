@@ -74,7 +74,7 @@ What was refused or cut before now goes through. Where a text must be shortened,
 - When the winner renamed a file, the old one is gone from your folder too. Before, both were there.
 - Escape stops a tournament in its first seconds too. Before, the candidates worked to the end and the winner was written into your folder.
 - You can go on working while a tournament runs. When a file that the winner changes is no longer as it was when the candidates started, nothing of the winner is written. The result names the files and says where the patch is. Before, the winner replaced your newer text, and the result said "applied".
-- When the winner cannot be written, for example because the disk is full, your files stay and the result says why. Before, your file could be deleted. A file of yours that was too large to copy is not replaced by a candidate's file of the same name.
+- Your files are moved aside while the winner is written, and deleted only when all of it is in place. When something goes wrong in between, for example because the disk is full or you save one of these files at that moment, everything is put back, what you changed stays, and the result says why. What could not be put back lies beside its place, and the result names it. Before, your file could be deleted. A file of yours that was too large to copy is not replaced by a candidate's file of the same name.
 - "Applied" is said only when your files have the winner's contents. A file with a tab, a quote or a line break in its name kept its old text, and the result said "applied".
 
 ### Edit check and final answer

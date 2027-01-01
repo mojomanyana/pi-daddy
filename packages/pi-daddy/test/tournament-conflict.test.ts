@@ -5,10 +5,11 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import fsp, { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { applyWorktreeChanges } from "../src/executors/tournament-apply.ts";
 import { runWorktreeTournament, type TournamentOutcome } from "../src/executors/worktree-tournament.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
@@ -209,6 +210,190 @@ test("a change in the moment before the first file is replaced is seen too", asy
       "(these files there are not what the candidates started from: a.txt).",
   });
   assert.deepEqual(await all(repo), { "a.txt": "MINE\n", "b.txt": "mine\n" });
+});
+
+/** A folder with committed files and a winner for it. `apply` gives the error, or undefined when the winner was written. */
+async function readyToApply(names: readonly string[]) {
+  const repo = await makeRepo(Object.fromEntries(names.map((name) => [name, "mine\n"])));
+  const worktree = await tempDir("conflict-tournament-winner-");
+  await put(worktree, Object.fromEntries(names.map((name) => [name, "winner\n"])));
+  const start = { commit: gitIn(repo, "rev-parse", "HEAD").trim(), uncommitted: new Map<string, Buffer>() };
+  const apply = (files = names) =>
+    applyWorktreeChanges(repo, worktree, files, start).then(
+      (applied) => assert.equal(applied, true),
+      (error: Error) => error.message,
+    );
+  return { repo, worktree, apply };
+}
+/** Runs `before` and `after` around every step that puts something at a path. `before` can make the step fail. */
+function watchMoves(
+  t: TestContext,
+  { before, after }: { before?: (to: string, from: string) => unknown; after?: (to: string, from: string) => unknown },
+) {
+  const real = { link: fsp.link, rename: fsp.rename };
+  for (const name of ["link", "rename"] as const)
+    fsp[name] = async (from, to) => {
+      before?.(String(to), String(from));
+      await real[name](from, to);
+      after?.(String(to), String(from));
+    };
+  syncBuiltinESMExports();
+  const stop = () => {
+    Object.assign(fsp, real);
+    syncBuiltinESMExports();
+  };
+  t.after(stop);
+  return stop;
+}
+const without = (files: Files, name: string): Files =>
+  Object.fromEntries(Object.entries(files).filter(([other]) => other !== name));
+const failed = (code: string) => Object.assign(new Error(`${code}: storage unavailable`), { code });
+
+test("a disk that fails while the winner is written costs no file of the person", async (t) => {
+  // Breaks when: the person's file is deleted to make place, and then the winner's cannot be put there. Their file was
+  // gone, and the message said that nothing was changed.
+  const mine = { "a.txt": "mine\n", "b.txt": "mine\n" };
+  for (const broken of ["a.txt", "b.txt"]) {
+    const { repo, apply } = await readyToApply(["a.txt", "b.txt"]);
+    // No winner can be put there, and everything else works.
+    let stop = watchMoves(t, {
+      before: (to, from) => {
+        if (to === join(repo, broken) && from.includes("-winner-")) throw failed("EIO");
+      },
+    });
+    assert.match((await apply())!, /, and nothing there was changed \(EIO: storage unavailable\)\.$/);
+    stop();
+    assert.deepEqual(await all(repo), mine, `no winner at ${broken}`);
+    // Nothing at all can be put there any more, not even what was there.
+    stop = watchMoves(t, {
+      before: (to) => {
+        if (to === join(repo, broken)) throw failed("EIO");
+      },
+    });
+    const message = (await apply())!;
+    stop();
+    const kept = /these files there are not as they were: (\S+) \(another version of it is in (.+?)\) \(EIO/.exec(
+      message,
+    )!;
+    assert.equal(kept[1], broken, message);
+    assert.equal(await readFile(kept[2]!, "utf8"), "mine\n");
+    await rm(kept[2]!);
+    assert.deepEqual(await all(repo), without(mine, broken));
+  }
+});
+
+test("what the person does between two files that are written stays, and the files before it are put back", async (t) => {
+  // Breaks when: all files are looked at once before the first is replaced. A new edit of the second file, made while
+  // the first was written, was replaced, and the result said "applied".
+  const done: Array<[what: string, act: (file: string) => void, left: string | undefined]> = [
+    ["edited", (file) => writeFileSync(file, "edit\n"), "edit\n"],
+    ["deleted", (file) => rmSync(file), undefined],
+    ["made again", (file) => (rmSync(file), writeFileSync(file, "mine\n")), "mine\n"],
+  ];
+  for (const [what, act, left] of done) {
+    const { repo, worktree, apply } = await readyToApply(["a.txt", "b.txt", "c.txt"]);
+    await rm(join(worktree, "c.txt")); // the winner deletes this one
+    for (const [first, next] of [
+      ["a.txt", "b.txt"],
+      ["b.txt", "c.txt"],
+    ] as const) {
+      let once = true;
+      const stop = watchMoves(t, {
+        after: (to, from) => {
+          if (once && to === join(repo, first) && from.includes("-winner-")) act(join(repo, next));
+          if (to === join(repo, first)) once = false;
+        },
+      });
+      const message = await apply();
+      stop();
+      assert.match(message!, new RegExp(`nothing there was changed \\(${next} was changed at this moment\\)`), what);
+      const now = { "a.txt": "mine\n", "b.txt": "mine\n", "c.txt": "mine\n", [next]: left };
+      assert.deepEqual(await all(repo), left === undefined ? without(now, next) : now, `${what}: ${next}`);
+      await put(repo, { [next]: "mine\n" });
+    }
+  }
+});
+
+test("an edit in the very moment of the exchange is kept, whichever file it reaches", async (t) => {
+  // Breaks when: a file is looked at and then replaced in two steps without a look at what was really moved away.
+  const moment = async (when: "aside" | "empty" | "placed", file: string, act: (path: string) => void) => {
+    const { repo, apply } = await readyToApply(["a.txt", "b.txt"]);
+    const path = join(repo, file);
+    let once = true;
+    const now = () => {
+      if (once) act(path);
+      once = false;
+    };
+    const stop = watchMoves(t, {
+      before: (to, from) => {
+        if (when === "aside" && from === path) now();
+        if (when === "empty" && to === path) now();
+      },
+      after: (to) => {
+        if (when === "placed" && to === path) now();
+      },
+    });
+    const message = await apply();
+    stop();
+    return { message: message!, files: await all(repo) };
+  };
+  const edit = (path: string) => writeFileSync(path, "edit\n");
+  // Between the look and the move.
+  const aside = await moment("aside", "b.txt", edit);
+  assert.match(aside.message, /nothing there was changed \(b\.txt was changed at this moment\)/);
+  assert.deepEqual(aside.files, { "a.txt": "mine\n", "b.txt": "edit\n" });
+  // While the place is empty, and after the winner's file came there: the older text is kept beside, and named.
+  for (const [when, file] of [
+    ["empty", "b.txt"],
+    ["placed", "a.txt"],
+    ["placed", "b.txt"],
+  ] as const) {
+    const { message, files } = await moment(when, file, edit);
+    const kept = /are not as they were: (\S+) \(another version of it is in .*?(\.pi-daddy-before-[\w-]+)\)/.exec(
+      message,
+    );
+    assert.ok(kept, message);
+    assert.equal(kept[1], file);
+    assert.deepEqual(files, { "a.txt": "mine\n", "b.txt": "mine\n", [file]: "edit\n", [kept[2]!]: "mine\n" }, when);
+  }
+});
+
+test("what a program goes on writing into a file that it has open is not lost", async (t) => {
+  // Breaks when: the person's file is deleted without a last look at it.
+  const { repo, apply } = await readyToApply(["a.txt", "b.txt"]);
+  const open = openSync(join(repo, "a.txt"), "a");
+  const stop = watchMoves(t, {
+    after: (to, from) => {
+      if (to === join(repo, "b.txt") && from.includes("-winner-")) writeSync(open, "more\n");
+    },
+  });
+  const message = await apply();
+  stop();
+  closeSync(open);
+  assert.match(message!, /nothing there was changed \(a\.txt was changed at this moment\)/);
+  assert.deepEqual(await all(repo), { "a.txt": "mine\nmore\n", "b.txt": "mine\n" });
+});
+
+test("on a disk without hard links the winner is written too, and replaces nothing that has just come", async (t) => {
+  const { repo, apply } = await readyToApply(["a.txt"]);
+  const real = fsp.link;
+  t.after(() => {
+    fsp.link = real;
+    syncBuiltinESMExports();
+  });
+  let meanwhile = () => writeFileSync(join(repo, "a.txt"), "edit\n");
+  fsp.link = async () => {
+    meanwhile();
+    throw failed("EPERM");
+  };
+  syncBuiltinESMExports();
+  assert.match((await apply())!, /something is in the place of .*a\.txt now/);
+  assert.equal(readFileSync(join(repo, "a.txt"), "utf8"), "edit\n");
+  meanwhile = () => {};
+  await rm(repo, { recursive: true });
+  const again = await readyToApply(["a.txt"]);
+  assert.equal(await again.apply(), undefined);
+  assert.deepEqual(await all(again.repo), { "a.txt": "winner\n" });
 });
 
 test("a candidate that runs again starts from the same commit, and its patch is among those kept", async () => {
