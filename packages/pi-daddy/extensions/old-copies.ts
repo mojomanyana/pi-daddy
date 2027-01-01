@@ -1,7 +1,8 @@
 /**
  * The question about copies that older versions kept (AGENTS.md, decision of 2026-12-29). It comes once for a profile
  * and once for each project that still has some, only in an ordinary window with a person, and only when nobody is busy
- * there. Nothing is deleted without a yes. A command asks again later.
+ * there. Nothing is deleted without a yes. A command asks again later. When Director leads the window, it says one line
+ * instead, and only the command asks.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -16,6 +17,7 @@ import {
 } from "../src/governance/old-copies.ts";
 import { privateFolder } from "../src/kernel/private-session.ts";
 import { contentAllowed } from "../src/products/activity-summary.ts";
+import { directorHere, tellDirector } from "./director-here.ts";
 import type { GrantsSession } from "./session.ts";
 
 const COMMAND = "daddy-delete-old-copies";
@@ -87,6 +89,16 @@ export function registerOldCopies(pi: ExtensionAPI, session: GrantsSession, paus
     }
     if (start !== starts) return;
     await pause(ctx);
+    if (directorHere(pi, session)) {
+      // Noted only once Director has taken the line: without it a later window may still ask.
+      const own = found.inProject > 0 ? project : undefined;
+      if ((profile && askedBefore()) || (own && askedBefore(own))) return;
+      const line = `Older versions of Daddy left copies: ${describe(found)}. They stay. /${COMMAND} deletes them.`;
+      if (!tellDirector(pi, session, line, "info")) return;
+      if (profile) mayAsk();
+      if (own) mayAsk(own);
+      return;
+    }
     if ((profile && !mayAsk()) || (project && found.inProject > 0 && !mayAsk(project))) return;
     await put(ctx, found, remove);
   };

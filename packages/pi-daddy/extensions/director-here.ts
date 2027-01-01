@@ -8,24 +8,37 @@ import { ENV_VERBOSE } from "../src/kernel/env-names.ts";
 
 type Host = Partial<Pick<ExtensionAPI, "events" | "getAllTools">>;
 type Window = { depth?: number; ownExecutionId?: string; ownerBound?: boolean };
+type Level = "info" | "warning";
+type Director = { leads?: () => boolean; tell?: (text: string, level: Level) => boolean };
 
-export function directorHere(pi: Host, session: Window | undefined): boolean {
+export const directorHere = (pi: Host, session: Window | undefined): boolean => leader(pi, session) !== undefined;
+
+/** Has Director say a line to the user. False when it does not lead, cannot do that yet or does not take the line. */
+export function tellDirector(pi: Host, session: Window | undefined, text: string, level: Level): boolean {
+  try {
+    return leader(pi, session)?.tell?.(text, level) === true;
+  } catch {
+    return false;
+  }
+}
+
+function leader(pi: Host, session: Window | undefined): Director | undefined {
   // Only the main window. After /new and /reload it finds the depth that it published for its sub-agents, and takes it
   // for its own until session_start has bound it. A real sub-agent also has an execution id.
-  if (!session || session.ownExecutionId || (session.depth !== 0 && session.ownerBound !== false)) return false;
-  let here = false;
-  const reply = (answer: { leads?: () => boolean }) => {
+  if (!session || session.ownExecutionId || (session.depth !== 0 && session.ownerBound !== false)) return undefined;
+  let here: Director | undefined;
+  const reply = (answer: Director) => {
     // Caught here, or Pi's event bus would print it.
     try {
-      here = answer.leads === undefined || answer.leads() === true;
+      here = answer.leads === undefined || answer.leads() === true ? answer : undefined;
     } catch {
-      here = false;
+      here = undefined;
     }
   };
   try {
     pi.events?.emit?.("principal:director:v1", { version: 1, reply });
   } catch {
-    return false;
+    return undefined;
   }
   return here;
 }

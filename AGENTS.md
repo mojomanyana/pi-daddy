@@ -230,6 +230,8 @@ asks for it on Pi's event bus (`principal:director:v1`) each time, so the load o
 Director may answer `leads()` with false; then, after an error, and without an answer Daddy behaves as before, byte for
 byte. When Director leads: no status entries, no ordinary start lines, no health message (record and event stay), and the
 verify rule is `off`. Warnings, errors, "governance off" and the push for a plan that was only announced stay.
+2027-01-01: nor does Daddy open its question about old copies. `tellDirector` has Director say one line through `tell`,
+and the question counts as put only when Director takes that line. Otherwise Daddy is silent and the files stay.
 
 A job whose `operation_id` begins with `director:` runs in the background. `run-delegation.ts` hands its approval gate a
 context without a user, so Auto may answer and a person is not asked. A model could write the prefix itself and would only

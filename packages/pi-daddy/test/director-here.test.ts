@@ -11,7 +11,7 @@ import { join } from "node:path";
 import test, { after } from "node:test";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { registerActivityTimeline } from "../extensions/activity-timeline.ts";
-import { directorHere } from "../extensions/director-here.ts";
+import { directorHere, tellDirector } from "../extensions/director-here.ts";
 import { readRequestStart } from "../extensions/final-review.ts";
 import grantsExtension from "../extensions/grants.ts";
 import {
@@ -68,6 +68,34 @@ test("an error in Director's answer counts as no Director, without a word", (t) 
   const events = { emit: failing } as unknown as ExtensionAPI["events"];
   assert.equal(directorHere({ events }, main), false);
   assert.equal(written.mock.callCount(), 0);
+});
+
+// Breaks if Daddy takes a line for said that nobody said, or has one said by a Director that stays out.
+test("a line counts as said only when Director leads and takes it", () => {
+  const said: string[][] = [];
+  const tell = (leads: (() => unknown) | null | undefined, answer: unknown, window: object = main) =>
+    tellDirector(
+      directorEvents(leads, (...line) => (said.push(line), answer)),
+      window,
+      "a line",
+      "warning",
+    );
+  assert.equal(tell(undefined, true), true);
+  assert.deepEqual(said.splice(0), [["a line", "warning"]]);
+  for (const answer of [false, undefined, "yes"])
+    assert.equal(
+      tell(() => true, answer),
+      false,
+    );
+  said.length = 0;
+  assert.equal(
+    tell(() => false, true),
+    false,
+  );
+  assert.equal(tell(null, true), false);
+  assert.equal(tell(undefined, true, { depth: 1, ownerBound: true }), false);
+  assert.deepEqual(said, []);
+  assert.equal(tellDirector(directorEvents(), main, "a line", "info"), false, "a Director without `tell`");
 });
 
 // Breaks if the answer is kept: Director may stay out of the next session of the same window.

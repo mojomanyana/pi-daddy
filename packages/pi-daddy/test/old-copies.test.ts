@@ -32,6 +32,7 @@ import {
   projectStateDir,
 } from "../src/kernel/project-paths.ts";
 import { GRANT_ENV_KEYS } from "../src/kernel/propagation.ts";
+import { directorEvents } from "./director-fixture.ts";
 import { sessionHooks } from "./session-hooks.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
@@ -144,7 +145,12 @@ async function until(what: () => boolean): Promise<void> {
 /** One start of Pi with this package. `answer` is what the person does with a question: it stays open without one. */
 async function openWindow(
   cwd: string,
-  options: { answer?: (choices: string[]) => string | undefined; mode?: string; session?: object } = {},
+  options: {
+    answer?: (choices: string[]) => string | undefined;
+    mode?: string;
+    session?: object;
+    events?: ReturnType<typeof directorEvents>["events"];
+  } = {},
 ) {
   const { mode = "tui", answer } = options;
   const hooks = sessionHooks();
@@ -180,6 +186,7 @@ async function openWindow(
     {
       on: hooks.on,
       registerCommand: (name: string, command: never) => void commands.set(name, command),
+      events: options.events,
     } as never,
     { depth: 0, ...options.session } as never,
     QUIET,
@@ -195,6 +202,83 @@ async function openWindow(
 }
 const keep = (choices: string[]) => choices.find((choice) => /^Keep/.test(choice));
 const remove = (choices: string[]) => choices.find((choice) => /^Delete/.test(choice));
+
+// Breaks if Daddy opens its question beside Director, says the line at every start, or if anything goes without a yes.
+test("when Director leads, it says one line about old copies and Daddy asks nothing", async (t) => {
+  const pc = await computer(t);
+  text(inProfile(pc.project), "a question");
+  text(inProject(pc.other), "an older question");
+  report(pc.agent, "old", 3);
+  const before = pc.files();
+  const told: string[][] = [];
+  const events = () =>
+    directorEvents(
+      () => true,
+      (...line) => told.push(line) > 0,
+    ).events;
+  const start = async (cwd: string, options: Parameters<typeof openWindow>[1]) => {
+    const window = await openWindow(cwd, { answer: remove, ...options });
+    await sleep(QUIET * 5);
+    await window.close();
+    assert.deepEqual(window.asked, []);
+    assert.deepEqual(window.said, []);
+    return told.splice(0);
+  };
+  const line = (what: string) => [
+    `Older versions of Daddy left copies: ${what}. They stay. /daddy-delete-old-copies deletes them.`,
+    "info",
+  ];
+  const both = line("1 text from your conversations and 1 report of a sub-agent (2 KB)");
+  assert.deepEqual(await start(pc.project, { events: events() }), [both]);
+  assert.deepEqual(await start(pc.project, { events: events() }), [], "not again");
+  assert.deepEqual(await start(pc.project, {}), [], "nor does Daddy ask once Director is gone");
+  const own = line("1 text from your conversations (1 KB)");
+  assert.deepEqual(await start(pc.other, { events: events() }), [own], "once for a project with its own");
+  assert.deepEqual(await start(pc.other, { events: events() }), []);
+  assert.deepEqual(pc.files(), before);
+
+  for (const answer of [keep, () => undefined, remove]) {
+    assert.deepEqual(pc.files(), before);
+    const window = await openWindow(pc.project, { answer, events: events() });
+    await window.command();
+    await window.close();
+    assert.equal(window.asked.length, 1, "the command asks for a yes also when Director leads");
+  }
+  assert.equal(
+    pc.files().some((path) => path.startsWith("agent/")),
+    false,
+    "after the yes they are gone",
+  );
+});
+
+// Breaks if Daddy asks after all when Director leads but does not take the line, or if that uses up the one question.
+test("when Director does not take the line, Daddy is silent and a later window without Director asks", async (t) => {
+  const failing = () => {
+    throw new Error("not ready");
+  };
+  for (const tell of [undefined, () => false, () => undefined, failing]) {
+    const pc = await computer(t);
+    text(inProfile(pc.project), "a question");
+    const before = pc.files();
+    let leads = false;
+    const led = await openWindow(pc.project, { answer: remove, events: directorEvents(() => leads, tell).events });
+    leads = true; // Director takes the window over before Daddy has found a pause to speak in.
+    await sleep(QUIET * 5);
+    await led.close();
+    assert.deepEqual([led.asked, led.said], [[], []]);
+    assert.deepEqual(pc.files(), before);
+    const later = await openWindow(pc.project, {
+      answer: keep,
+      events: directorEvents(
+        () => false,
+        () => true,
+      ).events,
+    });
+    await until(() => later.asked.length > 0);
+    await later.close();
+    assert.deepEqual(pc.files(), before);
+  }
+});
 
 // Breaks if anything but the word "Delete" deletes, or if a later start asks again.
 test("old copies stay after No, Escape and closing", async (t) => {
