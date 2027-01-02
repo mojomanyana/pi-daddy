@@ -48,10 +48,13 @@ export const CROSS_MODEL_PROXIED_TOOLS: ReadonlySet<string> = new Set([
   "bookie_propose_memory",
 ]);
 
-/** JSON bytes of one call's arguments. Holds Scout's own declared maximum (two 4000-character fields, six URLs). */
-export const MAX_PARENT_TOOL_ARGUMENT_BYTES = 64 * 1024;
-/** Bytes of result text that cross to the child. More is cut and the cut is marked. */
-export const MAX_PARENT_TOOL_RESULT_BYTES = 64 * 1024;
+/** JSON bytes of one call's arguments. Long questions and notes fit many times; it stops a faulty or hostile child. */
+export const MAX_PARENT_TOOL_ARGUMENT_BYTES = 1024 * 1024;
+/**
+ * Bytes of result text that cross to the child. The tool decides how much it returns, and the child gets what the
+ * session itself would get; this only keeps a faulty tool from filling memory. More is cut and the cut is marked.
+ */
+export const MAX_PARENT_TOOL_RESULT_BYTES = 4 * 1024 * 1024;
 /** One request line on the owner socket: the bounded arguments plus the small fixed envelope around them. */
 export const MAX_PARENT_TOOL_REQUEST_CHARS = MAX_PARENT_TOOL_ARGUMENT_BYTES + 4096;
 /** One reply line. JSON may spend six characters on one byte of text, so the bound follows what was sent. */
@@ -217,11 +220,10 @@ export interface ParentToolCall {
 export type ParentToolReply =
   { status: "result"; isError: boolean; text: string; truncated: boolean } | { status: "refused"; reason: string };
 
-/** Every refusal the parent can give, as fixed text, so nothing about the parent's state leaks through one. */
+/** The parent's refusals, as fixed text, so nothing about the parent's state leaks through one. */
 export const PARENT_TOOL_REFUSALS = Object.freeze({
   malformed: "the request is not a well-formed parent tool call",
   notAllowlisted: "the tool is not on the parent tool allowlist",
-  oversized: `the arguments exceed ${MAX_PARENT_TOOL_ARGUMENT_BYTES} bytes`,
   unknownChild: "the request does not come from a running child that was granted a parent-run tool",
   notGranted: "this child's grant does not name the tool",
   busy: "an earlier parent-run tool call from this child is still running",
@@ -252,8 +254,13 @@ export function parseParentToolCall(value: unknown): ParentToolCall | { refusal:
   )
     return { refusal: PARENT_TOOL_REFUSALS.malformed };
   if (!PARENT_PROXIED_TOOLS.includes(tool)) return { refusal: PARENT_TOOL_REFUSALS.notAllowlisted };
-  if (Buffer.byteLength(JSON.stringify(value.arguments)) > MAX_PARENT_TOOL_ARGUMENT_BYTES)
-    return { refusal: PARENT_TOOL_REFUSALS.oversized };
+  const size = Buffer.byteLength(JSON.stringify(value.arguments));
+  if (size > MAX_PARENT_TOOL_ARGUMENT_BYTES)
+    return {
+      refusal:
+        `the arguments are ${size.toLocaleString("en-US")} bytes long and may be at most ` +
+        `${MAX_PARENT_TOOL_ARGUMENT_BYTES.toLocaleString("en-US")}; send less text in one call`,
+    };
   return { executionId, key, tool, arguments: value.arguments };
 }
 
@@ -306,8 +313,8 @@ export function fenceParentToolResult(tool: string, reply: { isError: boolean; t
     `<<<PARENT-TOOL-OUTPUT ${nonce}>>>`,
     reply.text.length === 0 ? "(the tool returned no text)" : reply.text,
     reply.truncated
-      ? `[grants ${nonce}] the output was truncated to its first ${MAX_PARENT_TOOL_RESULT_BYTES} bytes; ` +
-        "what is above is its beginning, not the whole result."
+      ? `[grants ${nonce}] only the first ${MAX_PARENT_TOOL_RESULT_BYTES.toLocaleString("en-US")} bytes of the output ` +
+        `are above. Ask ${tool} for the rest in smaller parts.`
       : "",
     `<<<END ${nonce}>>>`,
   ]

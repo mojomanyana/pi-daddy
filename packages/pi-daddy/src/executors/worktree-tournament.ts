@@ -15,10 +15,13 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { privateFolder } from "../kernel/private-session.ts";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { runOwnedChild } from "./owned-worker.ts";
-import { isUnderPiProjectDir } from "../kernel/project-paths.ts";
+import { applyWorktreeChanges, namesIn } from "./tournament-apply.ts";
+import { isUnderPiProjectDir, NAMES_AS_THEY_ARE } from "../kernel/project-paths.ts";
+import { endOf, startOf } from "../kernel/shortened.ts";
 import { checkExploreRequest, mapBounded, MAX_CONCURRENT_CANDIDATES, openExplore } from "./tournament-explore.ts";
 import {
   candidateTimedOut,
@@ -28,6 +31,7 @@ import {
 } from "./tournament-recovery.ts";
 import {
   captureProtectedPaths,
+  checkCommandLength,
   checkScoreOptions,
   parseScoreOutput,
   restoreProtectedPaths,
@@ -40,6 +44,13 @@ import {
 } from "./tournament-score.ts";
 
 const execFileAsync = promisify(execFile);
+const MIB = 1024 * 1024;
+/** What one git or test command may print. Only a command that does not stop prints more. */
+const MAX_PRINTED = 64 * MIB;
+/** What is kept of a test run: its end, where the result is. */
+const KEPT_OUTPUT = 100_000;
+/** Every candidate starts with a copy of the uncommitted files, which this process holds in memory until then. */
+const MAX_UNCOMMITTED = 256 * MIB;
 const TEST_FILE_RE = /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|verify[^/]*\.[cm]?[jt]s$/i;
 
 export interface CandidateRunResult {
@@ -50,6 +61,8 @@ export interface CandidateRunResult {
   readonly summary: string;
   readonly diff: string;
   readonly changedFiles: string[];
+  /** New files that are not taken over: a dot-file, a .log, or the name of a person's file that was not copied. */
+  readonly leftOut?: readonly string[];
   readonly verifyPassed: boolean;
   readonly verifyExitCode: number | null;
   readonly verifyOutput: string;
@@ -70,6 +83,7 @@ export interface CandidateRunResult {
 }
 
 export interface TournamentOptions {
+  /** The repository, or a folder in it. */
   readonly repoRoot: string;
   readonly task: string;
   readonly approaches: readonly string[];
@@ -118,13 +132,15 @@ export interface TournamentOutcome {
   readonly explore?: true;
   /** Present only for a scored tournament: direction, baseline, best eligible score and target status. */
   readonly score?: TournamentScoreReport;
+  /** Untracked files that were too large to copy, so no candidate saw them. */
+  readonly notCopied?: readonly string[];
 }
 
 async function git(cwd: string, args: string[], timeout = 15_000): Promise<string> {
-  const { stdout } = await execFileAsync("git", args, {
+  const { stdout } = await execFileAsync("git", [...NAMES_AS_THEY_ARE, ...args], {
     cwd,
     timeout,
-    maxBuffer: 512 * 1024,
+    maxBuffer: MAX_PRINTED,
   });
   return stdout;
 }
@@ -133,35 +149,52 @@ function sha256(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
 }
 
+/**
+ * The person's uncommitted files, as every candidate starts with them. A changed file is never left out: a candidate
+ * would then work on the last commit, and its version would later replace the person's own.
+ */
 async function snapshotParentWorkspace(repoRoot: string): Promise<{
   dirtyFiles: Map<string, Buffer>;
   protectedFiles: Map<string, Buffer>;
+  notCopied: string[];
 }> {
   const root = resolve(repoRoot);
   const dirtyFiles = new Map<string, Buffer>();
   const protectedFiles = new Map<string, Buffer>();
-  try {
-    const out = await git(root, ["status", "--porcelain", "-uall"]);
-    for (const line of out.split(/\r?\n/)) {
-      if (line.length < 4) continue;
-      const rel = line.slice(3).trim().replace(/^"|"$/g, "");
-      if (!rel || isUnderPiProjectDir(rel) || rel.startsWith(".principal/")) continue;
-      const abs = resolve(root, rel);
-      if (!abs.startsWith(root)) continue;
-      try {
-        const info = await stat(abs);
-        if (!info.isFile() || info.size > 512 * 1024) continue;
-        const buf = await readFile(abs);
-        dirtyFiles.set(rel, buf);
-        if (TEST_FILE_RE.test(rel)) protectedFiles.set(rel, buf);
-      } catch {
-        /* Skip deleted or unreadable path. */
-      }
+  const notCopied: string[] = [];
+  let total = 0;
+  // `--no-renames`: a renamed file is otherwise named "old -> new", and no file has that name.
+  const status = await git(root, ["status", "--porcelain", "-z", "--no-renames", "-uall"]).catch((error: Error) => {
+    throw new Error(
+      `Tournament refused: git could not list the uncommitted files (${error.message.trim()}). Nothing was started.`,
+    );
+  });
+  for (const line of namesIn(status)) {
+    const rel = line.slice(3);
+    if (isUnderPiProjectDir(rel) || rel.startsWith(".principal/")) continue;
+    const abs = resolve(root, rel);
+    if (!abs.startsWith(root)) continue;
+    // A deleted or unreadable path is passed over.
+    const info = await stat(abs).catch(() => undefined);
+    if (!info?.isFile()) continue;
+    if (total + info.size > MAX_UNCOMMITTED) {
+      // Git names the changed files first, then the untracked ones.
+      if (!line.startsWith("??"))
+        throw new Error(
+          `Tournament refused: the uncommitted changes have more than ${MAX_UNCOMMITTED / MIB} MiB together ` +
+            `(${rel}: ${Math.ceil(info.size / MIB)} MiB), and every candidate starts with a copy of them. ` +
+            `Commit ${rel} or undo its change, and call again. Nothing was started.`,
+        );
+      notCopied.push(rel);
+      continue;
     }
-  } catch {
-    /* Non-git or empty status. */
+    total += info.size;
+    const buf = await readFile(abs).catch(() => undefined);
+    if (!buf) continue;
+    dirtyFiles.set(rel, buf);
+    if (TEST_FILE_RE.test(rel)) protectedFiles.set(rel, buf);
   }
-  return { dirtyFiles, protectedFiles };
+  return { dirtyFiles, protectedFiles, notCopied };
 }
 
 const worktreeRegistryTurns = new Map<string, Promise<unknown>>();
@@ -190,7 +223,7 @@ export async function createDetachedWorktree(
   ref = "HEAD",
 ): Promise<string> {
   const root = resolve(repoRoot);
-  const base = await mkdtemp(join(tmpdir(), `pi-daddy-wt-${index}-`));
+  const base = await mkdtemp(join(privateFolder() ?? tmpdir(), `pi-daddy-wt-${index}-`));
   const worktree = join(base, "wt");
   try {
     await inWorktreeRegistry(root, () => git(root, ["worktree", "add", "--detach", worktree, ref]));
@@ -223,13 +256,29 @@ export async function removeDetachedWorktree(repoRoot: string, worktree: string)
   });
 }
 
+/** A new file as text for a reader. One that cannot be shown is named with the reason. */
+async function newFileText(worktree: string, rel: string, room: number): Promise<string> {
+  const named = (why: string) => `(new file b/${rel}: ${why})`;
+  try {
+    const { size } = await stat(join(worktree, rel));
+    if (size > room) return named(`${size} bytes, too large to be shown here`);
+    const text = await readFile(join(worktree, rel), "utf8");
+    if (text.includes("\0")) return named(`${size} bytes, not text, so it is not shown here`);
+    return `--- /dev/null\n+++ b/${rel}\n${text}`;
+  } catch {
+    return named("not a readable file");
+  }
+}
+
+/** Everything a candidate changed: the names of the files, and the changes as text for a reader. */
 export async function collectWorktreeChanges(
   worktree: string,
   baseSha = "HEAD",
   preSnapshot?: ReadonlyMap<string, Buffer>,
-): Promise<{ diff: string; changedFiles: string[] }> {
-  const parts: string[] = [];
+  notCopied: readonly string[] = [],
+): Promise<{ diff: string; changedFiles: string[]; leftOut: string[] }> {
   const files = new Set<string>();
+  const leftOut: string[] = [];
   const unchangedFromPre = async (rel: string): Promise<boolean> => {
     const prev = preSnapshot?.get(rel);
     if (!prev) return false;
@@ -240,50 +289,29 @@ export async function collectWorktreeChanges(
       return false;
     }
   };
-  try {
-    const diff = (await git(worktree, ["diff", "--no-color", baseSha])).trim();
-    if (diff) parts.push(diff);
-    const names = (await git(worktree, ["diff", "--name-only", baseSha]))
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const f of names) {
-      if (!(await unchangedFromPre(f))) files.add(f);
+  // `--no-renames`: of a renamed file git otherwise names only the new one, and the old one would stay.
+  for (const rel of namesIn(await git(worktree, ["diff", "--name-only", "--no-renames", "-z", baseSha])))
+    // The person has a file of this name that no candidate saw. Git may hold no copy of it, so it is never replaced.
+    if (notCopied.includes(rel)) leftOut.push(rel);
+    else if (!(await unchangedFromPre(rel))) files.add(rel);
+  const diff = await git(worktree, ["diff", "--no-color", baseSha]).catch((error: { code?: unknown }) => {
+    if (error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") throw error;
+    return `(The changes in existing files have more than ${MAX_PRINTED / MIB} MiB, too much to be shown here.)`;
+  });
+  const parts = [diff.trim()];
+  let shown = diff.length;
+  for (const rel of namesIn(await git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]))) {
+    if (await unchangedFromPre(rel)) continue;
+    if (rel.startsWith(".") || rel.endsWith(".log") || notCopied.includes(rel)) {
+      leftOut.push(rel);
+      continue;
     }
-  } catch {
-    /* Empty or invalid diff. */
+    files.add(rel);
+    const text = await newFileText(worktree, rel, MAX_PRINTED - shown);
+    shown += text.length;
+    parts.push(text);
   }
-  try {
-    const untracked = (await git(worktree, ["ls-files", "--others", "--exclude-standard"]))
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 24);
-    let extra = 0;
-    for (const rel of untracked) {
-      if (rel.startsWith(".") || rel.endsWith(".log")) continue;
-      if (await unchangedFromPre(rel)) continue;
-      files.add(rel);
-      if (extra >= 12_000) continue;
-      try {
-        const full = join(worktree, rel);
-        const info = await stat(full);
-        if (!info.isFile() || info.size === 0 || info.size > 32 * 1024) continue;
-        const text = await readFile(full, "utf8");
-        if (text.includes("\0")) continue;
-        const snippet = text.slice(0, Math.min(text.length, 12_000 - extra));
-        extra += snippet.length;
-        parts.push(`--- /dev/null\n+++ b/${rel}\n${snippet}`);
-      } catch {
-        /* Skip unreadable untracked file. */
-      }
-    }
-  } catch {
-    /* Ignore untracked scan error. */
-  }
-  const combined = parts.join("\n\n").trim();
-  const clipped = combined.length > 32_000 ? `${combined.slice(0, 32_000)}\n...[truncated]` : combined;
-  return { diff: clipped, changedFiles: [...files].sort() };
+  return { diff: parts.filter(Boolean).join("\n\n").trim(), changedFiles: [...files].sort(), leftOut };
 }
 
 // cmd.exe has no pipefail option. Recognize its top-level pipe operator while leaving
@@ -343,8 +371,11 @@ const SCORER: CommandKind = {
   noPipefail: "Scoring needs a shell with pipefail for this command. Run a script that prints the score.",
 };
 
+const printedTooMuch = (label: string) =>
+  `${label} printed more than ${MAX_PRINTED / MIB} MiB and was stopped. Run a command that prints less.`;
+
 function exitFailure(label: string, code: number | null, stderr: string): string {
-  const tail = stderr.replace(/\s+/g, " ").trim().slice(-160);
+  const tail = stderr.replace(/\s+/g, " ").trim().slice(-2000);
   const status = code === null ? "did not exit normally" : `exited with status ${code}`;
   return `${label} ${status}.${tail ? ` stderr ends: ${tail}` : ""}`;
 }
@@ -358,11 +389,10 @@ async function runOwnedVerifier(
 ): Promise<CommandResult> {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0)
     throw new RangeError(`${label} timeout must be a nonnegative integer`);
-  const scratch = await mkdtemp(join(await realpath(tmpdir()), "pi-daddy-verify-"));
+  const scratch = await mkdtemp(join(await realpath(privateFolder() ?? tmpdir()), "pi-daddy-verify-"));
   const outputLimit = new AbortController();
   const chunks: Record<"stdout" | "stderr", Uint8Array[]> = { stdout: [], stderr: [] };
   const sizes = { stdout: 0, stderr: 0 };
-  const maxBuffer = 256 * 1024;
   const result = await runOwnedChild({
     executionId: randomUUID(),
     ownershipDir: join(scratch, "owner"),
@@ -378,7 +408,7 @@ async function runOwnedVerifier(
     maxOutputBytes: 0,
     stopOnOutputLimit: false,
     onObservation(stream, bytes) {
-      const remaining = maxBuffer - sizes[stream];
+      const remaining = MAX_PRINTED - sizes[stream];
       const kept = bytes.subarray(0, remaining);
       if (kept.length) chunks[stream].push(kept);
       sizes[stream] += kept.length;
@@ -387,7 +417,7 @@ async function runOwnedVerifier(
   });
   const problems: string[] = [];
   if (result.timedOut) problems.push(`${label} timed out after ${timeoutMs} ms.`);
-  if (outputLimit.signal.aborted) problems.push(`${label} exceeded its output limit.`);
+  if (outputLimit.signal.aborted) problems.push(printedTooMuch(label));
   else if (result.aborted) problems.push(`${label} was cancelled.`);
   if (result.spawnError) problems.push(result.spawnError);
   if (result.signal) problems.push(`${label} terminated by ${result.signal}.`);
@@ -401,7 +431,7 @@ async function runOwnedVerifier(
   const passed = result.cleanup.state === "settled" && result.code === 0 && problems.length === 0;
   const stdout = Buffer.concat(chunks.stdout).toString();
   const stderr = Buffer.concat(chunks.stderr).toString();
-  const output = [stdout, stderr, ...problems].filter(Boolean).join("\n").trim().slice(-4000);
+  const output = endOf([stdout, stderr, ...problems].filter(Boolean).join("\n").trim(), KEPT_OUTPUT);
   return {
     passed,
     exitCode: problems.length ? null : result.code,
@@ -436,11 +466,11 @@ async function runWorktreeCommand(
       windowsVerbatimArguments: shell === "cmd",
       cwd: worktree,
       timeout: timeoutMs,
-      maxBuffer: 256 * 1024,
+      maxBuffer: MAX_PRINTED,
       signal,
     });
     const combined = `${stdout}${stderr ? `\n${stderr}` : ""}`.trim();
-    return { passed: true, exitCode: 0, output: combined.slice(-4000), stdout };
+    return { passed: true, exitCode: 0, output: endOf(combined, KEPT_OUTPUT), stdout };
   } catch (error) {
     const err = error as {
       code?: number | string;
@@ -455,15 +485,15 @@ async function runWorktreeCommand(
     // execFile reports a limit through the error's shape, not through an exit status.
     const failure =
       err.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
-        ? `${kind.label} exceeded its output limit.`
+        ? printedTooMuch(kind.label)
         : err.code === "ABORT_ERR" || err.name === "AbortError"
           ? `${kind.label} was cancelled.`
           : err.killed
             ? `${kind.label} timed out after ${timeoutMs} ms.`
             : typeof err.code === "number"
               ? exitFailure(kind.label, err.code, err.stderr ?? "")
-              : `${kind.label} could not run: ${(err.message ?? String(error)).slice(0, 200)}`;
-    return { passed: false, exitCode, output: combined.slice(-4000), stdout: "", failure };
+              : `${kind.label} could not run: ${startOf(err.message ?? String(error), 2000)}`;
+    return { passed: false, exitCode, output: endOf(combined, KEPT_OUTPUT), stdout: "", failure };
   }
 }
 
@@ -499,38 +529,14 @@ export async function runScoreCommand(
   timeoutMs = 45_000,
 ): Promise<ScoreRun> {
   const run = await runWorktreeCommand(SCORER, worktree, command, signal, timeoutMs);
-  // The reason reaches the model in the tool result, so it is kept short.
   const measured = run.passed
     ? parseScoreOutput(run.stdout)
-    : { value: null, error: (run.failure ?? "Score command failed.").slice(0, 300) };
+    : { value: null, error: run.failure ?? "Score command failed." };
   return {
     ...measured,
     output: run.output,
     ...(run.cleanupUnconfirmed ? { cleanupUnconfirmed: true as const } : {}),
   };
-}
-
-export async function applyWorktreeChanges(
-  repoRoot: string,
-  worktree: string,
-  changedFiles: readonly string[],
-): Promise<boolean> {
-  if (changedFiles.length === 0) return false;
-  const root = resolve(repoRoot);
-  for (const rel of changedFiles) {
-    const src = resolve(worktree, rel);
-    const dst = resolve(root, rel);
-    if (!dst.startsWith(root)) continue;
-    try {
-      const info = await stat(src);
-      if (!info.isFile()) continue;
-      await mkdir(dirname(dst), { recursive: true });
-      await cp(src, dst, { force: true });
-    } catch {
-      await rm(dst, { force: true }).catch(() => {});
-    }
-  }
-  return true;
 }
 
 async function crossPollinateTests(
@@ -596,18 +602,17 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
   }
   // A malformed score request is refused here, before a worktree exists or a candidate has spent anything.
   const score = options.score ? checkScoreOptions(options.score) : undefined;
-  const baseSha = (await git(options.repoRoot, ["rev-parse", "HEAD"])).trim();
-  const { dirtyFiles, protectedFiles } = await snapshotParentWorkspace(options.repoRoot);
+  if (options.verifyCommand) checkCommandLength("verifyCommand", options.verifyCommand);
+  // Git names files from the top of the repository, also when Pi runs in a folder below it.
+  const repoRoot = (await git(options.repoRoot, ["rev-parse", "--show-toplevel"])).replace(/\r?\n$/, "");
+  const baseSha = (await git(repoRoot, ["rev-parse", "HEAD"])).trim();
+  const { dirtyFiles, protectedFiles, notCopied } = await snapshotParentWorkspace(repoRoot);
   const guarded = score?.protect.length
-    ? await inStartingState(options.repoRoot, dirtyFiles, baseSha, (pristine) =>
-        captureProtectedPaths(pristine, score.protect),
-      )
+    ? await inStartingState(repoRoot, dirtyFiles, baseSha, (pristine) => captureProtectedPaths(pristine, score.protect))
     : undefined;
   // A `moreLike` patch is resolved and tried against the starting state here, before any candidate exists.
   const exploring = options.explore
-    ? await inStartingState(options.repoRoot, dirtyFiles, baseSha, (pristine) =>
-        openExplore(pristine, options.moreLike),
-      )
+    ? await inStartingState(repoRoot, dirtyFiles, baseSha, (pristine) => openExplore(pristine, options.moreLike))
     : undefined;
   const created: Array<string | undefined> = new Array(approaches.length).fill(undefined);
   const unsettled = new Map<string, string>();
@@ -618,7 +623,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       options.signal,
       options.verifyTimeoutMs ?? defaultTimeoutMs,
     );
-    if (result.cleanupUnconfirmed) unsettled.set(worktree, result.output);
+    if (result.cleanupUnconfirmed) unsettled.set(worktree, endOf(result.output, 4000));
     return result;
   };
   const requireSettlement = () => {
@@ -630,8 +635,8 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
   const executeOne = async (approach: string, index: number): Promise<CandidateRunResult> => {
     let worktree = "";
     try {
-      if (created[index]) await removeDetachedWorktree(options.repoRoot, created[index]!);
-      worktree = await createDetachedWorktree(options.repoRoot, index, dirtyFiles);
+      if (created[index]) await removeDetachedWorktree(repoRoot, created[index]!);
+      worktree = await createDetachedWorktree(repoRoot, index, dirtyFiles, baseSha);
       created[index] = worktree;
       await exploring?.seed(worktree);
       const run = await options.runCandidate({ index, approach, worktree, signal: options.signal });
@@ -644,7 +649,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       // Paths the caller protected go back to the starting state before the diff is taken or anything is verified,
       // so an edit to the measurement is neither verified against, scored with, nor applied.
       const protectedChanged = guarded ? await restoreProtectedPaths(worktree, guarded) : [];
-      const { diff, changedFiles } = await collectWorktreeChanges(worktree, baseSha, dirtyFiles);
+      const { diff, changedFiles, leftOut } = await collectWorktreeChanges(worktree, baseSha, dirtyFiles, notCopied);
       // Taken at the same moment as the diff: what verification writes afterwards is in neither.
       const patchProblem = await exploring?.capture(index, worktree, changedFiles);
       const verify = options.verifyCommand
@@ -663,6 +668,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
         verifyOutput: verify.output,
         ...(run.error ? { error: run.error } : {}),
         ...(protectedChanged.length ? { protectedChanged } : {}),
+        ...(leftOut.length ? { leftOut } : {}),
         ...(patchProblem ? { patchProblem } : {}),
       };
     } catch (error) {
@@ -712,12 +718,12 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       // while another candidate or another measurement competes for the machine.
       const measure = async (worktree: string): Promise<ScoreMeasurement> => {
         const run = await runScoreCommand(worktree, score.command, options.signal, options.verifyTimeoutMs ?? 45_000);
-        if (run.cleanupUnconfirmed) unsettled.set(worktree, run.output);
+        if (run.cleanupUnconfirmed) unsettled.set(worktree, endOf(run.output, 4000));
         requireSettlement();
         return run.value === null ? { value: null, error: run.error } : { value: run.value };
       };
       // The baseline is a fresh worktree of the same commit and uncommitted files the candidates started from.
-      const baselineWorktree = await createDetachedWorktree(options.repoRoot, "baseline", dirtyFiles, baseSha).catch(
+      const baselineWorktree = await createDetachedWorktree(repoRoot, "baseline", dirtyFiles, baseSha).catch(
         () => undefined,
       );
       if (baselineWorktree) created.push(baselineWorktree);
@@ -742,6 +748,7 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
           ? { preservedPatchesDir: shown.preserved.dir, preservedPatches: shown.preserved.patches }
           : {}),
         ...(decision ? { score: decision.report } : {}),
+        ...(notCopied.length ? { notCopied } : {}),
       };
     }
     const command = options.verifyCommand;
@@ -795,20 +802,32 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
 
     let applied = false;
     const autoAllowed = options.autoApplyAllowed !== false;
+    // Those kept before a candidate ran again do not have what it made then.
+    const keepPatches = async () => {
+      if (!preserved || retriedCandidates.length) preserved = (await preserveCompletedCandidates(settled)) ?? preserved;
+    };
     if (winnerIndex !== null && options.applyWinner !== false && !inconclusive) {
-      if (autoAllowed) {
+      const stopped = options.signal?.aborted;
+      if (autoAllowed && !stopped) {
         const winner = settled[winnerIndex];
-        if (winner && winner.worktree) {
-          applied = await applyWorktreeChanges(options.repoRoot, winner.worktree, winner.changedFiles);
+        try {
+          const start = { commit: baseSha, uncommitted: dirtyFiles };
+          applied = await applyWorktreeChanges(repoRoot, winner.worktree, winner.changedFiles, start);
+        } catch (error) {
+          // The worktree is removed, so the patch is what stays of the winner, unless that disk is full too.
+          needsDecision = true;
+          await keepPatches().catch(() => {});
+          const patch = preserved?.patches.find((kept) => kept.candidateIndex === winnerIndex)?.patchPath;
+          rationale += ` ${(error as Error).message}${patch ? ` Its patch is kept: ${patch}` : ""}`;
         }
       } else {
         needsDecision = true;
-        preserved ??= await preserveCompletedCandidates(settled);
-        rationale += " Auto is off: preserved winning patch; ask the operator before applying.";
+        await keepPatches();
+        rationale += stopped
+          ? " The tournament was stopped, so nothing was applied. The patches are preserved."
+          : " Auto is off: preserved winning patch; ask the operator before applying.";
       }
-    } else if (inconclusive && !preserved) {
-      preserved = await preserveCompletedCandidates(settled);
-    }
+    } else if (inconclusive) await keepPatches();
     return {
       candidates: settled,
       winnerIndex,
@@ -820,12 +839,13 @@ export async function runWorktreeTournament(options: TournamentOptions): Promise
       ...(inconclusive ? { inconclusive: true } : {}),
       ...(comparativeRequired ? { comparativeRequired: true } : {}),
       ...(decision ? { score: decision.report } : {}),
+      ...(notCopied.length ? { notCopied } : {}),
     };
   } finally {
     await Promise.all(
       created
         .filter((wt): wt is string => wt !== undefined && !unsettled.has(wt))
-        .map((wt) => removeDetachedWorktree(options.repoRoot, wt)),
+        .map((wt) => removeDetachedWorktree(repoRoot, wt)),
     );
     await exploring?.close();
   }

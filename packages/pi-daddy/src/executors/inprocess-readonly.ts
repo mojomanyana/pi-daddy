@@ -19,7 +19,13 @@ export interface StreamRegistry {
     model: unknown,
     context: { messages: Array<{ role: string; content: Array<{ type: string; text: string }>; timestamp: number }> },
     options?: { signal?: AbortSignal; reasoning?: string },
-  ): { result(): Promise<{ content?: Array<{ type?: string; text?: string }> }> };
+  ): {
+    result(): Promise<{
+      content?: Array<{ type?: string; text?: string }>;
+      stopReason?: string;
+      errorMessage?: string;
+    }>;
+  };
 }
 
 export interface InProcessReadOnlyInput {
@@ -44,10 +50,14 @@ export interface InProcessReadOnlyResult {
   readonly modelUsed: string;
 }
 
-const MAX_FILES = 12;
-const MAX_FILE_BYTES = 32 * 1024;
-const MAX_TOTAL_BYTES = 48 * 1024;
-const MAX_REVIEW_BYTES = 64 * 1024;
+/** The files of one request, together. About 100,000 tokens: more does not fit beside an answer in most models. */
+const MAX_TOTAL_BYTES = 400 * 1024;
+
+/** `most` characters, or as many as a small model holds beside the question and its answer: two for each token. */
+export function roomIn(model: unknown, most: number): number {
+  const tokens = (model as { contextWindow?: unknown } | undefined)?.contextWindow;
+  return typeof tokens === "number" && tokens > 0 ? Math.min(most, 2 * tokens) : most;
+}
 
 const ROLE_INSTRUCTIONS: Record<ReadOnlyRole, string> = {
   review:
@@ -78,7 +88,7 @@ export function resolveTierModel(
 export async function loadBoundedWorkspaceFiles(
   cwd: string,
   files: readonly string[],
-  purpose: "ordinary" | "review" = "ordinary",
+  room = MAX_TOTAL_BYTES,
 ): Promise<{ blocks: string[]; filesRead: string[]; skippedFiles: string[]; reviewedDigests: string[] }> {
   const root = resolve(cwd);
   const blocks: string[] = [];
@@ -87,12 +97,11 @@ export async function loadBoundedWorkspaceFiles(
   const skippedFiles: string[] = [];
   let totalBytes = 0;
 
-  for (const rel of files.slice(0, MAX_FILES)) {
+  for (const rel of files) {
     const abs = resolve(root, rel);
     const name = relative(root, abs);
     if (
       !name ||
-      rel.length > 500 ||
       (process.platform === "win32" &&
         name
           .split(sep)
@@ -107,7 +116,7 @@ export async function loadBoundedWorkspaceFiles(
       /[\p{Cc}\p{Cf}]/u.test(rel) ||
       (process.platform === "win32" && (/^[/\\]{2}/.test(rel) || /:/.test(rel.replace(/^[a-z]:[\\/]/i, ""))))
     ) {
-      skippedFiles.push(`${rel} (outside workspace)`);
+      skippedFiles.push(`${rel} (outside the workspace)`);
       continue;
     }
     try {
@@ -118,8 +127,13 @@ export async function loadBoundedWorkspaceFiles(
       }
       if ((await realpath(abs)) !== resolve(await realpath(root), name)) throw Error("Review path changed");
       const info = await lstat(abs, { bigint: true });
-      if (!info.isFile() || info.nlink !== 1n || info.size > BigInt(MAX_FILE_BYTES)) {
-        skippedFiles.push(`${rel} (oversized or non-file)`);
+      if (!info.isFile() || info.nlink !== 1n) {
+        skippedFiles.push(`${rel} (not a file of its own)`);
+        continue;
+      }
+      const left = room - totalBytes;
+      if (info.size > BigInt(left)) {
+        skippedFiles.push(`${rel} (${info.size} bytes; one request holds ${room} bytes, and ${left} were left)`);
         continue;
       }
       // Follow the same size and identity rules as the review receipt.
@@ -155,11 +169,7 @@ export async function loadBoundedWorkspaceFiles(
       }
       const raw = data.toString("utf8");
       if (raw.includes("\0") || !Buffer.from(raw).equals(data)) {
-        skippedFiles.push(`${rel} (binary)`);
-        continue;
-      }
-      if (totalBytes + data.length > (purpose === "review" ? MAX_REVIEW_BYTES : MAX_TOTAL_BYTES)) {
-        skippedFiles.push(`${rel} (budget reached)`);
+        skippedFiles.push(`${rel} (not text)`);
         continue;
       }
       totalBytes += data.length;
@@ -184,19 +194,17 @@ export async function runInProcessReadOnly(input: InProcessReadOnlyInput): Promi
   const { blocks, filesRead, skippedFiles, reviewedDigests } = await loadBoundedWorkspaceFiles(
     input.cwd,
     input.files ?? [],
-    input.role === "review" ? "review" : "ordinary",
+    roomIn(model, MAX_TOTAL_BYTES),
   );
-  const promptParts = [
-    ROLE_INSTRUCTIONS[input.role],
-    "",
-    "=== QUESTION / REQUIREMENTS ===",
-    input.question.slice(0, 6000),
-  ];
+  const promptParts = [ROLE_INSTRUCTIONS[input.role], "", "=== QUESTION / REQUIREMENTS ===", input.question];
   if (input.extraContext?.trim()) {
-    promptParts.push("", "=== EXTRA CONTEXT ===", input.extraContext.trim().slice(0, 16_000));
+    promptParts.push("", "=== EXTRA CONTEXT ===", input.extraContext.trim());
   }
   if (blocks.length > 0) {
     promptParts.push("", ...blocks);
+  }
+  if (skippedFiles.length > 0) {
+    promptParts.push("", "=== FILES YOU DO NOT SEE (say so in your answer) ===", ...skippedFiles);
   }
   const reasoning = input.reasoning ?? (input.role === "investigate" ? "low" : "medium");
   const stream = input.registry.streamSimple(
@@ -218,9 +226,18 @@ export async function runInProcessReadOnly(input: InProcessReadOnlyInput): Promi
     .map((c) => c.text!)
     .join("\n")
     .trim();
+  const early =
+    message?.stopReason === "length"
+      ? "it reached the greatest length of this model."
+      : message?.stopReason === "error" && (message.errorMessage || "the request failed");
+  if (early && !text)
+    throw new Error(
+      `${label} gave no answer: ${early.replace(/\.$/, "")}. ` +
+        "If the request was too long for this model, name fewer files.",
+    );
   return {
     role: input.role,
-    text: text || "(no output returned)",
+    text: early ? `${text}\n[The answer stops here: ${early}]` : text || "(no output returned)",
     filesRead,
     reviewedDigests,
     skippedFiles,

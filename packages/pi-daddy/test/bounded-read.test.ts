@@ -66,6 +66,43 @@ test("the deadline is checked BETWEEN chunks, not only before the first — HOIS
   }
 });
 
+test("a small file takes a small buffer, however large the limit is — ALLOCATE the limit and this fails", async () => {
+  // A limit is far above what real files need. Eight sub-agents that end together would otherwise take eight times it.
+  const dir = scratch();
+  try {
+    const path = join(dir, "small.json");
+    writeFileSync(path, "{}");
+    const buffers: number[] = [];
+    const read = (size?: number) =>
+      readBoundedFile(
+        path,
+        { maxBytes: 64 * 1024 * 1024, timeoutMs: 2000 },
+        {
+          open: async (file, flags) => {
+            const handle = await open(file, flags);
+            const { stat } = handle;
+            if (size !== undefined)
+              handle.stat = (async () => Object.assign(await stat.call(handle), { size })) as typeof handle.stat;
+            return handle;
+          },
+          read: (handle, buffer, offset, length, position) => {
+            buffers.push(buffer.length);
+            return handle.read(buffer, offset, length, position);
+          },
+          close: (handle) => handle.close(),
+        },
+      );
+    assert.deepEqual(await read(), { ok: true, text: "{}" });
+    assert.ok(Math.max(...buffers) <= 128 * 1024, String(buffers));
+    // A file that is longer than it said, but within the limit, is read whole.
+    const grown = "grown ".repeat(100_000);
+    writeFileSync(path, grown);
+    assert.deepEqual(await read(2), { ok: true, text: grown });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a file whose size understates its content is refused, not silently truncated — DELETE the grew-while-reading branch and this fails", async () => {
   // The docstring advertises the size bound as "checked twice ... because a file can grow between the two",
   // and review measured only the first check forced: deleting the second left all 887 tests passing while it

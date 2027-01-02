@@ -66,6 +66,8 @@ export const ENV_CONTEXT = "PI_DADDY_CONTEXT";
 /** Worker metrics are display only unless the operator explicitly opts in. */
 export const ENV_WORKER_CONTEXT = "PI_DADDY_WORKER_CONTEXT";
 export const ENV_REVIEW_FOCUS = "PI_DADDY_REVIEW_FOCUS";
+/** `1` shows the full start-up report instead of one line (extensions/session-report.ts). Read, never propagated. */
+export const ENV_VERBOSE = "PI_DADDY_VERBOSE";
 export const ENV_ALLOW_UNRESOLVED_MODELS = "PI_DADDY_ALLOW_UNRESOLVED_MODELS";
 export const ENV_WORKSPACE_REGISTRY = "PI_DADDY_WORKSPACE_REGISTRY";
 export const ENV_WORKSPACE_LEASE_DIR = "PI_DADDY_WORKSPACE_LEASE_DIR";
@@ -104,6 +106,10 @@ export const ENV_EXECUTION_ARCHIVE = "PI_DADDY_EXECUTION_ARCHIVE";
 export const ENV_NATIVE_SESSION_ROOT = "PI_DADDY_NATIVE_SESSION_ROOT";
 export const ENV_RETAIN_NATIVE_SESSIONS = "PI_DADDY_RETAIN_NATIVE_SESSIONS";
 export const ENV_GOVERNANCE = "PI_DADDY_GOVERNANCE";
+/** The folder of a private window, for its sub-agents (src/kernel/private-session.ts). Written, never set by a person. */
+export const ENV_PRIVATE_DIR = "PI_DADDY_PRIVATE_DIR";
+/** The file with a task that is too long for a command line (src/executors/long-texts.ts). Written, never set. */
+export const ENV_TASK_FILE = "PI_DADDY_TASK_FILE";
 /** Optional SSH target and key path for the local dashboard telemetry probe. */
 export const ENV_LLM_TELEMETRY_SSH_TARGET = "PI_DADDY_LLM_TELEMETRY_SSH_TARGET";
 export const ENV_LLM_TELEMETRY_SSH_IDENTITY = "PI_DADDY_LLM_TELEMETRY_SSH_IDENTITY";
@@ -171,6 +177,8 @@ export const GOVERNANCE_ENV_KEYS: readonly string[] = Object.freeze([
   ENV_NATIVE_SESSION_ROOT,
   ENV_RETAIN_NATIVE_SESSIONS,
   ENV_GOVERNANCE,
+  ENV_PRIVATE_DIR,
+  ENV_TASK_FILE,
   ENV_LLM_TELEMETRY_SSH_TARGET,
   ENV_LLM_TELEMETRY_SSH_IDENTITY,
   ENV_LLM_TELEMETRY_SERVICE,

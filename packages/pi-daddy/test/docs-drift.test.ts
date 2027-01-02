@@ -14,6 +14,7 @@ import {
   ENV_FEATURES,
   ENV_OFFER_TOOLS,
   ENV_REVIEW_THINKING,
+  ENV_VERBOSE,
   GOVERNANCE_ENV_KEYS,
 } from "../src/kernel/env-names.ts";
 import { ENV_ACTIVITY_CONTENT, ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
@@ -176,6 +177,8 @@ test("every environment variable the documents name is a current one, and no leg
     ENV_CONTEXT,
     ENV_WORKER_CONTEXT,
     ENV_REVIEW_FOCUS,
+    // The full start-up report instead of one line; read, never propagated.
+    ENV_VERBOSE,
   ]);
   const unknown: string[] = [];
   const legacy: string[] = [];

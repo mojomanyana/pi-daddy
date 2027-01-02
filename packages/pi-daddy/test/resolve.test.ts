@@ -220,6 +220,17 @@ test("a bash grant is honestly not narrow — expandSubsumed shows its true reac
   }
 });
 
+// Breaks if a session with one shell reports a helper that only reads, writes or uses the other shell as an escalation.
+test("PowerShell confers what bash does", () => {
+  const files = ["tool:read", "tool:write", "tool:edit", "tool:edit-diff", "tool:grep", "tool:find", "tool:ls"];
+  for (const shell of ["tool:bash", "tool:powershell"])
+    assert.deepEqual(
+      R({ requested: [...files, "tool:bash", "tool:powershell"], parentGrant: [shell] }).denied,
+      [],
+      shell,
+    );
+});
+
 test("the ledger records what was approved and where the yes came from", () => {
   const result = resolve({
     requested: ["tool:write"],

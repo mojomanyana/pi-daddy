@@ -9,10 +9,43 @@
 import { spawn } from "node:child_process";
 import { runWindowsJob } from "./windows-job.ts";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join, resolve } from "node:path";
 import type { OwnedChildRunRequest, OwnedChildRunResult } from "./owned-worker.ts";
 import type { CapturedWorkerIdentity } from "../kernel/captured-worker-contract.ts";
+
+/** What an installed Pi is started through: its own file, or the launcher npm or pnpm writes, which adds nothing. */
+const PI_CLI = /[\\/]pi-coding-agent[\\/]dist[\\/](?:bundle[\\/])?cli\.js$/;
+const PI_LAUNCHER = /[\\/]pi-coding-agent[\\/]dist[\\/](?:bundle[\\/])?cli\.js"\s+(?:%\*|"\$@")\s*$/m;
+const isInstalledPi = (file: string) =>
+  PI_CLI.test(realpathSync.native(file)) ||
+  (statSync(file).size < 10_000 && PI_LAUNCHER.test(readFileSync(file, "utf8")));
+
+/**
+ * The running Pi's cli.js, when a sub-agent should start with it to get the same version: `pi` is not on PATH, or is
+ * just another installed Pi. Undefined for any other `pi`, such as the user's own launcher that adds a provider, and
+ * when this Pi has no cli.js (compiled or embedded). The caller then starts `pi`, as before.
+ */
+export function runningPi(): string | undefined {
+  try {
+    const cli = realpathSync.native(process.argv[1] ?? "");
+    if (!PI_CLI.test(cli)) return undefined;
+    const names = process.platform === "win32" ? ["pi.exe", "pi.cmd"] : ["pi"];
+    const folders = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+    for (const file of folders.flatMap((dir) => names.map((name) => join(dir, name)))) {
+      try {
+        accessSync(file, constants.X_OK);
+        if (!statSync(file).isFile()) continue;
+      } catch {
+        continue;
+      }
+      return isInstalledPi(file) ? cli : undefined;
+    }
+    return cli;
+  } catch {
+    return undefined;
+  }
+}
 
 function resolvePortableExecutable(
   command: string,

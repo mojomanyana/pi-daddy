@@ -69,13 +69,13 @@ import { republishable } from "./approvals.ts";
 import { storedGrantSessionState } from "./stored-grant-session.ts";
 import { nativeSessionRootFromEnv, type NativeSessionHost } from "../src/executors/native-session-target.ts";
 import { createHandoffStager, type ParentSession } from "./context-staging.ts";
-import { join } from "node:path";
 import { readFileSync, statSync } from "node:fs";
 import { readBoundedTextSync } from "../src/kernel/bounded-read-sync.ts";
 import { ENV_CHILD_MCP } from "../src/kernel/env-names.ts";
 import { childMcpSwitch } from "../src/kernel/mcp.ts";
 import { childMcpFacts, settleMcpPin } from "./child-mcp-host.ts";
-import { agentDir, projectSettingsPath } from "../src/kernel/project-paths.ts";
+import { contextForksDir, projectSettingsPath } from "../src/kernel/project-paths.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
 import { ENV_ALLOW_UNRESOLVED_MODELS } from "../src/kernel/model-preflight.ts";
 import { beginExtensionLifecycle, rememberChildPublication, type ReloadLifecycle } from "./reload-environment.ts";
 import { reconcileSessionEnvironment } from "./session-environment.ts";
@@ -240,6 +240,8 @@ export interface GrantsSession extends NativeSessionHost {
   parentToolContext?: (
     host?: import("./parent-tool-host.ts").ParentToolHost,
   ) => import("./parent-tool-host.ts").ParentToolContext;
+  /** What Pi's command list shows now, with the file each command came from. Bound by `grants.ts`. */
+  commands?: () => ReturnType<import("@earendil-works/pi-coding-agent").ExtensionAPI["getCommands"]>;
   /** ADR-0016: `SKILL.md` definitions, keyed by name. The format this package spawns from now. */
   ensureDefinitions?: () => Promise<void>;
   definitions: Map<string, SkillDefinition>;
@@ -719,7 +721,7 @@ export function createGrantsSession(
         stageHandoff: (granted, options) =>
           createHandoffStager({
             cwd: session.cwd,
-            forkRoot: join(agentDir(), "context-forks"),
+            forkRoot: contextForksDir(privateFolder()),
             ...(session.parentSession ? { parentSession: session.parentSession } : {}),
           })(granted, options),
         catalog: await delegationCatalog(session),

@@ -47,3 +47,7 @@ export interface OperationAccess {
 export function validOperationId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}$/.test(value);
 }
+/** A job that the package Director started in the background. Nobody sits in front of it to answer a question. */
+export function directorOperation(id: unknown): boolean {
+  return typeof id === "string" && id.startsWith("director:");
+}

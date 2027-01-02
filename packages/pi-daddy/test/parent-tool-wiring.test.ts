@@ -42,6 +42,7 @@ import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
 const KEYS = [
   ...GRANT_ENV_KEYS,
+  "PI_DADDY_VERBOSE", // the full start-up report
   ENV_PARENT_TOOLS,
   ENV_WORKSPACE_REGISTRY,
   "PI_DADDY_GATED",
@@ -387,7 +388,7 @@ test("a refusal in the parent's own tool pipeline reaches the child as an error,
 
 test("describe and the startup summary say which declared tools the root runs for the child", async () => {
   const f = await harness(
-    { PI_DADDY_GRANT: "agent:scout-public,tool:read,tool:scout_research,tool:delegate" },
+    { PI_DADDY_GRANT: "agent:scout-public,tool:read,tool:scout_research,tool:delegate", PI_DADDY_VERBOSE: "1" },
     { definitions: true },
   );
   try {
@@ -673,7 +674,10 @@ test("a child that holds a parent-run tool is never retried nor marked replayabl
 test("the startup summary, /grants and describe show parent-run and replay-safe definitions side by side", async () => {
   // Integration of parent-run tools with the automatic retry (2026-11-17): disjoint sets, each named once.
   const f = await harness(
-    { PI_DADDY_GRANT: "agent:scout-public,agent:look,tool:read,tool:scout_research,tool:delegate" },
+    {
+      PI_DADDY_GRANT: "agent:scout-public,agent:look,tool:read,tool:scout_research,tool:delegate",
+      PI_DADDY_VERBOSE: "1",
+    },
     { definitions: true, more: { look: "read" } },
   );
   try {

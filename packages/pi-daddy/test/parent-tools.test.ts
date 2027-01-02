@@ -348,8 +348,10 @@ test("a request has one exact shape, an allowlisted tool and bounded arguments",
   const fill = (bytes: number) => ({ q: "x".repeat(bytes - '{"q":""}'.length) });
   assert.equal(Buffer.byteLength(JSON.stringify(fill(MAX_PARENT_TOOL_ARGUMENT_BYTES))), MAX_PARENT_TOOL_ARGUMENT_BYTES);
   assert.ok(!("refusal" in parseParentToolCall({ ...good, arguments: fill(MAX_PARENT_TOOL_ARGUMENT_BYTES) })));
+  // A long question or note is ordinary work (until 2026-12-29 more than 64 KiB was refused).
+  assert.ok(MAX_PARENT_TOOL_ARGUMENT_BYTES >= 640 * 1024);
   assert.deepEqual(parseParentToolCall({ ...good, arguments: fill(MAX_PARENT_TOOL_ARGUMENT_BYTES + 1) }), {
-    refusal: PARENT_TOOL_REFUSALS.oversized,
+    refusal: "the arguments are 1,048,577 bytes long and may be at most 1,048,576; send less text in one call",
   });
 });
 
@@ -371,6 +373,13 @@ test("only text crosses from a result: details are never read and other parts ar
     assert.deepEqual(parentToolResultText(value), { text: "", truncated: false });
   const long = parentToolResultText({ content: [{ type: "text", text: "€".repeat(MAX_PARENT_TOOL_RESULT_BYTES) }] });
   assert.equal(long.truncated, true);
+  // A sub-agent gets what the session itself would get from the same call: a long brief crosses whole.
+  const brief = "One line of a research brief, пример 漢字.\n".repeat(15_000);
+  assert.ok(Buffer.byteLength(brief) > 640 * 1024);
+  assert.deepEqual(parentToolResultText({ content: [{ type: "text", text: brief }] }), {
+    text: brief,
+    truncated: false,
+  });
   assert.ok(Buffer.byteLength(long.text) <= MAX_PARENT_TOOL_RESULT_BYTES);
   assert.ok(Buffer.byteLength(long.text) > MAX_PARENT_TOOL_RESULT_BYTES - 3, "cut on a character boundary");
 });
@@ -412,8 +421,8 @@ test("a result is fenced as untrusted evidence the text cannot close or forge", 
   assert.equal(cut[2], "(the tool returned no text)");
   assert.equal(
     cut[3],
-    `[grants ${cutNonce}] the output was truncated to its first ${MAX_PARENT_TOOL_RESULT_BYTES} bytes; ` +
-      "what is above is its beginning, not the whole result.",
+    `[grants ${cutNonce}] only the first 4,194,304 bytes of the output are above. ` +
+      "Ask scout_research for the rest in smaller parts.",
   );
   assert.equal(cut[4], `<<<END ${cutNonce}>>>`);
 });

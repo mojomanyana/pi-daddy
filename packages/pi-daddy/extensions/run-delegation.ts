@@ -7,8 +7,8 @@ import {
   finishDelegationOperation,
   operationFinalScope,
 } from "./delegation-operations.ts";
-import type { OperationClaim } from "../src/kernel/dispatch-operation.ts";
-import { reconcileDelegationCapacity, reserveDelegationCapacity } from "./session-capacity.ts";
+import { directorOperation, type OperationClaim } from "../src/kernel/dispatch-operation.ts";
+import { childMayDelegate, reconcileDelegationCapacity, reserveDelegationCapacity } from "./session-capacity.ts";
 import type { CapacityReservation } from "../src/kernel/capacity.ts";
 import { assertDefinitionIdentity } from "./definition-describe.ts";
 import { replayIfSafe, type AttemptObservation } from "./replay-retry.ts";
@@ -259,6 +259,37 @@ export async function planWithApprovals(
   return { plan, approval, ...(definition ? { definition } : {}) };
 }
 
+/** The model and thinking level this child gets, and who chose them. */
+function chosenRuntime(session: GrantsSession, spec: ChildSpec, ctx: DelegationToolContext, defaultThinking?: string) {
+  const roleModel =
+    !spec.model && spec.agent
+      ? resolveEcosystemRoleModel(spec.agent, ctx.modelRegistry as never, ctx.model)
+      : undefined;
+  return resolveWithDefaultThinking(
+    {
+      definition: spec.agent,
+      explicit: { model: spec.model ?? roleModel, thinking: spec.thinking },
+      session: session.definitionRuntimeOverrides,
+      settings: session.definitionRuntimeSettings,
+      piModel: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+      piThinking: session.currentThinking?.(),
+      authoredPreferences: spec.agent ? session.definitions.get(spec.agent)?.runtimePreferences : undefined,
+      unavailable: (choice) => runtimePairUnavailable(choice, ctx.modelRegistry, session.allowUnresolvedModels),
+    },
+    defaultThinking,
+  );
+}
+
+/** The model a review will run on, as far as it is known before the review starts. */
+function reviewerModel(session: GrantsSession, spec: ChildSpec, ctx: DelegationToolContext): unknown {
+  try {
+    const [, provider, id] = /^(.+?)\/(.+)$/.exec(chosenRuntime(session, spec, ctx, "off").model ?? "") ?? [];
+    return id ? ctx.modelRegistry.find(provider, id) : undefined;
+  } catch {
+    return undefined; // The start says what is wrong with the model.
+  }
+}
+
 /**
  * Plan, gate, audit and run ONE governed child. Shared by `delegate` and `delegate_all`.
  *
@@ -351,6 +382,9 @@ async function runOneDelegationImplementation(
     assertDefinitionIdentity(session, spec, options.definitionBinding?.source);
 
     const { toolCallId, onProgress, askNobody } = options;
+    // Nobody sits in front of a job of Director: Auto may answer for it, a person is not asked.
+    const unattended = directorOperation(spec.operation_id);
+    const approver = askNobody ? null : unattended ? { ui: ctx.ui, hasUI: false, mode: ctx.mode } : ctx;
     // pi resolves a BARE model id to an unauthenticated provider and the child dies at startup — the id
     // alone is not enough, it must be qualified with its provider (`Model<Api>` carries both).
     const defaultModel = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
@@ -360,26 +394,8 @@ async function runOneDelegationImplementation(
       modelSource: spec.model ? "explicit" : "pi",
       thinkingSource: "pi",
     };
-    const roleEcosystemModel =
-      !spec.model && spec.agent
-        ? resolveEcosystemRoleModel(spec.agent, ctx.modelRegistry as never, ctx.model)
-        : undefined;
     try {
-      configured =
-        options.resolvedRuntime ??
-        resolveWithDefaultThinking(
-          {
-            definition: spec.agent,
-            explicit: { model: spec.model ?? roleEcosystemModel, thinking: spec.thinking },
-            session: session.definitionRuntimeOverrides,
-            settings: session.definitionRuntimeSettings,
-            piModel: defaultModel,
-            piThinking: session.currentThinking?.(),
-            authoredPreferences: spec.agent ? session.definitions.get(spec.agent)?.runtimePreferences : undefined,
-            unavailable: (choice) => runtimePairUnavailable(choice, ctx.modelRegistry, session.allowUnresolvedModels),
-          },
-          options.defaultThinking,
-        );
+      configured = options.resolvedRuntime ?? chosenRuntime(session, spec, ctx, options.defaultThinking);
     } catch (error) {
       runtimeRefusal = structuredRefusal("MODEL_UNRESOLVED", `runtime selection refused: ${String(error)}`);
     }
@@ -389,7 +405,8 @@ async function runOneDelegationImplementation(
       preflightModel(configured.model, ctx.modelRegistry, session.modelResolutionCache, session.allowUnresolvedModels);
     // Outage recovery: if an explicitly selected role model fails preflight, offer "Use session model once"
     // or "Choose a new default" from compatible configured models, then continue only the interrupted step.
-    if (modelRefusal && !options.inspection && configured.model && configured.model !== defaultModel && !askNobody) {
+    const mayAsk = !askNobody && !unattended;
+    if (modelRefusal && !options.inspection && configured.model && configured.model !== defaultModel && mayAsk) {
       const recovered = await recoverUnavailableRoleModel({
         role: spec.agent ?? "specialist",
         failedModel: configured.model,
@@ -409,6 +426,7 @@ async function runOneDelegationImplementation(
       }
     }
     const request = {
+      operation_id: spec.operation_id,
       task: spec.task,
       agent: spec.agent,
       tools: spec.tools,
@@ -460,7 +478,8 @@ async function runOneDelegationImplementation(
     let approvalOutcome: ApprovalOutcome | undefined;
     let plan: ReturnType<typeof planDelegation>;
 
-    const guardedWorkspace = spec.workspace || (options.waitForWriter && options.taskAdmission);
+    const onlyReading = options.taskAdmission?.onlyReading;
+    const guardedWorkspace = spec.workspace || onlyReading || (options.waitForWriter && options.taskAdmission);
     if (guardedWorkspace && !executorRefusal && !modelRefusal && !capacityRefusal) {
       // Check non-liftable refusals before taking a lease, and take the lease before asking a human. This
       // preserves both anti-race rules: a doomed spawn cannot bank approval, and a conflicting writer starts
@@ -470,6 +489,8 @@ async function runOneDelegationImplementation(
       options.onDefinition?.(preview.definition);
       if (plan.ok || shouldSeekApproval(plan.result)) {
         try {
+          if (onlyReading && governedWorkspaceAccess("read", plan.requested) === "write")
+            throw new GovernanceRefusal(structuredRefusal("EXECUTOR_UNAVAILABLE", onlyReading));
           const access = governedWorkspaceAccess(spec.workspace?.access ?? "read", plan.requested);
           if (options.waitForWriter && access === "write") {
             const folder = spec.workspace
@@ -501,7 +522,7 @@ async function runOneDelegationImplementation(
             });
             request.correlation = preparedWorkspace.correlation;
           }
-          const gated = await planWithApprovals(session, request, planContext, askNobody ? null : ctx, signal);
+          const gated = await planWithApprovals(session, request, planContext, approver, signal);
           plan = gated.plan;
           options.onDefinition?.(gated.definition);
           approvalOutcome = gated.approval;
@@ -520,7 +541,7 @@ async function runOneDelegationImplementation(
         session,
         request,
         planContext,
-        askNobody || executorRefusal || modelRefusal || capacityRefusal ? null : ctx,
+        executorRefusal || modelRefusal || capacityRefusal ? null : approver,
         signal,
       );
       plan = gated.plan;
@@ -618,13 +639,15 @@ async function runOneDelegationImplementation(
     });
     if (!options.operationClaim)
       await options.taskObservation?.(ids.executionId, "delegation", "admitted", "Delegation admitted");
+    // Read now: after /new Pi closes ctx, and reading it when the sub-agent has ended would throw its answer away.
+    const childRoot = preparedWorkspace?.workspace.root ?? ctx.cwd;
     const preEditSnapshot = !isReadOnlyCapabilitySet(plan.effective)
-      ? snapshotWorkspaceDirtyState(preparedWorkspace?.workspace.root ?? ctx.cwd)
+      ? snapshotWorkspaceDirtyState(childRoot)
       : undefined;
     const review = startIndependentReview(
       session,
       spec.agent,
-      preparedWorkspace?.workspace.root ?? ctx.cwd,
+      childRoot,
       plan.effective,
       ids.executionId,
       options.finalAssignment,
@@ -661,7 +684,7 @@ async function runOneDelegationImplementation(
       deadlineAt: options.deadlineAt,
       onDeadline: (deadlineAt) => options.onAttempt?.({ deadlineAt }),
     });
-    const recovery = assessPartialEditRecovery(preparedWorkspace?.workspace.root ?? ctx.cwd, preEditSnapshot, outcome);
+    const recovery = assessPartialEditRecovery(childRoot, preEditSnapshot, outcome);
     if (recovery) {
       outcome = { ...outcome, recovery };
     }
@@ -727,11 +750,13 @@ export function signoffSpec(
 export async function runOneDelegation(
   ...args: Parameters<typeof runOneDelegationImplementation>
 ): Promise<DelegationOutcome> {
-  const [session, , ids, budget, ctx, signal] = args;
+  const [session, , ids, , ctx, signal] = args;
   let spec = args[1];
+  const budget = args[3] ?? (childMayDelegate(session, spec) ? undefined : 0);
+  args[3] = budget;
   const assignment =
     args[6]?.standalone && !spec.workspace
-      ? finalReviewAssignment(session, spec.agent, ctx.cwd, args[6].toolCallId)
+      ? finalReviewAssignment(session, spec.agent, ctx.cwd, args[6].toolCallId, () => reviewerModel(session, spec, ctx))
       : undefined;
   const signoff = assignment ? signoffSpec(spec, assignment) : undefined;
   if (signoff) args[1] = spec = signoff.spec;

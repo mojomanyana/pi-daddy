@@ -270,15 +270,21 @@ test("operation bridge reads owner facts and refuses a different session or cwd"
       text,
       "native-owner lifecycle survives a new session object",
     );
-    const second = await auto.operations!.claim({
-      operationId: "review:two",
-      requestDigest: "b".repeat(64),
-      executionId: "exec:second",
-      cwd: root,
-      workspaceId: null,
-    });
+    // Sixteen of the largest answers there can be fill the room; the first report is then the first to go.
     const secondText = "x".repeat(4 * 1024 * 1024);
-    await finish(second, secondText);
+    const largest = async (id: string) => {
+      const owned = await auto.operations!.claim({
+        operationId: id,
+        requestDigest: "b".repeat(64),
+        executionId: `exec:${id}`,
+        cwd: root,
+        workspaceId: null,
+      });
+      await finish(owned, secondText);
+    };
+    for (let index = 0; index < 15; index++) await largest(`review:big-${index}`);
+    assert.equal((await read("actual", root, true)).final.text, text, "one large report does not push out the others");
+    await largest("review:two");
     assert.equal(
       (await read("actual", root, true)).final.state,
       "unavailable",
@@ -312,11 +318,7 @@ test("operation bridge reads owner facts and refuses a different session or cwd"
       });
       await finish(tiny, "x");
     }
-    assert.equal(
-      (await read("next-session", root, true, "tiny:0")).final.state,
-      "unavailable",
-      "tiny finals also have an entry-count bound",
-    );
+    assert.equal((await read("next-session", root, true, "tiny:0")).final.text, "x", "their number does not count");
     assert.equal((await read("next-session", root, true, "tiny:128")).final.text, "x");
     await auto.close();
     const unavailable = await read("next-session");

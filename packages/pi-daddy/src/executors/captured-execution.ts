@@ -1,8 +1,9 @@
 /** Assemble the qualified owner and primary final channel; optional observations cannot replace either. */
-import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { closedFolder } from "../kernel/closed-folder.ts";
+import { longTextsInFiles } from "./long-texts.ts";
 import { runOwnedChild, type OwnedChildRunRequest, type OwnedChildRunResult } from "./owned-worker.ts";
 import type { BoundedReadCleanupError } from "../kernel/bounded-read.ts";
 import { ChildFinalCapture, type ChildFinal } from "./child-final.ts";
@@ -11,6 +12,7 @@ export interface CapturedExecutionResult extends OwnedChildRunResult {
   diagnostics: string;
   diagnosticsTruncated: boolean;
 }
+
 export async function runCapturedExecution(
   request: Omit<OwnedChildRunRequest, "ownershipDir" | "captureStdout"> & {
     sessionPath: string;
@@ -18,9 +20,11 @@ export async function runCapturedExecution(
   },
   runOwned: typeof runOwnedChild = runOwnedChild,
 ): Promise<CapturedExecutionResult> {
-  let directory: string;
+  let directory: string, texts: Awaited<ReturnType<typeof longTextsInFiles>>;
   try {
-    directory = await mkdtemp(join(tmpdir(), "pi-daddy-owner-"));
+    // The job owner refuses a folder that other accounts can open.
+    directory = await closedFolder(tmpdir(), "pi-daddy-owner-");
+    texts = await longTextsInFiles(request.args);
   } catch (error) {
     const reason = `ownership directory unavailable before helper launch: ${String(error)}`;
     return {
@@ -37,7 +41,7 @@ export async function runCapturedExecution(
     };
   }
   const capture = new ChildFinalCapture(request.onOutput, request.onReadCleanup);
-  const args = [...request.args];
+  const { args } = texts;
   if (request.terminalUi) {
     const extension = (name: string) =>
       fileURLToPath(new URL("./" + name + (import.meta.url.endsWith(".ts") ? ".ts" : ".js"), import.meta.url));
@@ -52,6 +56,7 @@ export async function runCapturedExecution(
   const output = await runOwned({
     ...request,
     args,
+    env: { ...(request.env ?? process.env), ...texts.env },
     ownershipDir: join(directory, "ownership"),
     captureStdout: false,
     stopOnOutputLimit: false,
@@ -59,7 +64,7 @@ export async function runCapturedExecution(
       if (stream === "stdout") capture.observe(Buffer.from(bytes));
       request.onObservation?.(stream, bytes);
     },
-  });
+  }).finally(texts.remove);
   const fork = args.indexOf("--fork") >= 0;
   const id = args.indexOf("--session-id");
   const final = await capture.finish(request.sessionPath, fork && id >= 0 ? args[id + 1] : undefined);

@@ -15,15 +15,22 @@ import { extname, isAbsolute, resolve } from "node:path";
 export interface EditCheckFailure {
   /** The check as a person would type it, with the path as the model named it, e.g. "node --check lib/area.cjs". */
   command: string;
-  /** What the check printed, trimmed, at most 1,200 characters (keep the start: the first error matters most). */
+  /** What the check printed, trimmed; of more than 4,000 characters the start (where) and the end (why). */
   output: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 5_000;
-const MAX_FILE_BYTES = 1_000_000;
-const MAX_OUTPUT_CHARS = 1_200;
-const MAX_BUFFER = 64 * 1024;
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const START_CHARS = 2_500;
+const END_CHARS = 1_500;
+/** A check prints the broken line, and a mark under it: for a file that is one line, twice the file. */
+const MAX_BUFFER = 4 * MAX_FILE_BYTES;
 const EDIT_TOOLS = new Set(["edit", "write"]);
+/** Files whose own readers accept comments and trailing commas. Every other .json file is read strictly. */
+const JSON_WITH_COMMENTS =
+  /(?:^|[\\/])(?:[tj]sconfig[^\\/]*|\.vscode[\\/][^\\/]+|\.?devcontainer|\.eslintrc|\.babelrc|appsettings[^\\/]*|deno|turbo|wrangler)\.json$/i;
+const withoutComments = (text: string) =>
+  text.replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "$1").replace(/(["\]}\w]\s*),(?=\s*[}\]])/g, "$1");
 /** Exit code the TypeScript child uses for a genuine syntax error, so that no other exit can be mistaken for one. */
 const TS_SYNTAX_EXIT = 3;
 const TS_SCRIPT = `
@@ -39,7 +46,9 @@ try {
   }
 }
 `;
-const PY_SCRIPT = "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8').read(), sys.argv[1])";
+// utf-8-sig: Python itself accepts the byte-order mark that Windows tools write.
+const PY_SCRIPT = "import ast,sys; ast.parse(open(sys.argv[1],encoding='utf-8-sig').read(), sys.argv[1])";
+const PYTHON = process.platform === "win32" ? "python" : "python3";
 
 function childEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -52,7 +61,10 @@ function childEnv(): Record<string, string> {
 
 function cut(text: string): string {
   const trimmed = text.trim();
-  return trimmed.length > MAX_OUTPUT_CHARS ? trimmed.slice(0, MAX_OUTPUT_CHARS) : trimmed;
+  const left = trimmed.length - START_CHARS - END_CHARS;
+  if (left <= 0) return trimmed;
+  const note = `[… ${left} characters left out; the command above prints all of it …]`;
+  return `${trimmed.slice(0, START_CHARS)}\n${note}\n${trimmed.slice(-END_CHARS)}`;
 }
 
 /** Runs a child process; resolves its exit code and printed text, or undefined when it could not run or was killed. */
@@ -77,6 +89,21 @@ function run(file: string, args: string[], timeoutMs: number): Promise<{ code: n
   });
 }
 
+/** JSX in a .js file is something Node cannot parse, and no mistake: `<Name` or `<>` where a value may start. */
+function isJsx(printed: string, text: string): boolean {
+  const [where = "", line = "", marks = ""] = printed.split(/\r?\n/);
+  const column = marks.indexOf("^");
+  const row = Number(/:(\d+)$/.exec(where)?.[1]);
+  if (!/Unexpected token '<'/.test(printed) || column < 0 || !row) return false;
+  const earlier = text.split("\n", row - 1).join("\n") + "\n" + line.slice(0, column);
+  const before = earlier.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "").trimEnd();
+  return (
+    /^<(?:>|(?!script\b)[A-Za-z][\w.:-]*(?:[\s/>]|$))/.test(line.slice(column)) &&
+    /(?:[(,=?:&|{[]|=>|\breturn|\bdefault)$/.test(before) &&
+    /<\/|\/>/.test(text)
+  );
+}
+
 /** Runs the syntax check for one file. undefined when there is no check for it, the check passed, or it could not run. */
 export async function checkEditedFile(
   file: string,
@@ -91,8 +118,9 @@ export async function checkEditedFile(
     if (!info.isFile() || info.size > MAX_FILE_BYTES) return undefined;
 
     if (extension === ".json") {
+      const text = (await readFile(file, "utf8")).replace(/^\uFEFF/, "");
       try {
-        JSON.parse(await readFile(file, "utf8"));
+        JSON.parse(JSON_WITH_COMMENTS.test(file) ? withoutComments(text) : text);
         return undefined;
       } catch (error) {
         return {
@@ -103,13 +131,16 @@ export async function checkEditedFile(
     }
     if (extension === ".js" || extension === ".cjs" || extension === ".mjs") {
       const result = await run(process.execPath, ["--check", file], timeoutMs);
-      if (!result || result.code === 0) return undefined;
-      return { command: `node --check ${display}`, output: cut(result.output) };
+      if (!result || result.code === 0 || isJsx(result.output, await readFile(file, "utf8"))) return undefined;
+      // Outside Windows, Node stops in the middle of a line of more than about 146,000 characters.
+      const reason = /Error/.test(result.output.slice(-END_CHARS)) ? "" : "\n[Node stopped here, before the reason.]";
+      return { command: `node --check ${display}`, output: cut(result.output) + reason };
     }
     if (extension === ".py") {
-      const result = await run("python3", ["-c", PY_SCRIPT, file], timeoutMs);
-      if (!result || result.code === 0) return undefined;
-      return { command: `python3 -c "${PY_SCRIPT}" ${display}`, output: cut(result.output) };
+      const result = await run(PYTHON, ["-c", PY_SCRIPT, file], timeoutMs);
+      // Any other failure is a missing interpreter, such as the Microsoft Store stub, not this file.
+      if (!result || result.code === 0 || !/(?:Syntax|Indentation|Tab)Error/.test(result.output)) return undefined;
+      return { command: `${PYTHON} -c "${PY_SCRIPT}" ${display}`, output: cut(result.output) };
     }
     const result = await run(process.execPath, ["--no-warnings", "-e", TS_SCRIPT, file], timeoutMs);
     if (!result || result.code !== TS_SYNTAX_EXIT) return undefined;

@@ -158,6 +158,37 @@ test("side-panel dashboard enforces token auth and supports steering, auto, work
   }
 });
 
+// Breaks if a long message typed or pasted in the panel is refused or cut again, if letters that take several bytes are
+// broken where two parts of it meet, or if a message that is really too large only gives "Invalid JSON body".
+test("a long message from the panel arrives whole, and one that is too large says so", async () => {
+  const steered: string[] = [];
+  const handle = await startWebDashboard({
+    getState: () => ({}) as WebDashboardState,
+    onSteer: (message) => void steered.push(message),
+  });
+  const send = async (message: string) => {
+    const response = await fetch(`http://127.0.0.1:${handle.port}/api/steer?token=${handle.token}`, {
+      method: "POST",
+      body: JSON.stringify({ message, deliverAs: "followUp" }),
+    });
+    return ((await response.json()) as { error?: string }).error;
+  };
+  try {
+    const long = 'Пример «кавычки» "quotes"\n東京 '.repeat(8_000).trim();
+    assert.ok(long.length > 200_000);
+    assert.equal(await send(long), undefined);
+    assert.ok(steered[0] === long, "the message arrived changed");
+    assert.equal(await send("  "), "Write a message first.");
+    assert.equal(
+      await send("x".repeat(16.1 * 2 ** 20)),
+      "This is 17 MiB and at most 16 MiB fit. Save it as a file in the project and name the file here instead.",
+    );
+    assert.equal(steered.length, 1);
+  } finally {
+    await handle.close();
+  }
+});
+
 test("/grants dashboard notifies with standalone Side Panel guidance and reports errors", async () => {
   const notices: Array<{ message: string; level: "info" | "error" }> = [];
   const ui = { notify: (message: string, level: "info" | "error") => notices.push({ message, level }) };

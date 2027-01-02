@@ -8,6 +8,7 @@ import {
   createAgentSessionServices,
   SessionManager,
   SettingsManager,
+  type AgentSession,
   type AgentSessionRuntime,
   type ExtensionAPI,
   type ExtensionUIContext,
@@ -336,6 +337,116 @@ test("Pi /new in the same folder gets a fresh root, dashboard, delivery guard an
     assert.equal(leases.at(-1)?.sessionId, host.session.sessionManager.getSessionId());
     assert.ok(leases.at(-1)?.isCurrent());
     assert.equal(offline.requests.length, 0);
+  } finally {
+    await host?.dispose();
+    for (const session of sessions) await (await ensureDashboardSessionServer(session)).close();
+    await fixture?.close();
+    for (const [key, value] of saved) value === undefined ? delete process.env[key] : (process.env[key] = value);
+  }
+});
+
+// Breaks if a conversation that takes over the window is taken for a sub-agent of the one before it, or if it switches
+// Auto on again although the user had switched it off.
+test("Pi /resume, /clone and /fork leave a parent in the window, also for a conversation of another folder", async () => {
+  const keys = [...GRANT_ENV_KEYS, "PI_CODING_AGENT_DIR", "PI_DADDY_ACTIVITY_TIMELINE"];
+  const saved = new Map(keys.map((key) => [key, process.env[key]]));
+  const sessions: GrantsSession[] = [];
+  const leases: ProjectMemoryOwner[] = [];
+  let host: AgentSessionRuntime | undefined;
+  let fixture: Awaited<ReturnType<typeof createFixture>> | undefined;
+  try {
+    for (const key of keys) delete process.env[key];
+    process.env.PI_DADDY_ACTIVITY_TIMELINE = "off";
+    const offline = (fixture = await createFixture());
+    const agentDir = join(offline.root, "agent"),
+      saves = join(agentDir, "sessions"),
+      other = join(offline.root, "other");
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    await mkdir(other);
+    host = await createAgentSessionRuntime(
+      async ({ cwd, sessionManager, sessionStartEvent }) => {
+        const services = await createAgentSessionServices({
+          cwd,
+          agentDir,
+          modelRuntime: offline.runtime,
+          settingsManager: SettingsManager.inMemory({}, { projectTrusted: true }),
+          resourceLoaderOptions: {
+            noExtensions: true,
+            noSkills: true,
+            noPromptTemplates: true,
+            noThemes: true,
+            noContextFiles: true,
+            extensionFactories: [
+              (pi) => {
+                const session = createGrantsSession(undefined);
+                sessions.push(session);
+                grants(pi, session);
+                pi.events.on(PROJECT_MEMORY_OWNER_EVENT, (value) => leases.push(value as ProjectMemoryOwner));
+              },
+            ],
+          },
+        });
+        const model = offline.session.model;
+        return {
+          ...(await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent, model })),
+          services,
+          diagnostics: [],
+        };
+      },
+      { cwd: offline.root, agentDir, sessionManager: SessionManager.create(offline.root, saves) },
+    );
+    const live = host;
+    const bind = (session: AgentSession) =>
+      session.bindExtensions({ mode: "tui", uiContext: { notify() {} } as unknown as ExtensionUIContext });
+    live.setRebindSession(bind);
+    await bind(live.session);
+    const parent = async (after: string, cwd = offline.root, auto = true) => {
+      const session = sessions.at(-1)!;
+      const id = live.session.sessionManager.getSessionId();
+      const panel = await ensureDashboardSessionServer(session);
+      const now = {
+        depth: session.depth,
+        cwd: session.cwd,
+        auto: (await session.autoMode!.read()).enabled,
+        memory: leases.at(-1)?.sessionId === id && leases.at(-1)!.isCurrent(),
+        delegate: live.session.getAllTools().some((tool) => tool.name === "delegate"),
+        panel:
+          (await dashboardSessionRequest(panel.socketPath, panel.token, { action: "get" })).observation?.sessionId ===
+          id,
+        owner: session.reloadLifecycle.runtimeSettlement !== undefined,
+      };
+      const owner = process.platform === "linux" && process.arch === "x64";
+      assert.deepEqual(now, { depth: 0, cwd, auto, memory: auto, delegate: true, panel: true, owner }, after);
+      assert.equal(new Set(sessions.map((item) => item.episodeId)).size, sessions.length, after);
+    };
+    await parent("start");
+    await live.session.prompt("Remember this folder.");
+    const first = live.session.sessionManager.getSessionFile()!;
+
+    await live.fork(live.session.sessionManager.getLeafId()!, { position: "at" });
+    await parent("/clone");
+    await live.fork(live.session.getUserMessagesForForking()[0]!.entryId);
+    await parent("/fork");
+    await live.switchSession(first);
+    await parent("/resume");
+    await live.switchSession(first);
+    await parent("/resume of the conversation that is open");
+
+    const elsewhere = SessionManager.create(other, saves);
+    elsewhere.appendMessage({ role: "user", content: "Another folder.", timestamp: Date.now() });
+    elsewhere.appendMessage(live.session.messages.find((entry) => entry.role === "assistant")!);
+    await live.switchSession(elsewhere.getSessionFile()!);
+    await parent("/resume of a conversation of another folder", other);
+    await live.switchSession(first);
+    await parent("/resume back");
+
+    await setAutoApproval(sessions.at(-1)!, false, "command");
+    await live.fork(live.session.sessionManager.getLeafId()!, { position: "at" });
+    await parent("/clone with Auto off", offline.root, false);
+    await live.fork(live.session.getUserMessagesForForking()[0]!.entryId);
+    await parent("/fork with Auto off", offline.root, false);
+    await live.switchSession(first);
+    await parent("/resume with Auto off", offline.root, false);
   } finally {
     await host?.dispose();
     for (const session of sessions) await (await ensureDashboardSessionServer(session)).close();

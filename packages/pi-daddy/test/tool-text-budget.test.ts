@@ -55,7 +55,7 @@ test("the per-item copies keep every shared delegate field and point at delegate
   const child = (tools.get("delegate_all")!.parameters as any).properties.children.items;
   const inspection = (tools.get("delegate")!.parameters as any).properties.inspection;
   assert.equal(inspection.minItems, 1);
-  assert.equal(inspection.maxItems, 4);
+  assert.equal(inspection.maxItems, undefined, "too many files are refused with both numbers, not by Pi's validator");
   assert.equal("inspection" in child.properties, false);
   assert.deepEqual(
     Object.keys(child.properties).sort(),

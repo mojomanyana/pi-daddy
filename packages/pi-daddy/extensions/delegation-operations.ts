@@ -5,6 +5,7 @@ import type { OperationArtifactRef } from "../src/kernel/operation-artifact.ts";
 import type { DashboardResultDescription } from "../src/kernel/dashboard-observation.ts";
 import { dashboardContentEnabled, safeDashboardSummary } from "../src/products/activity-summary.ts";
 import { agentDir } from "../src/kernel/project-paths.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { Type } from "typebox";
@@ -24,8 +25,8 @@ import type { DelegationOutcome } from "./execute-child.ts";
 // Short-lived exact finals for explicit workflow retention. The operation registry/socket
 // remains identity-only; losing this observation never changes the original child result.
 // The native-owner lifecycle survives extension reloads, which create a new GrantsSession.
-const FINAL_BYTES = 4 * 1024 * 1024,
-  FINAL_ENTRIES = 128;
+// Room for thousands of reports of one session; the oldest make place. The saved result keeps each of them for 30 days.
+const FINAL_BYTES = 64 * 1024 * 1024;
 type Final = Extract<NonNullable<DelegationOutcome["final"]>, { state: "complete" }>;
 export interface OperationFinalStore {
   artifacts?: OperationArtifactStore;
@@ -45,7 +46,7 @@ export function bindOperationFinals(
     old = session.reloadLifecycle.operationFinals;
   if (!old || old.lifecycle !== session.reloadLifecycle || old.owner !== owner)
     session.reloadLifecycle.operationFinals = {
-      artifacts: openOperationArtifacts(agentDir(), { sessionId, cwd }),
+      artifacts: openOperationArtifacts(privateFolder() ?? agentDir(), { sessionId, cwd }),
       lifecycle: session.reloadLifecycle,
       owner,
       bytes: 0,
@@ -64,7 +65,7 @@ export function operationFinal(session: GrantsSession, operation: OperationRefer
     return {
       state: "unavailable" as const,
       reason:
-        "exact native final was not retained, expired from the 4 MiB session buffer, or belongs to an earlier session",
+        "exact native final was not retained, expired from the 64 MiB session buffer, or belongs to an earlier session",
     };
   const observed = operation.runtime?.final,
     final = item.final;
@@ -94,7 +95,7 @@ function retainOperationFinal(
     store.bytes -= Buffer.byteLength(old.final.text);
     store.entries.delete(claim.operation.operationId);
   }
-  while (store.bytes + bytes > FINAL_BYTES || store.entries.size >= FINAL_ENTRIES) {
+  while (store.bytes + bytes > FINAL_BYTES) {
     const first = store.entries.entries().next().value!;
     store.bytes -= Buffer.byteLength(first[1].final.text);
     store.entries.delete(first[0]);

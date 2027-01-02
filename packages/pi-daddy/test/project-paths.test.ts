@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
-import { join, sep } from "node:path";
-import { test } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { join, parse, sep } from "node:path";
+import { after, test } from "node:test";
 import * as paths from "../src/kernel/project-paths.ts";
+import { cleanupTempDirs, tempDir } from "./tmp.ts";
+
+after(cleanupTempDirs);
 
 const packageRoot = join(import.meta.dirname, "..");
 
@@ -50,6 +54,39 @@ test("no shipped module outside project-paths.ts spells a pi-daddy .pi path", as
     });
   }
   assert.deepEqual(offenders, []);
+});
+
+// Breaks if a home folder under Git counts as a project again: its scan held every request for seconds.
+test("a repository around Pi's own profile is not a project; one inside it is", async () => {
+  const home = await tempDir("home-repository-");
+  const env = { PI_CODING_AGENT_DIR: join(home, "profile", "agent") };
+  for (const dir of ["profile/agent", "notes/today", "code/app/.git", "code/app/src"])
+    await mkdir(join(home, dir), { recursive: true });
+  assert.equal(paths.inHomeRepository(parse(home).root, env), false, "no repository");
+  await mkdir(join(home, ".git"));
+  for (const dir of [".", "notes/today", "not-there-yet"])
+    assert.equal(paths.inHomeRepository(join(home, dir), env), true, dir);
+  for (const dir of ["code/app", "code/app/src"])
+    assert.equal(paths.inHomeRepository(join(home, dir), env), false, `${dir} has its own`);
+  const elsewhere = { PI_CODING_AGENT_DIR: await tempDir("other-profile-") };
+  assert.equal(paths.inHomeRepository(join(home, "notes"), elsewhere), false, "Pi's profile is not in it");
+});
+
+// Breaks if a folder that the user keeps in the repository of the home folder loses its Git: no state in the brief, and
+// every review compares with nothing (2026-12-29).
+test("a folder in which the home repository tracks files is a project", async () => {
+  const home = await tempDir("home-tracks-");
+  const env = { PI_CODING_AGENT_DIR: join(home, "profile", "agent") };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: home, stdio: "ignore" });
+  git("init", "-q");
+  for (const dir of ["proj/src", "notes"]) {
+    await mkdir(join(home, dir), { recursive: true });
+    await writeFile(join(home, dir, "a.txt"), "a\n");
+  }
+  assert.equal(paths.inHomeRepository(join(home, "proj"), env), true, "nothing tracked yet");
+  git("add", "proj");
+  for (const dir of ["proj", "proj/src"]) assert.equal(paths.inHomeRepository(join(home, dir), env), false, dir);
+  assert.equal(paths.inHomeRepository(join(home, "notes"), env), true, "nothing tracked in this one");
 });
 
 test("every project path lives under <cwd>/.pi/pi-daddy and every user path under <agent>/pi-daddy", () => {

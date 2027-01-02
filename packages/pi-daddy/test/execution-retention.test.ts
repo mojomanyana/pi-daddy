@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
-import { mkdir, readFile, readdir, writeFile, chmod, symlink } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import {
@@ -11,6 +11,7 @@ import {
 } from "../src/governance/execution-retention.ts";
 import { executePlannedChild } from "../extensions/execute-child.ts";
 import { planDelegation } from "../src/kernel/delegate.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
 import grantsExtension from "../extensions/grants.ts";
@@ -71,11 +72,10 @@ test("public concurrent delegation calls retain distinct native attempts and exa
   const dir = await tempDir("p02-public-");
   const bin = join(dir, "bin");
   await mkdir(bin);
-  await writeFile(
-    join(bin, "pi"),
+  await installPiScript(
+    bin,
     `#!${process.execPath}\nprocess.stdout.write(JSON.stringify({type:'fixture',execution:process.env.PI_DADDY_EXECUTION_ID,toolCallId:'forged'})+'\\n');process.stderr.write('diagnostic');\n`,
   );
-  await chmod(join(bin, "pi"), 0o700);
   const values = {
     PATH: bin,
     PI_DADDY_GRANT: "tool:delegate",
@@ -240,7 +240,7 @@ test("observation loss and missing receipt bytes never become complete evidence"
   const dir = await tempDir("p02-loss-");
   const h = beginExecutionRetention(identity, dir);
   h.capture("stdout", Buffer.alloc(1024 * 1024 + 1, 65));
-  h.capture("checkReceipt", Buffer.alloc(1024 * 1024 + 1, 66));
+  h.capture("checkReceipt", Buffer.alloc(4 * 1024 * 1024 + 1, 66));
   h.finish({ ...terminal, aborted: true });
   const m = await manifest((await h.flush()).manifestPath!);
   assert.equal(m.content.stdout.bytes, 1024 * 1024);

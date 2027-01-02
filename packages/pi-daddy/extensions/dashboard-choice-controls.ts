@@ -3,6 +3,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { DashboardSourceSnapshot } from "../src/kernel/dashboard-observation.ts";
 import {
   DASHBOARD_CHOICE_EVENT,
+  choiceRowShows,
   validChoiceAnswer,
   validChoiceDetail,
   validChoiceId,
@@ -106,7 +107,7 @@ export function registerDashboardChoiceOwner(pi: ExtensionAPI, lookup: () => Sou
     },
     currentDetail(sourceGeneration: unknown, detail: DashboardChoiceDetail) {
       const entry = ready(sourceGeneration, detail.id);
-      return !!entry && row(entry, detail.id)?.label === detail.label;
+      return !!entry && choiceRowShows(row(entry, detail.id)?.label ?? "", detail.label);
     },
     async inspect(
       sourceGeneration: unknown,
@@ -121,7 +122,8 @@ export function registerDashboardChoiceOwner(pi: ExtensionAPI, lookup: () => Sou
         assertCurrent();
         const detail = await entry.provider.inspect(id, assertCurrent);
         assertCurrent();
-        if (validChoiceDetail(detail) && detail.id === id && detail.label === label) return structuredClone(detail);
+        if (validChoiceDetail(detail) && detail.id === id && choiceRowShows(label, detail.label))
+          return structuredClone(detail);
       } catch {
         // Provider errors can carry private project text or paths.
       }

@@ -233,7 +233,15 @@ test("only this action carries a longer request line, and it is bounded too", as
     assert.deepEqual(await callParentTool(owner.reference, call), answer("ok"));
     assert.deepEqual(seen, [big]);
     const over = { ...call, arguments: { question: "q".repeat(MAX_PARENT_TOOL_ARGUMENT_BYTES) } };
-    assert.deepEqual(await callParentTool(owner.reference, over), refused(PARENT_TOOL_REFUSALS.oversized));
+    const tooLong = /^the arguments are 1,048,\d+ bytes long and may be at most 1,048,576; send less text in one call$/;
+    const refusal = await callParentTool(owner.reference, over);
+    assert.match(refusal.status === "refused" ? refusal.reason : "", tooLong);
+    // However long it is, the caller hears that, and not that its parent is gone.
+    const farOver = await callParentTool(owner.reference, {
+      ...call,
+      arguments: { question: "q".repeat(3 * MAX_PARENT_TOOL_ARGUMENT_BYTES) },
+    });
+    assert.match(farOver.status === "refused" ? farOver.reason : "", /are 3,145,\d+ bytes long/);
     assert.equal(seen.length, 1);
   } finally {
     await owner.close();

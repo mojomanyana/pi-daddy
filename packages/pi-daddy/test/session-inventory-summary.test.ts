@@ -23,6 +23,8 @@ async function fixture() {
     PI_DADDY_AUTO: "0",
     PI_DADDY_GRANT: "agent:*,tool:delegate,tool:read,tool:write,tool:scout_research",
     PI_DADDY_GATED: "tool:write",
+    // The report these tests read; without it the start-up text is one line (session-report.test.ts).
+    PI_DADDY_VERBOSE: "1",
   });
   for (const [name, tools] of [
     ["reader", "Read"],

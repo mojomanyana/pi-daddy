@@ -49,6 +49,40 @@ test("cleanupTempDirs removes every directory tempDir handed out", async () => {
   );
 });
 
+test("cleanupTempDirs waits for a process that still writes for a moment — DROP maxRetries and this fails", async () => {
+  const env = { ...process.env };
+  delete env[KEEP_ENV];
+  const writer = `
+    const fs = require('node:fs'), dir = require('node:path').join(process.argv[1], 'ownership');
+    console.log('up');
+    for (const end = Date.now() + 300; Date.now() < end; )
+      try {
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir);
+        for (let i = 0; i < 20; i++) fs.writeFileSync(dir + '/' + i, 'x');
+      } catch {}
+  `;
+  await promisify(execFile)(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import assert from 'node:assert/strict'; import { existsSync } from 'node:fs';
+    import { spawn } from 'node:child_process'; import { once } from 'node:events';
+    import { tempDir, cleanupTempDirs } from ${JSON.stringify(new URL("./tmp.ts", import.meta.url).href)};
+    const dir = await tempDir('grants-hygiene-busy-');
+    const child = spawn(process.execPath, ['-e', ${JSON.stringify(writer)}, dir], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const ended = once(child, 'exit');
+    await once(child.stdout, 'data');
+    await cleanupTempDirs();
+    await ended;
+    assert.equal(existsSync(dir), false);
+  `,
+    ],
+    { env, timeout: 10_000 },
+  );
+});
+
 test(`${KEEP_ENV} keeps fixtures on disk for inspection`, async () => {
   // The property the old "left for inspection when a test fails" comment was protecting. It is worth
   // keeping, but as an opt-in rather than as the default that leaked thousands of directories.

@@ -38,12 +38,14 @@ export interface DashboardChoiceRegistration {
   ): Promise<DashboardChoiceOutcome>;
   reply(value: { version: 1; ok: false } | { version: 1; ok: true; close(): void }): void;
 }
+/** Of one line of a question, an option, a reason or an answer: what Bookie keeps. */
+export const CHOICE_LINE_CHARS = 4_000;
 const record = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-const text = (v: unknown, length: number): v is string =>
+const text = (v: unknown): v is string =>
   typeof v === "string" &&
   v.trim() === v &&
   v.length > 0 &&
-  v.length <= length &&
+  v.length <= CHOICE_LINE_CHARS &&
   !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(v);
 const keys = (v: object, allowed: string[]) => Object.keys(v).every((k) => allowed.includes(k));
 export const validChoiceId = (v: unknown): v is string =>
@@ -51,18 +53,21 @@ export const validChoiceId = (v: unknown): v is string =>
 export const validChoiceRevision = (v: unknown): v is string =>
   typeof v === "string" && /^sha256:[a-f0-9]{64}$/.test(v);
 export const validChoiceAnswer = (v: unknown): v is DashboardChoiceAnswer =>
-  record(v) && ((keys(v, ["option"]) && text(v.option, 120)) || (keys(v, ["custom"]) && text(v.custom, 240)));
+  record(v) && ((keys(v, ["option"]) && text(v.option)) || (keys(v, ["custom"]) && text(v.custom)));
+/** A row of the dashboard shows only the start of a long question, with "…" behind it. */
+export const choiceRowShows = (label: string, question: string) =>
+  label === question || (label.length > 1 && label.endsWith("…") && question.startsWith(label.slice(0, -1)));
 export function validChoiceDetail(v: unknown): v is DashboardChoiceDetail {
   if (
     !record(v) ||
     !keys(v, ["id", "label", "title", "revision", "options", "recommendation"]) ||
     !validChoiceId(v.id) ||
-    !text(v.label, 240) ||
-    !text(v.title, 120) ||
+    !text(v.label) ||
+    !text(v.title) ||
     !validChoiceRevision(v.revision) ||
     !Array.isArray(v.options) ||
-    v.options.length > 8 ||
-    !v.options.every((option) => text(option, 120)) ||
+    v.options.length > 100 ||
+    !v.options.every((option) => text(option)) ||
     new Set(v.options).size !== v.options.length
   )
     return false;
@@ -71,9 +76,9 @@ export function validChoiceDetail(v: unknown): v is DashboardChoiceDetail {
     rec === undefined ||
     (record(rec) &&
       keys(rec, ["option", "reason", "evidence"]) &&
-      text(rec.option, 120) &&
+      text(rec.option) &&
       v.options.includes(rec.option) &&
-      text(rec.reason, 240) &&
-      text(rec.evidence, 240))
+      text(rec.reason) &&
+      text(rec.evidence))
   );
 }

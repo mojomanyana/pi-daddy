@@ -9,14 +9,10 @@
  * left out still counts, and the lines never make something a blocker that the definition of a blocker does not.
  */
 
-/** Lines kept from one list. */
-export const CONTRACT_MAX_LINES = 8;
-const LINE_CHARS = 300;
-
 // A heading line: `Done when:` (anything after the colon may be the first item) or a bare `### Done when`. A sentence
 // such as "Done when the tests pass, I will:" is not one.
 const HEADING = /^[\s>#*_`-]*done when[*_`]*\s*(?::[*_`]*\s*(.*))?$/i;
-const ITEM = /^\s*(?:[-*•+]|\d{1,2}[.)])\s+(?:\[[ xX]?\]\s*)?(.+)$/;
+const ITEM = /^\s*(?:[-*•+]|\d{1,4}[.)])\s+(?:\[[ xX]?\]\s*)?(.+)$/;
 
 /**
  * The last `Done when:` list in a text: its bullet or numbered lines, up to the first line that is neither. Tolerates
@@ -42,10 +38,7 @@ export function contractLines(text: string): string[] | undefined {
       if (!item) break;
       items.push(item[1]!);
     }
-    const clean = items
-      .map((item) => item.replace(/\s+/g, " ").trim().slice(0, LINE_CHARS))
-      .filter(Boolean)
-      .slice(0, CONTRACT_MAX_LINES);
+    const clean = items.map((item) => item.replace(/\s+/g, " ").trim()).filter(Boolean);
     if (clean.length) found = clean;
     i = j - 1;
   }
@@ -76,7 +69,7 @@ export type ContractStatus = "met" | "not met" | "unconfirmed";
 export function contractStatuses(section: readonly string[], count: number): (ContractStatus | undefined)[] {
   const statuses: (ContractStatus | undefined)[] = Array.from({ length: count }, () => undefined);
   for (const line of section) {
-    const match = /^[-*\s]*(?:line\s*)?(\d{1,2})\s*[.):\-—–]*\s*[*_`]*\s*(NOT\s+MET|MET|UNCONFIRMED)\b/i.exec(line);
+    const match = /^[-*\s]*(?:line\s*)?(\d{1,4})\s*[.):\-—–]*\s*[*_`]*\s*(NOT\s+MET|MET|UNCONFIRMED)\b/i.exec(line);
     if (!match) continue;
     const index = Number(match[1]) - 1;
     if (index < 0 || index >= count) continue;

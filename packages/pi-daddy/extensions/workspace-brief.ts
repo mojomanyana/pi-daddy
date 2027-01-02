@@ -10,6 +10,7 @@
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { inHomeRepository } from "../src/kernel/project-paths.ts";
 
 export const WORKSPACE_BRIEF_MAX_CHARS = 2_000;
 
@@ -39,7 +40,8 @@ export function workspaceBrief(cwd: string): string | undefined {
 }
 
 function buildBrief(cwd: string): string | undefined {
-  const tracked = git(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+  const home = inHomeRepository(cwd);
+  const tracked = home ? undefined : git(cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
   const inGit = tracked !== undefined;
   const found = inGit ? [...new Set(tracked.split("\0").filter(Boolean))] : walk(cwd);
   if (found.length === 0) return undefined;
@@ -50,7 +52,7 @@ function buildBrief(cwd: string): string | undefined {
   if (scripts) lines.push(scripts);
   const tests = files.filter(isTestFile);
   if (tests.length > 0) lines.push(`Test files: ${listWithRest(tests.map(clean), MAX_TEST_FILES)}`);
-  const gitLine = inGit ? gitState(cwd) : "Git: not a repository";
+  const gitLine = inGit ? gitState(cwd) : `Git: ${home ? "home folder repository, not read" : "not a repository"}`;
   if (gitLine) lines.push(gitLine);
   return cut(lines.join("\n"), WORKSPACE_BRIEF_MAX_CHARS);
 }

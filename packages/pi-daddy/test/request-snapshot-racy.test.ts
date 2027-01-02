@@ -35,7 +35,7 @@ test("a same-size rewrite in the second of the last git add is a change, checked
     writeFileSync(join(root, "area.ts"), "export const area = 0;\n");
     git("add", "area.ts");
     git("commit", "-qm", "base");
-    const snapshot = captureRequestSnapshot(root);
+    const snapshot = await captureRequestSnapshot(root);
     assert.ok(snapshot, "the request is snapshotted");
     writeFileSync(join(root, "area.ts"), "export const area = 2;\n");
     const file = statSync(join(root, "area.ts")).mtimeMs;

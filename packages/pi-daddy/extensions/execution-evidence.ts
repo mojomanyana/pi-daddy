@@ -213,6 +213,9 @@ export function executionEvidenceSummary(complete: CompleteEvidence) {
   };
 }
 
+/** The words by which the model's block is known on the screen (`conversation-view.ts`). */
+export const EVIDENCE_TITLE = "Runtime execution evidence summary";
+
 /** Absent dimensions remain null, never inferred as success. Only actual returned outcomes appear. */
 export function executionEvidenceContent(
   tool: "delegate" | "delegate_all",
@@ -223,7 +226,7 @@ export function executionEvidenceContent(
   return {
     type: "text" as const,
     text:
-      "Runtime execution evidence summary (process settlement; not workspace cleanup or task acceptance; " +
+      `${EVIDENCE_TITLE} (process settlement; not workspace cleanup or task acceptance; ` +
       "a settled cleanup has a verified identity-bound receipt; complete receipts stay in tool details, " +
       "outside model context):\n```json\n" +
       JSON.stringify(evidence) +

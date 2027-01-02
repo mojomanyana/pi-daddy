@@ -76,8 +76,8 @@ const NAMES_SHOWN = 8;
 /**
  * How many definitions the startup line classifies.
  *
- * `/grants` has had the same cap from the start, with the comment *"Each one runs the real planner, so this
- * bounds work, not truth"*; this path removed it and put the work on the blocking `session_start` hook.
+ * Each one runs the real planner, and this is the blocking `session_start` hook; `/grants`, which the person asks
+ * for, checks and lists all of them.
  * Measured by a reviewer: 1000 definitions against 1000 stored approvals cost **1.66s at every session
  * start**, because a gate-blocked definition re-reads and re-verifies the whole approvals file. 50
  * definitions cost 7ms, which is the real world — but a bound that only holds for the real world is not a
@@ -245,8 +245,10 @@ function safeName(name: string): string {
  * a legitimate configuration and not something to report every start. Every other case speaks, including
  * "none of them is spawnable": that is P2's exact state (seven skills installed, zero declaring
  * `allowed-tools`), and it is the one an operator most needs told.
+ *
+ * `short` names only the definitions that cannot start at all. One that waits for approval asks when it is used.
  */
-export function renderSpawnableSummary(summary: SpawnableSummary, total: number): string | null {
+export function renderSpawnableSummary(summary: SpawnableSummary, total: number, short = false): string | null {
   if (total === 0) return null;
   if (summary.sessionBlocked) {
     return `grants: ${total} definition${total === 1 ? "" : "s"} found, none spawnable — ${summary.sessionBlocked}`;
@@ -274,11 +276,13 @@ export function renderSpawnableSummary(summary: SpawnableSummary, total: number)
   if (summary.inlineSkills?.length) {
     lines.push(`  inline skills: ${list(summary.inlineSkills.map(safeName))}`);
   }
-  if (summary.withheld.length > 0) {
-    const shown = summary.withheld.slice(0, NAMES_SHOWN).map(clause);
-    const extra = summary.withheld.length - shown.length;
+  const withheld = short ? summary.withheld.filter((item) => item.reason !== "approval") : summary.withheld;
+  if (withheld.length > 0) {
+    const shown = withheld.slice(0, NAMES_SHOWN).map(clause);
+    const extra = withheld.length - shown.length;
     lines.push(`  withheld: ${shown.join("; ")}${extra > 0 ? `; … and ${extra} more` : ""}`);
   }
+  if (short) return withheld.length > 0 ? `grants: ${lines.at(-1)!.trim()}` : null;
   // A new path for authority is named where the operator reads what is spawnable, not left to be discovered.
   if (summary.parentRun?.length) {
     const runs = summary.parentRun.map((run) => `${safeName(run.name)} (${list(run.tools.map(safeName))})`);

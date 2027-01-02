@@ -4,11 +4,10 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import {
   CONTEXT_MAX_BYTES,
+  PICKED_TURNS_MAX_BYTES,
   CONTEXT_MODES,
   CONTEXT_SUBSUMPTION,
   DEFAULT_CONTEXT_TURNS,
-  MAX_CONTEXT_FILES,
-  MAX_CONTEXT_TURNS,
   contextCapability,
   definitionContextContract,
   fenceContext,
@@ -76,26 +75,20 @@ test("a malformed or incomplete request is refused, never silently downgraded to
   );
   assert.match(
     String((parseContextRequest({ mode: "pruned", turns: 0 }) as { refusal: string }).refusal),
-    /between 1 and/,
+    /whole number of at least 1/,
   );
   assert.ok("request" in parseContextRequest({ mode: "pruned" }), "pruned needs no input of its own");
-  const maximumFiles = Array.from({ length: MAX_CONTEXT_FILES }, (_, index) => `src/${index}.ts`);
-  assert.ok(
-    "request" in parseContextRequest({ mode: "files", files: maximumFiles }),
-    "the advertised maximum remains accepted",
-  );
-  const oversized = parseContextRequest({ mode: "files", files: [...maximumFiles, "src/too-many.ts"] });
-  assert.ok("refusal" in oversized);
-  assert.match(oversized.refusal, /choose fewer/);
-  assert.match(oversized.refusal, /omit context when the child can inspect the same workspace/);
+  // The parent decides how much it names (2026-12-29: it was refused from the 17th file and the 51st turn on).
+  const files = Array.from({ length: 160 }, (_, index) => `src/${index}.ts`);
+  assert.deepEqual(parseContextRequest({ mode: "pruned", files, turns: 500 }), {
+    request: { mode: "pruned", files, turns: 500 },
+  });
   for (const mode of CONTEXT_MODES) assert.ok(isContextCapability(contextCapability(mode)));
   assert.equal(isContextCapability("context:everything"), false);
 });
 
-test("the model-facing context schema publishes the kernel's request bounds", () => {
-  // Breaks by: removing maxItems or leaving the displayed default stale when a kernel bound changes. The live
-  // failure this prevents named 18 files even though the planner accepts 16, then retried with a stronger mode the
-  // definition did not permit. The schema must make a valid first call possible; the kernel remains authoritative.
+test("the model-facing context schema says what the kernel accepts, and names no limit it does not have", () => {
+  // Breaks by: a schema that is stricter than the kernel, or a displayed default that is out of date.
   const schema = contextShape() as unknown as {
     properties: {
       mode: { description?: string };
@@ -105,11 +98,11 @@ test("the model-facing context schema publishes the kernel's request bounds", ()
   };
 
   assert.match(schema.properties.mode.description ?? "", /prefer none.*inspect the checkout/);
-  assert.equal(schema.properties.files.maxItems, MAX_CONTEXT_FILES);
+  assert.equal(schema.properties.files.maxItems, undefined);
   assert.equal(schema.properties.files.items?.minLength, 1);
   assert.equal(schema.properties.turns.type, "integer");
   assert.equal(schema.properties.turns.minimum, 1);
-  assert.equal(schema.properties.turns.maximum, MAX_CONTEXT_TURNS);
+  assert.equal(schema.properties.turns.maximum, undefined);
   assert.match(schema.properties.turns.description ?? "", new RegExp(`Default ${DEFAULT_CONTEXT_TURNS}\\.`));
 });
 
@@ -122,6 +115,9 @@ test("what crosses is fenced, capped, and says inside the fence what did not fit
   assert.ok(fenced.truncatedBytes > 0);
   const notice = fenced.text.slice(fenced.text.indexOf("[grants"));
   assert.match(notice, /did not fit/);
+  // What is missing, by name, and how the child gets it.
+  assert.match(notice, /big\.txt: the first [\d,]+ of 819,200 bytes/);
+  assert.match(notice, /ask your parent/);
   assert.ok(
     fenced.text.indexOf("[grants") < fenced.text.lastIndexOf(`<<<END ${fenced.nonce}>>>`),
     "the notice belongs inside the fence",
@@ -130,6 +126,59 @@ test("what crosses is fenced, capped, and says inside the fence what did not fit
     Buffer.byteLength(fenced.text) < CONTEXT_MAX_BYTES + 1024,
     "the cap bounds what is built, not only what is read",
   );
+});
+
+test("what the parent writes or names crosses whole, ten times as long as it could be before", async () => {
+  // Breaks by: a limit on the summary, on one file or on the number of files that large real work meets.
+  const cwd = await tempDir("context-large-");
+  const summary = "What you need to know: пример 漢字.\n".repeat(8_000);
+  assert.ok(Buffer.byteLength(summary) > 320 * 1024);
+  const stage = createHandoffStager({ cwd, forkRoot: join(cwd, "forks") });
+  const told = stage({ mode: "summary", summary });
+  assert.ok(told.contextPrompt!.includes(summary.trimEnd()));
+  assert.equal(told.record!.truncatedBytes, 0);
+  const large = "const line = 1; // пример\n".repeat(8_000);
+  await writeFile(join(cwd, "large.ts"), large);
+  const files = Array.from({ length: 40 }, (_, i) => `small-${i}.ts`);
+  await Promise.all(files.map((name) => writeFile(join(cwd, name), `// ${name}\n${"x".repeat(2_000)}\n`)));
+  const given = stage({ mode: "files", files: ["large.ts", ...files] });
+  assert.ok(given.contextPrompt!.includes(large.trimEnd()));
+  for (const name of files) assert.ok(given.contextPrompt!.includes(`--- ${name} ---`), name);
+  assert.equal(given.record!.truncatedBytes, 0);
+});
+
+test("of files that are too long together the largest is cut, and the child learns where the rest is", async () => {
+  // Breaks by: one large file pushing out the others, or a cut that names neither the file nor its real size.
+  const cwd = await tempDir("context-too-large-");
+  await writeFile(join(cwd, "trace.log"), "t".repeat(CONTEXT_MAX_BYTES * 3));
+  await writeFile(join(cwd, "small.ts"), "const small = true;\n");
+  const { contextPrompt, record } = createHandoffStager({ cwd, forkRoot: join(cwd, "forks") })({
+    mode: "files",
+    files: ["trace.log", "small.ts"],
+  });
+  assert.match(contextPrompt!, /const small = true;/);
+  const notice = contextPrompt!.slice(contextPrompt!.indexOf("[grants"));
+  assert.match(notice, /trace\.log: the first [\d,]+ of 1,228,800 bytes/);
+  assert.match(notice, /read the rest from the file/);
+  assert.doesNotMatch(notice, /small\.ts/);
+  assert.equal(record!.truncatedBytes, CONTEXT_MAX_BYTES * 3 - (contextPrompt!.match(/t{1000,}/g) ?? [""])[0].length);
+});
+
+test("turns a rule picks share a small room; turns the parent asks for by number get the large one", async () => {
+  // Breaks by: every pruned handoff growing with the large limit (the child pays for it with every request), or by a
+  // parent that asks for 60 turns and gets eight.
+  const cwd = await tempDir("context-turns-");
+  const parentSession = {
+    getBranch: () =>
+      Array.from({ length: 60 }, (_, i) => ({ type: "message", id: `t${i}`, message: "z".repeat(4000) })),
+  };
+  const stage = createHandoffStager({ cwd, forkRoot: join(cwd, "forks"), parentSession: parentSession as never });
+  const picked = stage({ mode: "pruned" });
+  assert.ok(Buffer.byteLength(picked.contextPrompt!) < PICKED_TURNS_MAX_BYTES + 1024);
+  assert.match(picked.contextPrompt!, /12 of your parent's turns/);
+  const asked = stage({ mode: "pruned", turns: 60 });
+  assert.equal(asked.record!.keptTurns, 60);
+  assert.equal(asked.record!.truncatedBytes, 0);
 });
 
 test("the pruning rule keeps recent turns and older turns that name a file, and says which rule ran", () => {
@@ -429,7 +478,7 @@ test("the real stager ranks turns so the cap drops the OLDEST, end to end", asyn
   // `keepRank` from the turn sections left all 896 tests green, which is the wiring-without-a-guard shape
   // three reviewers found in the previous change.
   const cwd = await tempDir("context-rank-");
-  const big = (marker: string) => marker.repeat(Math.floor(CONTEXT_MAX_BYTES * 0.9));
+  const big = (marker: string) => marker.repeat(Math.floor(PICKED_TURNS_MAX_BYTES * 0.9));
   const parentSession = {
     getBranch: () => [
       { type: "message", id: "old", message: big("a") },
@@ -475,7 +524,7 @@ test("a turn kept for NAMING a file outranks a turn kept for being recent", asyn
   const cwd = await tempDir("context-band-turn-");
   const entries = [
     { type: "message", id: "old-but-relevant", message: "src/auth.ts must stay synchronous" },
-    ...Array.from({ length: 30 }, (_, i) => ({ type: "message", id: `t${i}`, message: "z".repeat(4000) })),
+    ...Array.from({ length: 30 }, (_, i) => ({ type: "message", id: `t${i}`, message: "z".repeat(40_000) })),
   ];
   const staged = createHandoffStager({
     cwd,
@@ -495,7 +544,7 @@ test("the record counts the turns that CROSSED, not the ones the rule selected",
   const cwd = await tempDir("context-record-");
   const parentSession = {
     getBranch: () =>
-      Array.from({ length: 30 }, (_, i) => ({ type: "message", id: `t${i}`, message: "z".repeat(4000) })),
+      Array.from({ length: 30 }, (_, i) => ({ type: "message", id: `t${i}`, message: "z".repeat(40_000) })),
   };
   const staged = createHandoffStager({ cwd, forkRoot: join(cwd, "forks"), parentSession: parentSession as never })({
     mode: "pruned",

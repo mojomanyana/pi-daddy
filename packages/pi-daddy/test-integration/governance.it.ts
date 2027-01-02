@@ -783,7 +783,12 @@ describe("governance decisions in a real pi process", { skip: piAvailable() ? fa
     const r = await runCommand({
       cwd,
       command: "/grants",
-      env: { PI_DADDY_GRANT: "agent:docs-writer,tool:read,tool:write", PI_DADDY_LEDGER: ledger },
+      // The full start-up report is shown on request; the short one ends with one line instead.
+      env: {
+        PI_DADDY_GRANT: "agent:docs-writer,tool:read,tool:write",
+        PI_DADDY_LEDGER: ledger,
+        PI_DADDY_VERBOSE: "1",
+      },
     });
 
     const alarm = r.notifies.find((n) => n.message.includes("could not be read"));
@@ -853,7 +858,11 @@ describe("governance decisions in a real pi process", { skip: piAvailable() ? fa
       // test encoded the defect; the case it should have covered is below.
       // Default gating, unlike the two grant tests above: gating is part of what this line reports, so it is
       // part of what this test covers.
-      env: { PI_DADDY_GRANT: "agent:docs-writer,agent:undeclared,tool:read,tool:write,tool:delegate" },
+      // This line belongs to the full start-up report, which is shown on request.
+      env: {
+        PI_DADDY_GRANT: "agent:docs-writer,agent:undeclared,tool:read,tool:write,tool:delegate",
+        PI_DADDY_VERBOSE: "1",
+      },
     });
 
     const line = r.notifies.map((n) => n.message).find((m) => m.includes("definitions spawnable"));
@@ -878,6 +887,7 @@ describe("governance decisions in a real pi process", { skip: piAvailable() ? fa
       env: {
         PI_DADDY_GRANT: "agent:docs-writer,agent:undeclared,tool:read,tool:write,tool:delegate",
         PI_DADDY_GATED: "",
+        PI_DADDY_VERBOSE: "1",
       },
     });
     const ungatedLine = ungated.notifies.map((n) => n.message).find((m) => m.includes("definitions spawnable"));
@@ -900,7 +910,8 @@ describe("governance decisions in a real pi process", { skip: piAvailable() ? fa
     const r = await runCommand({
       cwd,
       command: "/grants",
-      env: { PI_DADDY_GRANT: "agent:docs-writer,tool:read,tool:write" },
+      // This line belongs to the full start-up report, which is shown on request.
+      env: { PI_DADDY_GRANT: "agent:docs-writer,tool:read,tool:write", PI_DADDY_VERBOSE: "1" },
     });
 
     const line = r.notifies.map((n) => n.message).find((m) => m.includes("none spawnable"));

@@ -1,7 +1,11 @@
 import { readCapturedWorkerReceipt } from "../src/governance/captured-worker-record.ts";
+import { DELEGATE_CAPABILITY, normaliseCapability } from "../src/kernel/capabilities.ts";
 import { createCapacityAllocator, type CapacityAllocator, type CapacityReservation } from "../src/kernel/capacity.ts";
+import { ceilingForDefinition } from "../src/kernel/definitions.ts";
+import { directorOperation } from "../src/kernel/dispatch-operation.ts";
 import { budgetFromEnv } from "../src/kernel/fanout.ts";
 import { GovernanceRefusal, refusal, type StructuredRefusal } from "../src/kernel/refusals.ts";
+import { WILDCARD } from "../src/kernel/pi-tools.ts";
 import type { ReloadLifecycle } from "./reload-environment.ts";
 import type { GrantsSession } from "./session.ts";
 
@@ -31,6 +35,20 @@ export function capacityForLifecycle(lifecycle: ReloadLifecycle, raw: string | u
     };
   return lifecycle.capacity;
 }
+/** Can this sub-agent start others? One that cannot needs no places for them. */
+export function childMayDelegate(
+  session: Pick<GrantsSession, "definitions">,
+  spec: { agent?: string; tools?: string[]; operation_id?: string },
+): boolean {
+  if (directorOperation(spec.operation_id)) return false; // it only reads
+  const may = (capability: string) => capability === DELEGATE_CAPABILITY || capability === WILDCARD;
+  if (!spec.agent) return (spec.tools ?? []).some((tool) => may(normaliseCapability(tool)));
+  const definition = session.definitions?.get(spec.agent);
+  if (!definition) return true; // the planner refuses it
+  const ceiling = ceilingForDefinition(definition);
+  return ceiling.undeclared || ceiling.capabilities.some(may);
+}
+
 export function reserveDelegationCapacity(
   session: GrantsSession,
   executionId: string,

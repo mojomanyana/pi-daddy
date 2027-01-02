@@ -1,7 +1,17 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readEcosystemConfig } from "../src/kernel/ecosystem-config.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
 import { exerciseRunner } from "../src/products/exercise-checks.ts";
 import type { saveHarvestedEval, TurnHarvestSignals } from "../src/products/session-harvest.ts";
+
+/** A saved exercise tells what went wrong in a session, so a private one proposes none. */
+export const practiceIsOff = () =>
+  !!(
+    privateFolder() ||
+    process.env.PRINCIPAL_SESSION_PRIVATE ||
+    process.env.PRINCIPAL_DIRECTOR_OFF ||
+    process.env.PRINCIPAL_TODAY_OFF
+  );
 
 export function createDashboardPracticeEvaluator(
   pi: ExtensionAPI,

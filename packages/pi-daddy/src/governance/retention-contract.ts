@@ -1,6 +1,7 @@
 import { compileRetentionShape } from "./retention-validator.ts";
 import { parseRetentionJson } from "./retention-json.ts";
 import type { ExecutionRetentionManifest } from "./execution-retention.ts";
+import { MAX_NATIVE_SESSION_BYTES } from "./native-session.ts";
 
 const string = (maxLength = 512) => ({
   type: "string",
@@ -37,7 +38,7 @@ export const RETENTION_SCHEMA = freeze({
       executionId: string(),
       parentExecutionId: nullable(string()),
       childId: string(),
-      toolCallId: nullable(string()),
+      toolCallId: nullable(string(4096)),
       executor: { enum: ["process", "check"] },
       taskDigest: nullable(hash),
       definitionDigest: nullable(hash),
@@ -87,7 +88,7 @@ export const RETENTION_SCHEMA = freeze({
                 status: literal("retained"),
                 path: { type: "string", pattern: `^${kind}-[a-f0-9]{64}\\.bin$` },
                 sha256: hash,
-                bytes: { ...integer, maximum: 1024 * 1024 },
+                bytes: { ...integer, maximum: MAX_NATIVE_SESSION_BYTES },
               }),
             ],
           },

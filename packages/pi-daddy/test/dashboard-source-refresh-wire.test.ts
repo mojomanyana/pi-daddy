@@ -141,7 +141,7 @@ test("visible zero-choice dashboard requests authenticated bounded refresh and c
 
 test("response ceiling remains bounded in UTF-8 bytes", async () => {
   const socketPath = join(await tempDir("dashboard-response-budget"), "owner.sock");
-  const output = JSON.stringify({ ok: true, padding: "界".repeat(50_000) });
+  const output = JSON.stringify({ ok: true, padding: "界".repeat(DASHBOARD_RESPONSE_BYTES / 2) });
   assert.ok(output.length < DASHBOARD_RESPONSE_BYTES);
   assert.ok(Buffer.byteLength(output) > DASHBOARD_RESPONSE_BYTES);
   const server = createServer((socket) => {

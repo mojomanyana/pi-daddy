@@ -63,6 +63,8 @@ export interface DashboardProjectionOptions {
   now?: Date;
   /** A decision with no start is briefly authorised, then incomplete. */
   startGraceMs?: number;
+  /** The text is the end of a longer ledger. */
+  fromMiddle?: boolean;
 }
 
 const START_GRACE_MS = 5_000;
@@ -237,9 +239,9 @@ export function parseDashboardLedger(text: string, options: DashboardProjectionO
 
   // ADR-0076 PR 3d: the ledger is record envelopes. Only the failure class of a damaged line crosses to the
   // display, never its bytes: a torn line can contain exactly the task text this surface promises not to render.
-  const read = readRecords(text);
-  read.records.forEach((record, index) => {
-    const line = index + 1;
+  const read = readRecords(text, options.fromMiddle);
+  read.records.forEach((record) => {
+    const line = record.seq;
     if (!object(record.body)) {
       corrupt.push({ line, reason: "record body is not an object" });
       return;

@@ -110,6 +110,9 @@ and every one of these was something a fresh session had to guess.
   `^test/[a-zA-Z0-9-]+\.test\.ts$`: `scripts/unit-tests.ts` throws `exact ordinary file inventory required` for
   anything else, which fails the whole suite with a message that does not mention file names. Tests that need a real
   pi process go in `test-integration/` as `<name>.it.ts`.
+- **A stand-in for `pi`** is placed with a function of `test/pi-fixture.ts`. Windows passes over a file named just "pi"
+  and starts the installed Pi: on 2026-12-31 a unit test made paid requests that way. `npm test` also gives the tests
+  a `pi` that only fails, an empty agent folder and none of the developer's keys; `node --test` on one file does not.
 - **Module size.** `test/file-size.test.ts` caps a module at 400 statements and any line at 200 characters. Split the
   module rather than raising the cap; several modules here exist because of that rule.
 - **Formatting.** `npm run format` and `npm run format:check`, from the repository root so `.prettierignore` applies.
@@ -187,6 +190,7 @@ opposite.
 presentation stays chronological. The bands are named in `CONTEXT_RANK`: what the parent chose (a summary, a named
 file) outranks what a rule chose, and within the rule's output a turn kept for NAMING a file outranks one kept for
 being recent. Only then was `DEFAULT_CONTEXT_TURNS` raised from 6 to 20.
+2026-12-29: the ceiling of 50 turns is gone and a handoff may hold 400 KiB. The turns this rule picks share 32 KiB.
 
 | turns | selected | delivered | mean KiB | `longest` control | `oldest` control |
 | ----- | -------- | --------- | -------- | ----------------- | ---------------- |
@@ -219,6 +223,155 @@ Rerun: `PI_DADDY_PROBE_SESSIONS=~/.pi/agent/sessions npm run test:integration`. 
 it measured nothing rather than passing quietly.
 
 ## Decisions still in force
+
+### 2026-12-30 — Daddy is quiet when Director leads, and a leaf takes one place
+The owner wants Director, a package of its own, to be the only one that speaks to the user. `extensions/director-here.ts`
+asks for it on Pi's event bus (`principal:director:v1`) each time, so the load order plays no part and nothing is stored.
+Director may answer `leads()` with false; then, after an error, and without an answer Daddy behaves as before, byte for
+byte. When Director leads: no status entries, no ordinary start lines, no health message (record and event stay), and the
+verify rule is `off`. Warnings, errors, "governance off" and the push for a plan that was only announced stay.
+2027-01-01: nor does Daddy open its question about old copies. `tellDirector` has Director say one line through `tell`,
+and the question counts as put only when Director takes that line. Otherwise Daddy is silent and the files stay.
+
+A job whose `operation_id` begins with `director:` runs in the background. `run-delegation.ts` hands its approval gate a
+context without a user, so Auto may answer and a person is not asked. A model could write the prefix itself and would only
+make its own call stricter. The review limits let such a job through only when Director leads. After `/new` Pi closes the
+context of the old session, so nothing reads it once the child has ended. The answer is then in the saved record and in
+`details.final`, although the call returns `isError` with the state `uncertain`, because the live claim is closed.
+
+Such a job only reads. The planner (`readsOnly` in `src/kernel/delegate.ts`) takes every tool out of the definition's
+request that `mayChangeFiles` (`src/kernel/child-tools.ts`, the list that also decides on a writer lease) does not know as
+reading, before the gate, the grant and the tool list are made from it; a job without a reading tool is refused. What forced
+it: a user's own skill named `review` with writing tools took the place of the packaged role, Auto said yes, and the
+sub-agent wrote into the project while the user was planning. It keeps no `delegate`, so it starts no sub-agents. An
+extension that the operator set for the role in `delegation.childExtensions` is still loaded. Pinned by
+`test/director-jobs.test.ts`.
+
+When Director leads, the tripwire lets its tool `subagent` through, because that starts its children with `delegate`.
+The tool counts as Director's when it comes from the same package as `steps`; another package's tool of that name is
+still refused, unless that package answers for Director on the event bus. That answer is trusted: every extension has
+all rights in Pi anyway, and a check of the name would only stop accidents.
+`test-integration/pi-sdk/director-here.it.ts` shows all this in a real Pi, but for the start lines after `/new`: its
+window has no terminal, and only there does Daddy hand the window over to the next conversation.
+
+`childMayDelegate` (`session-capacity.ts`) gives a child without `delegate` no places for descendants, with and without
+Director. Before, the first `delegate` call took all free places and the next one was refused.
+
+### 2026-12-29 — A quiet start, tools on demand, and no task where none can be looked up
+
+- **The start report is one line** (`extensions/session-report.ts`). It grows for restored permissions, governance that is
+  off and definitions that cannot start. `PI_DADDY_VERBOSE=1` shows the full report.
+- **Where Pi's `tool_search` is on**, `delegate`, `delegate_all` and `quick_review` wait for it
+  (`extensions/delegation-activation.ts`). A request that may owe a verify review starts with `delegate`, because the
+  hold asks for a call of that tool.
+- **Sub-agents start with the running Pi** (`runningPi` in `src/executors/portable-child.ts`), so that they have its
+  version. A `pi` on PATH that is not an installed Pi or its npm launcher is the user's own and is still started.
+- **`principal-lite` goes to every sub-agent and tournament candidate** when the main session loaded it (`principalLite`
+  in `extensions/specialist-helpers.ts`). It is the one extension that a child gets without a setting.
+- **Where no task can be looked up** (Bookie is loaded, but the folder is the home folder, Auto is off or there is no
+  window: `beginsNoTask` in `extensions/project-memory-owner.ts`, `withoutTask` in `extensions/task-dispatch-controller.ts`)
+  the main window works on, and a sub-agent that may change files is refused: nothing would count it, keep a second
+  writer away or stop it on a cancel. Since 2026-12-31 `delegate_tournament` asks the same admission when it starts, so a
+  paused or cancelled task holds it too. It is not admitted as an attempt: Cancel does not stop one that runs.
+- **Auto that the user switched off stays off** after `/resume`, `/fork` and `/clone`. A conversation from `/new` starts
+  with the launch default.
+
+### 2026-12-29 — A size limit stops a fault, not work (owner decision)
+The owner, about the limits on sizes and numbers of lines: "i think it is more damage than help". Going through all of
+them showed how. One character or one entry too many refused a whole call, and the model paid again to send it once
+more. A text was cut without a word, so a reviewer, a judge or a sub-agent worked on a part and nobody knew. Work that
+was finished and paid for was thrown away.
+
+- **What a person or a model wrote, or a run found, is not refused or cut for its size.** A number stays only where
+  something fails or fills up without it: the context window of a model, memory, disk, a command line, a socket. It lies
+  about ten times above large real work, and the description of a tool names none. Numbers of sub-agents and limits of
+  time are other rules, and this decision does not touch them.
+- **Nothing is shortened without a word.** `startOf` and `endOf` (`src/kernel/shortened.ts`) say how much is missing and
+  what to do about it. A refusal says what was too large, how large it was, how large it may be and what to do.
+- **A list of files leaves none out.** Git writes a name with other than English letters, and a renamed file, in its own
+  way, and no file has that name, so a tournament did not copy such a file. A Git command that names files takes `-z` or
+  the option in `src/kernel/project-paths.ts`, and `git status` takes `--no-renames`.
+- **What goes to the model with every request stays short:** the descriptions of tools, the overview of the project, and
+  the turns a rule picks for `pruned` (32 KiB, `src/kernel/context-handoff.ts`).
+- **A long task goes around the command line** (`src/executors/long-texts.ts`). Windows takes 32,767 characters for all
+  arguments together, Linux 128 KiB for one. Above 24,000 the role and the instructions become files, which Pi reads
+  itself. The task becomes one sentence, and an extension that the child loads first puts the whole text in its place
+  before anything else sees it. A child that cannot read its task does not start to work. Rejected: standard input. On
+  Windows the native owner uses it for its own signals, and that program is pinned by its hash.
+- **A file that no reviewer can be shown does not end a review:** a picture, a file of more than 8 MiB, one that is not
+  UTF-8. It is named to the reviewer, in the receipt (`notSeen`) and in the health line, and the person looks at it.
+  Before, one deleted picture meant two paid reviews and BLOCKED.
+- **The dashboard reads the end of a long activity file** (`readRecords(text, fromMiddle)`). The hash chain is checked
+  from the first record it reads, so a view of the newest part says nothing about the part before it.
+- **What is stored keeps the shape that 2.5.0 reads.** Tried with its own code: it leaves out single entries over its own
+  limits (a kept text of more than 256 KiB, an archived run of more than 1 MiB) and reads the rest of the same file.
+
+**2026-12-30, a second look** tried the raised limits with large pieces of work and changed what did not hold:
+
+- **One long file hid the others.** A lock file or a deleted text pushed the changed lines of later files out of the
+  240,000 characters. The files of a diff now share that room (`diffWithin`, `src/kernel/shortened.ts`), a deleted file
+  is only named there, and a text file over 32 MiB is named instead of taking the whole diff away.
+- **A small model got more than it holds.** A reviewer with a window of 32,000 tokens was sent 210,000 characters, its
+  provider refused, and the review of every large delivery ended BLOCKED. `roomIn`
+  (`src/executors/inprocess-readonly.ts`) gives a quick review and a tournament's judge two characters for each token of
+  the model's window, and each of the two large parts of a verify review one. Rejected: counting tokens, because each
+  provider counts in its own way.
+- **The reason was missing.** One sentence, "no eligible current terminal assistant message", stood for a request that
+  was too long, an answer cut at the model's greatest length and an empty account. The main session now gets the
+  provider's words, up to 500 characters (`whyNoAnswer`, `src/executors/child-final.ts`); the ledger does not. When
+  Daddy cannot look at a project or picture it, it names the files that are in the way.
+- **A picture of 20,000 new files was never finished on Windows,** where Git reads less than a thousand of them in a
+  second and has ten seconds. There the number is 8,000. The copies stay in `.git` until Git cleans up, and since files
+  of up to 256 MiB are copied, a database that changes with every request would fill the disk. One window makes at most
+  1 GiB of further copies (`extensions/request-snapshot.ts`).
+- **Many permissions at once were refused without a question.** Their names had to fit into 256 characters, about five
+  of them (`src/governance/approval-prompt.ts`).
+
+Pinned by `test/long-texts.test.ts`, `test/long-fields.test.ts`, `test/review-long.test.ts`,
+`test/tournament-long.test.ts`, `test-integration/pi-sdk/long-task.it.ts` (a real Pi and a real child: a task of
+200,000 characters, a context of 250,000 and a report of 300,000, in a normal and in a private window) and
+`test-integration/pi-sdk/long-review.it.ts` (a real reviewer, with a large and with a small model, and a change of
+200,000 characters).
+
+What it does not establish. No model was run: whether a reviewer uses 240,000 characters of a change better than 24,000,
+and what that costs, is not measured. A verify review still has ten seconds to look at the checkout. On the owner's
+Windows machine 10,000 files take about one of them since 2026-12-30, and 40,000 files seven to ten.
+
+### 2026-12-29 — Daddy keeps no second copy of a conversation (owner decision)
+Pi saves the conversation. Daddy stored every message, final answer, child task and child report a second time, word for
+word, and no rule ever deleted it. Measured on 2.5.0-v4.2 with one conversation and one child: a pasted access key lay in
+that copy, the copy outlived the conversation when it was deleted in Pi, and all of it was written with `--no-session`
+too. Only the dashboard's whole-message view and `pi-daddy outcomes` ever read it. The owner turned it off knowing that
+the dashboard then no longer opens whole messages.
+
+- **Texts are stored only with `PI_DADDY_ACTIVITY_CONTENT=on`.** `contentAllowed` (`src/products/activity-summary.ts`) is
+  the one rule. A short public description of a job is still shown while the window is open (`dashboardContentEnabled`);
+  it is stored under the same rule as the texts.
+- **A window started with `--no-session` is private from its start to its close,** also after `/new`, `/resume` and
+  `/reload`. `src/kernel/private-session.ts` is the only module that knows about it. A new place that writes something
+  asks `privateFolder()` first; a new Git call that writes or reads the picture of the project takes `pictureWriteEnv` or
+  `pictureReadEnv` for that call alone, never for the whole process: a `git add` of the person would leave its object in
+  the folder that is about to be deleted. The mark for children is `PI_DADDY_PRIVATE_DIR`, not Principal's own switch
+  for private sessions, which also turns other packages off.
+- **Only the window that made the folder deletes it.** The next start deletes a folder whose window is gone. The process
+  id alone does not tell that, because it may belong to another program by then: in a container Pi may get the same one
+  at every start. So the name also holds the start of the computer and, on Linux, that of the process; on Windows the
+  window holds a file open in the folder. Since 2026-12-31 the name also says on Linux which process ids are meant:
+  with a shared temp folder, a Pi in another container took an open window for a dead one and deleted its folder. Such
+  a folder now stays for a day after its last use.
+- **Nothing that older versions left is deleted without a yes** (`src/governance/old-copies.ts`,
+  `extensions/old-copies.ts`). One question for each profile, and one for each project that still has texts from before
+  0.65. A deletion takes exactly the files that were counted. By age (30 days) go only reports whose job was admitted
+  after the first start of this version, which is noted in the profile, and copied conversations that a killed window
+  left since then. `admission.json` is deleted last, so a deletion that was cut short can be finished. A report that an
+  initiative names always stays: `resolveAttempt` cannot go on without it.
+- **Not covered.** Pi's own temporary file for the long output of a command; what Scout and Bookie save in a private
+  window; the two small files of each execution in `pi-daddy-owner-*`, which hold no text; and a normal window that is
+  killed during a job, whose child conversation stays in the temp folder.
+
+Pinned by `test/private-session.test.ts`, `test/old-copies.test.ts`, "outcomes without texts" in
+`test/episode-outcomes.test.ts`, and `test-integration/pi-sdk/private-window.it.ts` (a real Pi with a real child, closed
+and killed).
 
 ### 2026-12-27 — A verified lesson handoff can suggest a fictional permission check
 Computer emits only a fixed boolean after the operator checks a transferred opening. Harvest applies the normal trusted parent, privacy and mode gates. A live turn or another pending suggestion wins. Computer evaluates fictional screens and Harness checks the decisions against Pi Daddy's independent expected values. The check cannot enable an action or modify a runtime skill.
@@ -308,6 +461,7 @@ What 2.0.0 is:
   delegation budget were removed; a stored selection that names emphases still reads, without them.
 - **Review rounds the model starts itself**: one at `Size: large`, none below, one at any size when the request
   asks for a review, in both modes (the round table in `src/kernel/work-mode.ts`).
+  2026-12-29: one also when the model stated no size, and none when the request turns a review down (`reviewWish`).
 - **Off by default, switchable**: `tournament` offers `delegate_tournament` (a dashboard setting, applied at once;
   `PI_DADDY_OFFER_TOOLS` still offers it).
 
@@ -414,6 +568,7 @@ Two faults of the setup, not of the model, explain most of the UNVERIFIED rounds
   new section shows a run in full for 36 of the 45 probes of a probe round, against 13 of 51 before; most of the
   other 9 were run merged into one script, which the rule now lets a review accept when another run shows the same
   input and the expected output.
+  2026-12-29: the request and the list of probes are shown whole, and the runs up to 60,000 characters.
 - One sentence added to the probe form: when a sentence covers several cases (every, any, each, either), a run of
   one case confirms that case only.
 
@@ -939,6 +1094,7 @@ characters), says to fix each blocker in the code and run what shows it fixed be
 contest a blocker once, and only then gives the call ("Then make this call, once"); the first hold adds that a FAIL
 verdict is to be answered by a fix and not by another call; and the rule about notes reads "Blockers are to be
 fixed; notes are not". Budgets, verdict handling and what the reviewer is sent are unchanged.
+2026-12-29: the answer is shown whole. A blocker behind the first 1,500 characters was never on the list to fix.
 
 It is a switch and not the default because of the rule adopted the same day: a change becomes a default when its
 pass marks hold on a live run. The risk it carries is the worker "fixing" a blocker that was wrong: in the
@@ -1044,6 +1200,8 @@ The rule, in five parts the operator approved one by one.
    also carries the delivery's diff from the base of its file list (`deliveryDiff`, clipped like the cold review's):
    added after the second reviewer check at medium, in which the sign-off review, reading only the delivered files,
    passed an unrequested edit and two defects in changed lines that the cold review, given the diff, failed.
+   2026-12-29: a review gets 60,000 characters of runs, 12,000 of each output, all earlier findings and 240,000
+   characters of the diff, and a note where there is more. 2026-12-30: less for a reviewer with a small model.
 2. Verdicts. A sign-off review's first line is `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIED`, read by
    `reviewVerdict` (`extensions/review-rules.ts`), which since 2026-12-07 passes over a title above that line and
    Markdown marks on it (see the entry of that date); sections may follow, so a pass can carry notes. A pass that lists
@@ -1064,6 +1222,7 @@ The rule, in five parts the operator approved one by one.
    worker reports up to five notes and any request conflict; a passing cold review's notes are shown at settlement
    (`pi-daddy-cold-review-notes`). The worker may contest a blocker once; the next check rules on it. The definition's
    examples are generic and taken from no benchmark task. Principal's reviewer contract defers to it in a sign-off.
+   2026-12-29: the worker reports all notes. Five was a limit on what a review may find.
 4. Thinking. `delegation.reviewThinking` or `PI_DADDY_REVIEW_THINKING` sets both gates; unset, both think at medium
    (for sign-off in place of Pi's level, below the review definition's own runtime settings; the cold review was
    hard-coded to low). Chosen by the reviewer check at medium and high (gpt-6-luna, first wording): high caught
@@ -1257,6 +1416,9 @@ Pinned by `test/preexisting-work.test.ts` with the task's own files. It does not
 snapshot covers the repository containing `cwd` only (other roots of a multi-repo review still diff against `HEAD`),
 and `quick_review` is unchanged because it reads named files, not a diff. This also retires the "already dirty
 checkout counts as a delivery" gap of the 2026-11-30 sign-off entry below whenever a snapshot exists.
+2026-12-29: 20,000 files and 256 MiB, and the health line says what was too much. Every path is compared, by one Git
+process; until then only the first 40 were, and a file of more than 1 MiB counted as emptied. 2026-12-30: 8,000 files on
+Windows, at most 1 GiB of further copies in one window, and the health line also says when the time ran out.
 
 ### 2026-11-30 — Two review rounds per request, and sign-off re-checks only the fix
 
@@ -1496,6 +1658,8 @@ reports as changed. The result gives its path as `patch` and says to apply a cho
 was no code that applies a preserved patch after the operator decides, and this adds none. The shortened diff a normal
 tournament preserves is clipped and shows new files as excerpts, so it is for reading and is not accepted here. A
 candidate whose patch cannot be built, or is larger than 8 MiB, carries `patchProblem` and no `patch`.
+2026-12-29: 64 MiB. The file of a normal tournament holds every change as text for a reader; `git apply` still does not
+take it.
 
 `moreLike` names one such patch. The new candidates start from the checkout plus that patch, and their own patches are
 again stated against the checkout, so each applies on its own. The baseline and the protected paths stay the
@@ -1522,6 +1686,9 @@ system temporary directory, where a candidate could rewrite one; the evidence ma
 never removes that directory. The retry rule is the normal one, so a timed-out direction is retried only when no
 candidate passed. A repository whose object store uses a relative alternates file was not tried. Native Windows and
 macOS were not run.
+2026-12-29: every new file is looked at, and uncommitted files go into the worktrees up to 256 MiB together. Files
+whose path begins with a dot or ends in `.log`, and uncommitted deletions, are still left out. 2026-12-30: the result
+names such new files (`notTaken`).
 
 Rejected: a nested `explore` object carrying `moreLike`, which costs more schema text on every turn to state a rule
 one refusal states; more candidates on a normal tournament, which puts more unconfined processes to work for one
@@ -1669,10 +1836,10 @@ never safe. `delegate_describe` (`replaySafe`), the `/grants` allow lines and th
 exited without a final (non-zero or by signal; a process killed from outside the tool call, by a person's `kill` or
 the OOM killer, looks exactly like a crash and is retried), failed to launch for want of resources (EAGAIN, EMFILE,
 ENFILE or ENOMEM), timed out, or ended in a failed model request (Pi's JSON mode then exits 0, so the captured final
-carries `providerError`; any `stopReason: "error"` counts, including authentication and context-length errors, so
-"transient" is not claimed); the parent's signal did not stop it (checked again after the retry's capacity is
-reserved, immediately before it starts), it was launched and not cancelled, and no critical-assurance veto came
-back; its cleanup settled or no worker started, no control step failed and its observation is complete; no gate
+carries `providerError`, since 2026-12-30 with the provider's words; any `stopReason: "error"` counts, including
+authentication and context-length errors, so "transient" is not claimed); the parent's signal did not stop it
+(checked again after the retry's capacity is reserved, immediately before it starts), it was launched and not
+cancelled, and no critical-assurance veto came back; its cleanup settled or no worker started, no control step failed and its observation is complete; no gate
 answered for it (prompt, store, Auto or a chain's upfront dialog); it ran on the process executor; at least one idle
 bound remains before its wall-clock deadline; and no stable operation was claimed (checked last; see below). The retry is a new occurrence (execution id, process,
 session and capacity reservation; same logical position, request and model/thinking pair), planned through the
@@ -1846,6 +2013,8 @@ while the text would reach the child's model, chosen per delegation and resolved
 in another cwd with other provider settings). Nothing in Daddy can prove at call time that the two are the same
 human-approved destination. Adding Bookie needs Bookie to accept and verify the consuming destination itself, and
 Daddy to pin and attest the child's resolved destination for that check; until both exist, do not add it.
+2026-12-29: arguments may have 1 MiB and results 4 MiB. The tool decides how much it returns, and the child gets what
+the root would get.
 
 **2026-11-17, after independent review — same model only.** Owner: "Same model only. Allow the proxied call only
 when the sub-agent runs on the same provider and model as the parent; otherwise refuse as today. Document that
@@ -1994,6 +2163,7 @@ User-triggered runs retain their finalized-current-user behavior. Both activity 
 as extension turns; older records remain readable. The existing private-content/metadata-only/off policy
 applies to custom text too; image payloads and extension details are not copied. This is observational
 attribution only: no trigger metadata confers human approval or changes grants or child execution.
+2026-12-29: that policy now stores texts only with `PI_DADDY_ACTIVITY_CONTENT=on`.
 
 **2026-10-27 — installed-package smoke uses an exact self-consistent Pi runtime.** The fresh-package
 smoke selects Pi 1.4.0, whose internal dependencies are exact. A fresh Pi 1.0.4 installation resolved a
@@ -2151,6 +2321,7 @@ sandbox for any grant containing `bash` (the only true fix, disproportionate for
 fallible or prompt-injected agents; it becomes live if a deliberately adversarial child is ever in scope). The
 revisit trigger fired 2026-09-04 when a child in an empty working directory edited a file in another checkout
 (probe `g38-cwd-is-not-containment`); that confirmed the boundary and did not select the sandbox option.
+2026-12-29: `powershell` is gated like `bash`, by default and when `write` is gated. It is the same hole.
 
 **ADR-0016 — this package is the spawner, not a fence.** `delegate` was the only spawn path and can spawn a named
 definition; **amended 2026-08-17:** the governed `delegate`, `delegate_all` and `delegate_chain` family is the only
@@ -2303,6 +2474,8 @@ delimiter, distinct from the chain handoff's, so a child can tell context from i
 output and weigh them differently. One 32 KiB budget governs both channels, and what did not fit is said inside the
 fence. Paths are confined to the session's working directory because they are model-supplied; that bounds the
 parameter and is not a claim of containment, since the parent process can already read what its own grant allows.
+2026-12-29: the budget is 400 KiB, of which the turns a rule picks share 32 KiB, and the notice names each file that is
+not whole. The chain went in 2.0.0.
 
 `pruned` keeps the last N turns plus older turns naming one of the given files, and with an advisor enabled those
 candidates are then judged one by one against the task the child is about to be given — narrowing only, never
@@ -2585,8 +2758,10 @@ _About the field (surveyed 2026-09-21, sources in ADR-0076):_
 - **workspace routing** — starting a child in a registered worktree named by `workspace:<id>`; the id is a capability that attenuates (ADR-0035).
 - **workspace lease** — an exclusive writer lock on a routed workspace directory, a kernel `flock` held by a helper process; an exclusion mechanism among governed children, not shared memory and not confinement (ADR-0034, ADR-0035).
 - **retention (execution retention)** — opt-in storage of a child's stdout, stderr and result bytes with a manifest.
-- **content store** — the content-addressed blob directory `.pi/pi-daddy/content/` shared by retention and activity content, and later an artifact store.
-- **activity timeline** — the default-on local record of parent turns, child lifecycles and runtime-skill reads; it may retain private prompt/final content unless configured for metadata only or disabled.
+- **content store** — the content-addressed folder `content/` beside an activity timeline. Holds texts only with `PI_DADDY_ACTIVITY_CONTENT=on`; until 0.64 it was `.pi/pi-daddy/content/` in the project.
+- **private window** — a Pi started with `--no-session`, from its start to its close; what Daddy writes there lies in one temporary folder that goes with it (`src/kernel/private-session.ts`).
+- **old copies** — texts, reports and copied conversations that versions before 2026-12-29 left; deleted only after a yes.
+- **activity timeline** — the default-on local record of parent turns, child lifecycles and runtime-skill reads; it holds no text of a conversation unless `PI_DADDY_ACTIVITY_CONTENT=on` asks for it.
 - **dashboard** — the ledger projection and session model/thinking control (`pi-daddy-dashboard`, standalone Side Panel via `/dashboard open` or `/dashboard split`); it shows cost read-only and sends model edits and explicit Auto permission choices to the owning session over a private local socket (ADR-0036 amendments).
 - **chain** — `delegate_chain`: a straight line of steps planned as one unit, each step's task composed from the previous step's fenced output (ADR-0033).
 - **handoff fence** — the nonce-delimited, labelled block a prior step's output crosses in; the nonce is generated after the producer has finished.
@@ -2842,6 +3017,7 @@ historical 2.0 without rewriting it. The 1 MiB observation cap remains explicit 
 Model-free fixtures exercise actual Pi1.0.4 files and, with `PI_DADDY_NATIVE_SESSION_PACKAGE` pointing to an exact
 installed package, Pi1.1.0 SessionManager files through the governed process seam. The fixture emits protocol
 events around native persistence; it does not qualify paid inference or raw private-reasoning collection.
+2026-12-29: the cap is 64 MiB. Nearly every real session was longer than 1 MiB.
 
 ## 2026-10-09 — Deterministic workflow convergence
 
@@ -3163,7 +3339,16 @@ the user typed, taken from Pi's `input` event before a `/skill:name` command or 
 prompt itself when no such event was seen). The cold review never uses that allowance. A refused round is told that
 Daddy asks for one final sign-off review when the change is large enough and not to start its own; unlike the
 2026-12-02 refusal it does not say how to restate the size. Ambitious, child sessions and the three size definitions
-are unchanged.
+are unchanged. 2026-12-29: the word alone no longer asks. `reviewWish` reads the request clause by clause: one that
+starts with a review as the thing to do asks for it, one that starts by turning it down refuses it, and every other use
+of the word only allows the model one round. 2026-12-31: so does every wording that the patterns do not know. A clause
+that turns a review down is a refusal by default. It only puts the review off when it waits for the state of the work
+("until the tests are green", never "until I ..." or "unless ..."), and only mentions it when the user speaks of his own
+time or of the past. Behind such a clause "or review it" refuses too. The worst mistake is a paid review that the user
+ruled out, then a missed one, then a blocked one. `test/review-wish.test.ts` holds the sentences, and a new pattern
+needs one there. 2027-01-01: headings, code blocks, quoted lines and words in quotes (`SHOWN`) ask for nothing, because a
+heading "Review the document" in a text to correct demanded a review. They still turn one down, and a request that is
+nothing but such text is read whole. "# Done when" is no such heading.
 
 What the rule needs (`signoffFollowsDelivery`): a request snapshot, and a `review` child the hold can be answered
 with, meaning `delegate` among the active tools, `tool:delegate`, a depth limit above zero and a `review` definition
@@ -3195,6 +3380,9 @@ steered into a running request is not seen. A change under the threshold gets no
 user asks for one. A sign-off the conditions cannot foresee as unobtainable (a `review` grant refused in print mode, a
 spawn failure, more changed paths than the 32,000-byte list holds) now ends BLOCKED for every change over the
 threshold, where before it did so only after a model-initiated review. No operator setting turns the hold off.
+2026-12-29: the list may have 240,000 characters, and a file that cannot be shown is named instead of ending BLOCKED.
+2026-12-31: a file whose bytes differ is on the list only when Git would store something else (`storedTheSame` in
+`extensions/review-candidate.ts`). With `core.autocrlf` every text file of the project was on it.
 
 ### 2026-12-02 — A cold review that cannot finish is recorded and is not a round
 
@@ -3273,6 +3461,7 @@ them, and a later PASS marks the lines an earlier review left open as met. The h
 (`contract 4/5 met`, `contract: N lines, not judged`, or `contract: none` when an Ambitious request at medium or large
 size gave no list) and flags lines not met. Child sessions keep no contract. `PI_DADDY_CONTRACT=0` turns the ask, the
 record and the review rule off; the benchmark's `ambitious-no-contract` arm sets it.
+2026-12-29: every line of the list counts, however many there are and however long they are.
 What forces it: the 2026-12-04 full Luna run. split-bill passed 0 of 8 times in the reviewed arms because no session
 named the request's conflict, and wrong floor-area deliveries were signed off twice (and again in the 2026-12-05
 smoke run): the reviewer had no written statement of done to check against. Item 2 of the 2026-12-03 build order;

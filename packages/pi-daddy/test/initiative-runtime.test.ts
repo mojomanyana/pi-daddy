@@ -68,8 +68,12 @@ test("selected work-map association links real durable admission; replay never d
   };
   try {
     bindOperationFinals(session, "parent", root);
+    // Breaks if the model can find the tool while it could only refuse, or not while a map is selected.
+    const exposure = () => tools.get("initiative_task").exposure;
+    assert.equal(exposure(), "hidden", "at load no map is selected");
     const bad = await query({ action: "acquire", initiativeId: "bookie:v/p", expectedRevision: null, tasks: [task] });
     assert.equal(bad.ok, false);
+    assert.equal(exposure(), "hidden", "a refused selection selects nothing");
     const acquired = await query({
       action: "acquire",
       initiativeId: "bookie:v/p",
@@ -97,6 +101,7 @@ test("selected work-map association links real durable admission; replay never d
       },
     });
     assert.equal(acquired.ok, true);
+    assert.equal(exposure(), "deferred", "tool_search finds it now");
     handle = acquired.handle;
     assert.equal(selectionChecks, 5, "acquisition retains owner checks without semantic dashboard fan-out");
     for (let i = 0; i < 20; i++) session.refreshInitiative!();
@@ -199,6 +204,7 @@ test("selected work-map association links real durable admission; replay never d
     assert.equal(noStart.operation.runtime?.cleanup?.state, "not-started");
     assert.ok(noStart.artifact, "original producer retains known no-start despite revoked task selection");
     await runtime.reset();
+    assert.equal(exposure(), "hidden", "a new session starts without a map");
     valid = true;
     current = { ...owner, sessionId: "replacement", lifecycle: {} };
     const revision = readInitiativeState(root, "bookie:v/p")!.revision;
@@ -227,6 +233,9 @@ test("selected work-map association links real durable admission; replay never d
       2,
       "claim does not dispatch another attempt",
     );
+    assert.equal(exposure(), "deferred");
+    await replacement.handle.close();
+    assert.equal(exposure(), "hidden", "the owner of the map let it go");
   } finally {
     await runtime.close();
     await auto.close();

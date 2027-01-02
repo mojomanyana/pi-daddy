@@ -25,7 +25,11 @@ import {
   panelFallbackText,
   splitOpenedText,
 } from "../src/products/terminal-split.ts";
-import { createDashboardPracticeEvaluator, registerDashboardLessonHandoff } from "./dashboard-practice.ts";
+import {
+  createDashboardPracticeEvaluator,
+  practiceIsOff,
+  registerDashboardLessonHandoff,
+} from "./dashboard-practice.ts";
 import {
   createTurnHarvestTracker,
   exerciseFor,
@@ -44,6 +48,7 @@ import {
 import { workModeLabel } from "../src/kernel/work-mode.ts";
 import { setWorkMode, workModeSnapshot } from "./work-mode.ts";
 import { setAutoApproval } from "./session-auto-mode.ts";
+import { showStatus } from "./director-here.ts";
 import type { GrantsSession } from "./session.ts";
 import { clearEfficiency, currentEfficiency, contextLines } from "./context-efficiency.ts";
 import { clearWorkers, currentWorkers, workerLines } from "./worker-usage.ts";
@@ -84,9 +89,7 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       ctx?.mode !== "tui" ||
       !ctx.hasUI ||
       !ctx.isProjectTrusted?.() ||
-      process.env.PRINCIPAL_SESSION_PRIVATE ||
-      process.env.PRINCIPAL_DIRECTOR_OFF ||
-      process.env.PRINCIPAL_TODAY_OFF
+      practiceIsOff()
     )
       return false;
     // Require a live trusted binding. A missing or private observer opts out.
@@ -138,7 +141,8 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     const modelObj = (lastCtx as unknown as { model?: { provider?: string; id?: string } })?.model;
     const model = modelObj?.provider && modelObj?.id ? `${modelObj.provider}/${modelObj.id}` : "unset";
     const thinking = typeof pi.getThinkingLevel === "function" ? String(pi.getThinkingLevel()) : "low";
-    const activeTools = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
+    const loaded = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
+    const activeTools = loaded.filter((name) => !session.reloadLifecycle.toolsOff?.has(name));
     const denom = inputTokens + cacheReadTokens;
     const cacheHitPct = denom > 0 ? Math.round((cacheReadTokens / denom) * 100) : 0;
     const { memoryLines, researchLines } = summarizeObservations(session);
@@ -171,6 +175,10 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
       autoEnabled: effectiveAuto,
       activeTools,
       optionalTools: OPTIONAL_TOOLS,
+      toolsOnDemand: OPTIONAL_TOOLS.filter(
+        (name) =>
+          loaded.includes("tool_search") && !loaded.includes(name) && !session.reloadLifecycle.toolsOff?.has(name),
+      ),
       features: featureStates(),
       modelTiers: {
         fast: tierLabel("fast"),
@@ -200,12 +208,11 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     const label = wm.selection.mode === "standard" ? "Standard" : workModeLabel(wm.selection);
     const costLabel = costUsd > 0 ? ` · $${costUsd.toFixed(3)}` : "";
     const dash = panel.current ? ` · panel:${panel.current.port}` : "";
-    target.ui.setStatus("pi-daddy", `Daddy · ${label}${busy ? " · running" : ""}${costLabel}${dash}`);
     const latest = ecosystemActivity.at(-1)?.detail;
-    target.ui.setStatus(
-      "pi-daddy-activity",
-      latest && (runningTools.size ? `${latest} · ${runningTools.size} active` : latest),
-    );
+    showStatus(pi, session, target.ui, {
+      "pi-daddy": `Daddy · ${label}${busy ? " · running" : ""}${costLabel}${dash}`,
+      "pi-daddy-activity": latest && (runningTools.size ? `${latest} · ${runningTools.size} active` : latest),
+    });
   };
 
   const record = (kind: string, detail: string, ctx?: ExtensionContext) => {
@@ -277,8 +284,9 @@ export function registerWebDashboard(pi: ExtensionAPI, session: GrantsSession): 
     if (patch.toggleTool && typeof pi.getActiveTools === "function" && typeof pi.setActiveTools === "function") {
       const { name, enabled } = patch.toggleTool;
       const next = new Set(pi.getActiveTools());
-      if (enabled) next.add(name);
-      else next.delete(name);
+      const off = (session.reloadLifecycle.toolsOff ??= new Set());
+      (enabled ? next : off).add(name);
+      (enabled ? off : next).delete(name);
       pi.setActiveTools([...next]);
       record("config", `${enabled ? "enabled" : "disabled"} ${name}`);
     }

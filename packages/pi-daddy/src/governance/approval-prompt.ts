@@ -128,6 +128,9 @@ const interrupted = (request: PromptRequest, kind: "expired" | "aborted"): Promp
     "No permission was granted. Retry the delegation to open a new approval prompt.",
 });
 
+/** One row of the dashboard, which holds 256 characters. The question itself names everything. */
+const row = (text: string) => (text.length <= 256 ? text : `${text.slice(0, 255).replace(/[\uD800-\uDBFF]$/, "")}…`);
+
 /** Own the deadline so Pi's undefined dismissal cannot erase whether our timer or cancellation fired. */
 async function selectApproval(
   options: ApprovalGateOptions,
@@ -158,10 +161,11 @@ async function selectApproval(
   try {
     if (request.signal?.aborted) stop("aborted");
     if (outcome) return outcome;
+    const names = (request.capabilities ?? [request.capability]).join(", ");
     untrack = options.autoMode?.trackPending({
       id: randomUUID(),
-      subject: request.subject,
-      capability: (request.capabilities ?? [request.capability]).join(", "),
+      subject: row(request.subject),
+      capability: row(names.length <= 256 ? names : `${request.capabilities?.length ?? 1} permissions: ${names}`),
     });
     const selection = selectPermission(options.ui, request, labels, controller.signal).then((chosen) => {
       settled = true;

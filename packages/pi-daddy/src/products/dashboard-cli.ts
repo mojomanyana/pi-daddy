@@ -2,7 +2,7 @@
 import { taskControlRequest } from "./dashboard-task-controls.ts";
 import { inspectChoice, saveChoice } from "./dashboard-choice-picker.ts";
 import type { DashboardAcknowledgment } from "./dashboard-session-client.ts";
-import { dashboardFile, dashboardTimeline, dashboardSelectedDetail } from "./dashboard-file-cache.ts";
+import { dashboardFile, dashboardOlder, dashboardTimeline, dashboardSelectedDetail } from "./dashboard-file-cache.ts";
 /**
  * `pi-daddy-dashboard` — the view of one ledger or activity timeline plus session model controls.
  *
@@ -106,6 +106,15 @@ function incompatibleFrame(protocol: number): string {
   ].join("\n");
 }
 
+/** What a person reads when p or f finds no text. Most were never kept, others were deleted since. */
+function whyNoText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message === "TIMELINE_DETAIL_UNAVAILABLE" || (error as NodeJS.ErrnoException).code === "ENOENT"
+    ? "Daddy has no copy of this text. It keeps messages and answers only with PI_DADDY_ACTIVITY_CONTENT=on, and " +
+        "never in a window started with --no-session. Pi has the conversation itself."
+    : `Activity detail unavailable: ${message}`;
+}
+
 async function renderTimelineFile(path: string, text: string, options: DashboardFrameOptions): Promise<string> {
   const timeline = parseActivityTimeline(text);
   let content: { taskKey: string; field: "prompt" | "final"; text: string } | undefined;
@@ -115,7 +124,7 @@ async function renderTimelineFile(path: string, text: string, options: Dashboard
       if (!taskKey) throw Error("TIMELINE_DETAIL_INVALID");
       content = await detailForTimeline(path, taskKey, options.activityDetail.field);
     } catch (error) {
-      return `PI-DADDY — ACTIVITY DETAIL UNAVAILABLE\n${error instanceof Error ? error.message : String(error)}`;
+      return `PI-DADDY — ACTIVITY DETAIL UNAVAILABLE\n${whyNoText(error)}`;
     }
   return renderActivityTimeline(timeline, {
     details: options.details,
@@ -136,6 +145,10 @@ function isActivityTimelineText(text: string): boolean {
     return false;
   }
 }
+
+/** Said when the oldest thing in the part that was read belongs to this session: then it may have older ones. */
+const olderNotShown = (path: string) =>
+  `Older work of this session is not shown. In a terminal, pi-daddy-dashboard --ledger ${path} shows all of it.`;
 
 async function compactFrame(options: DashboardFrameOptions): Promise<string> {
   const path = resolve(options.cwd, options.ledgerPath ?? defaultActivityTimelinePath(options.cwd));
@@ -165,6 +178,7 @@ async function compactFrame(options: DashboardFrameOptions): Promise<string> {
     });
   try {
     const text = options.session?.observation ? await dashboardFile(path) : await readFile(path, "utf8");
+    const older = options.session?.observation ? dashboardOlder(path) : 0;
     if (!options.ledgerPath || isActivityTimelineText(text)) {
       const parsed = dashboardTimeline(path, text);
       const timeline = options.session?.observation
@@ -180,8 +194,9 @@ async function compactFrame(options: DashboardFrameOptions): Promise<string> {
         timelinePath: path,
       }));
       problem = timeline.refusals[0];
+      if (older && parsed.tasks[0] && parsed.tasks[0] === timeline.tasks[0]) problem ??= olderNotShown(path);
     } else {
-      const projection = parseDashboardLedger(text, { now: options.now });
+      const projection = parseDashboardLedger(text, { now: options.now, fromMiddle: older > 0 });
       if (options.session?.observation) {
         const owner = options.session.observation.logicalOwnerId;
         const admitted = new Set(
@@ -196,6 +211,8 @@ async function compactFrame(options: DashboardFrameOptions): Promise<string> {
             }
           if (!changed) break;
         }
+        const oldest = projection.nodes[0];
+        if (older && oldest && admitted.has(oldest.executionId)) problem = olderNotShown(path);
         projection.nodes = projection.nodes.filter((node) => admitted.has(node.executionId));
       }
       items = ledgerDashboardItems(projection);
@@ -260,7 +277,7 @@ async function compactFrame(options: DashboardFrameOptions): Promise<string> {
           : (await detailForTimeline(source, key, options.activityDetail.field)).text,
       };
     } catch (error) {
-      problem = `Activity detail unavailable: ${error instanceof Error ? error.message : String(error)}`;
+      problem = whyNoText(error);
     }
   }
   return renderDashboardScreen({

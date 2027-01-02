@@ -12,7 +12,7 @@ import {
   resolveEcosystemModelCandidates,
   selectRegistryModel,
 } from "../src/kernel/ecosystem-config.ts";
-import { isUnderPiProjectDir } from "../src/kernel/project-paths.ts";
+import { isUnderPiProjectDir, NAMES_AS_THEY_ARE } from "../src/kernel/project-paths.ts";
 import type { GrantsSession } from "./session.ts";
 
 const SHA256_RE = /^[a-f0-9]{64}$/;
@@ -35,15 +35,30 @@ export function resolveEcosystemRoleModel(
   return picked.label !== "session-default" ? picked.label : undefined;
 }
 
-/** Resolve trusted verification extension (Principal verify-before-settle) and remembered opt-in child extensions. */
+/**
+ * The main session's principal-lite, when it is loaded: it stops commands that leave this machine or cannot be undone.
+ * Sub-agents start without extensions and nobody can be asked there, so each of them gets it too. Pi tells which
+ * extension files are loaded only through the commands they register.
+ */
+export function principalLite(session: Pick<GrantsSession, "commands">): string | undefined {
+  const files = session.commands?.().map((command) => (command.source === "extension" ? command.sourceInfo.path : ""));
+  return files?.find((file) => /[\\/]principal-lite[\\/](?:[^\\/]+[\\/])?[^\\/]+$/.test(file) && existsSync(file));
+}
+
+/**
+ * principal-lite, else the trusted Principal verify-before-settle (principal-lite brings its own check), and remembered
+ * opt-in child extensions.
+ */
 export function resolveChildExtensionsFor(session: GrantsSession, definition: SkillDefinition | undefined): string[] {
-  if (!session.projectTrusted || !definition) return [];
-  const out: string[] = [];
+  const guard = principalLite(session);
+  const out: string[] = guard ? [resolve(guard)] : [];
+  if (!session.projectTrusted || !definition) return out;
   const add = (p: string) => {
     const abs = resolve(p);
     if (existsSync(abs) && !out.includes(abs)) out.push(abs);
   };
   if (
+    !guard &&
     definition.metadata?.["principal-verify"] === "true" &&
     definition.selectedResources?.package?.name === "principal-pi-skills" &&
     definition.selectedResources.package.root
@@ -98,10 +113,13 @@ export interface PartialEditRecovery {
 /** Snapshot file hashes of dirty/untracked entries under `cwd` so an interrupted mutating child's edits can be detected. */
 export function snapshotWorkspaceDirtyState(cwd: string): Map<string, string> | undefined {
   try {
-    const out = execFileSync("git", ["status", "--porcelain", "-uall", "--", "."], {
+    // `--no-renames`: a renamed file is otherwise named "old -> new", and no file has that name.
+    const args = [...NAMES_AS_THEY_ARE, "status", "--porcelain", "--no-renames", "-uall", "--", "."];
+    const out = execFileSync("git", args, {
       cwd,
       encoding: "utf8",
       timeout: 2000,
+      maxBuffer: 64 * 1024 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
     });
     const map = new Map<string, string>();
@@ -149,12 +167,14 @@ export function assessPartialEditRecovery(
   }
   modified.sort();
   if (modified.length > 0) {
+    const named = modified.slice(0, 200).join(", ");
+    const more = modified.length > 200 ? ` and ${modified.length - 200} more (git status lists them)` : "";
     return {
       state: "needs-decision",
       label: "needs your decision",
       partialFilesModified: modified,
       guidance:
-        `Specialist disconnected after modifying ${modified.join(", ")}. Do not replay blindly; inspect the completed ` +
+        `Specialist disconnected after modifying ${named}${more}. Do not replay blindly; inspect the completed ` +
         "changes and resume from the first identifiable unfinished step, or ask the operator before repeating an uncertain action.",
     };
   }

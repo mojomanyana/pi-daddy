@@ -3,6 +3,7 @@
  */
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { privateFolder } from "../kernel/private-session.ts";
 import { join } from "node:path";
 import type { CandidateRunResult } from "./worktree-tournament.ts";
 
@@ -32,27 +33,23 @@ export interface PreservedCandidatePatch {
   readonly evidencePath: string;
   readonly changedFiles: readonly string[];
   readonly verifyPassed: boolean;
-  /** Explore runs: the file is the candidate's complete patch, which `git apply` accepts, not the shortened diff. */
+  /** Explore runs: the file is the candidate's complete patch, which `git apply` accepts, not the text for a reader. */
   readonly exact?: true;
 }
 
 /**
  * Persist completed candidate diffs and verification evidence so a stall/timeout never loses work.
  *
- * An explore run passes `complete`, the whole patch of each candidate it could build one for. That patch is
- * written in place of the shortened diff and the evidence says which of the two the file holds.
+ * An explore run passes `complete`, the patch that git accepts of each candidate it could build one for. That patch
+ * is written in place of the text for a reader, and the evidence says which of the two the file holds.
  */
 export async function preserveCompletedCandidates(
   candidates: readonly CandidateRunResult[],
   complete?: ReadonlyMap<number, Buffer>,
 ): Promise<{ dir: string; patches: PreservedCandidatePatch[] } | undefined> {
-  // The shortened diff leaves out a new file that is large or binary, so a candidate that added only such
-  // files has an empty one. With a complete patch it is preserved all the same.
-  const completed = candidates.filter(
-    (c) => complete?.has(c.index) || (c.changedFiles.length > 0 && c.diff.trim().length > 0),
-  );
+  const completed = candidates.filter((c) => c.changedFiles.length > 0);
   if (completed.length === 0) return undefined;
-  const dir = await mkdtemp(join(tmpdir(), "pi-daddy-tournament-patches-"));
+  const dir = await mkdtemp(join(privateFolder() ?? tmpdir(), "pi-daddy-tournament-patches-"));
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const patches: PreservedCandidatePatch[] = [];
   for (const c of completed) {

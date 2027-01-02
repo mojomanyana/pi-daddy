@@ -7,16 +7,16 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { MODEL_USAGE_ENTRY, usageMeter } from "../extensions/model-usage.ts";
 import { candidateOutputReader } from "../extensions/tournament-candidate.ts";
 import { registerTournamentTools } from "../extensions/tournament.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
-const posix = process.platform !== "win32";
 
 const usage = (tokens: number, cost: number) => ({
   input: tokens,
@@ -27,7 +27,7 @@ const usage = (tokens: number, cost: number) => ({
   cost: { input: cost, output: 0, cacheRead: 0, cacheWrite: 0, total: cost },
 });
 
-function host() {
+function host(authority: object = {}) {
   const tools = new Map<string, any>();
   const entries: any[] = [];
   const pi = {
@@ -37,7 +37,13 @@ function host() {
       entries.push(structuredClone(data));
     },
   };
-  const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
+  const session = {
+    ownerBound: true,
+    mayDelegate: true,
+    ownGrant: ["tool:*"],
+    autoMode: { read: async () => ({ enabled: true }) },
+    ...authority,
+  };
   registerTournamentTools(pi as never, session as never);
   return { tools, entries };
 }
@@ -107,6 +113,22 @@ test("quick_review records its call's usage and returns it as the tool result's 
   );
 });
 
+test("quick_review needs the same permission as delegate", async () => {
+  // Breaks if: a session that may not delegate can still start a model call of its own through quick_review.
+  for (const [authority, reason] of [
+    [{ mayDelegate: false }, /does not hold tool:delegate/],
+    [{ ownerBound: false }, /ownership is not bound/],
+  ] as const) {
+    const { tools, entries } = host(authority);
+    const ctx = { cwd: "/", modelRegistry: registry(() => assert.fail("no model is called")) };
+    await assert.rejects(
+      tools.get("quick_review").execute("qr-0", { role: "review", question: "ok?" }, undefined, undefined, ctx),
+      reason,
+    );
+    assert.deepEqual(entries, []);
+  }
+});
+
 test("a refused tournament still closes with zero calls", async () => {
   // Breaks if: delegate_tournament's `tool` entry moves out of its `finally`; a reader would then count every
   // refused tournament as a tournament whose usage is unknown.
@@ -132,7 +154,7 @@ console.log(JSON.stringify({ type: "message_end", message: {
     cost: { input: tokens / 100, output: 0, cacheRead: 0, cacheWrite: 0, total: tokens / 100 } } } }));
 `;
 
-test("a tournament records each candidate process and its judge, and returns their sum", { skip: !posix }, async () => {
+test("a tournament records each candidate process and its judge, and returns their sum", async () => {
   // Breaks if: extensions/tournament-candidate.ts stops running candidates in JSON mode or stops reading their
   // message_end usage (the 300 candidate tokens go missing), the judge's registry is not metered (its 7 tokens go
   // missing), or the tool result's usage stops being the sum Pi adds to the session's totals.
@@ -143,8 +165,7 @@ test("a tournament records each candidate process and its judge, and returns the
   git("add", "-A");
   git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init");
   const bin = await tempDir("tournament-usage-bin-");
-  await writeFile(join(bin, "pi"), JSON_PI);
-  await chmod(join(bin, "pi"), 0o755);
+  await installPiScript(bin, JSON_PI);
   const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
   process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
   process.env.PI_CODING_AGENT_DIR = await tempDir("tournament-usage-agent-");

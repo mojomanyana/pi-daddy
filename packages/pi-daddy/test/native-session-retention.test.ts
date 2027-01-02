@@ -3,12 +3,14 @@ import { after, test } from "node:test";
 import { chmod, mkdir, readFile, writeFile, rename, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { ChildFinalCapture, capturedFinalSession } from "../src/executors/child-final.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 after(cleanupTempDirs);
 import {
   readNativeSession,
   parseNativeSessionBytes,
   ENV_NATIVE_SESSION_ROOT,
+  MAX_NATIVE_SESSION_BYTES,
 } from "../src/governance/native-session.ts";
 import {
   beginExecutionRetention,
@@ -243,11 +245,10 @@ test("the governed process seam retains actual private SessionManager bytes from
   const bin = join(f.root, "bin");
   await mkdir(bin);
   const module = nativeModule;
-  await writeFile(
-    join(bin, "pi"),
+  await installPiScript(
+    bin,
     `#!${process.execPath}\n(async()=>{const {SessionManager}=await import(${JSON.stringify(module)});const args=process.argv.slice(2);const file=args[args.indexOf('--session')+1];const sm=SessionManager.open(file);const emit=e=>process.stdout.write(JSON.stringify(e)+'\\n');emit(sm.getHeader());emit({type:'agent_start'});const user={role:'user',content:args.at(-1),timestamp:Date.now()};sm.appendMessage(user);emit({type:'message_end',message:user});const final={...${JSON.stringify(assistant())},content:[{type:'text',text:'fixture finished'}]};sm.appendMessage(final);emit({type:'message_end',message:final});emit({type:'agent_end'});emit({type:'agent_settled'});})().catch(()=>process.exit(91));\n`,
   );
-  await chmod(join(bin, "pi"), 0o700);
   const values = { PATH: bin, PI_DADDY_EXECUTION_ARCHIVE: archive, PI_DADDY_NATIVE_SESSION_ROOT: f.root };
   const prior = Object.fromEntries(Object.keys(values).map((k) => [k, process.env[k]]));
   Object.assign(process.env, values);
@@ -362,6 +363,42 @@ test("a recovered native read distinguishes current availability from its earlie
   }
 });
 
+test("the archive keeps an ordinary long session and a long answer whole", async () => {
+  // Breaks by: the bound of 1 MiB and 10,000 entries until 2026-12-29. A sub-agent that read a few large files was
+  // over it, so the archive its owner had asked for held the beginning of nearly every real run.
+  const f = await native();
+  const header = (await readFile(f.path, "utf8")).split("\n")[0];
+  const rows = Array.from({ length: 12_000 }, (_, i) => ({
+    type: "custom",
+    customType: "note",
+    data: { text: "y".repeat(1_000) },
+    id: `e${i}`,
+    parentId: i ? `e${i - 1}` : null,
+    timestamp: "2026-12-29T00:00:00.000Z",
+  }));
+  const raw = Buffer.from([header, ...rows.map((row) => JSON.stringify(row))].join("\n") + "\n");
+  await writeFile(f.path, raw);
+  const answer = Buffer.from("A finding, пример.\n".repeat(100_000));
+  const archive = await tempDir("long-session-archive-");
+  const prior = process.env[ENV_NATIVE_SESSION_ROOT];
+  process.env[ENV_NATIVE_SESSION_ROOT] = f.root;
+  try {
+    const kept = beginExecutionRetention(identity, archive);
+    kept.observeSession({ source: "pi-session-file", value: f.path });
+    kept.capture("result", answer, true);
+    kept.finish(outcome);
+    const { manifestPath } = await kept.flush();
+    const manifest = parseExecutionRetentionManifest(await readFile(manifestPath!, "utf8"));
+    assert.deepEqual(await readFile(join(manifestPath!, "..", manifest.content.result.path!)), answer);
+    // Windows has no permission bits that could show that the folder is private, so there no session is archived.
+    if (process.platform === "win32") return;
+    assert.equal(manifest.nativeSession.lastPersistedEntryId, "e11999");
+    assert.deepEqual(await readFile(join(manifestPath!, "..", manifest.content.session.path!)), raw);
+  } finally {
+    prior === undefined ? delete process.env[ENV_NATIVE_SESSION_ROOT] : (process.env[ENV_NATIVE_SESSION_ROOT] = prior);
+  }
+});
+
 test("qualified final branch binds exact native bytes; copies, changed and truncated files cannot fill the gap", async () => {
   const f = await native(),
     raw = await readFile(f.path);
@@ -414,9 +451,9 @@ test("qualified final branch binds exact native bytes; copies, changed and trunc
   assert.equal(changed.observation.branchState, "unknown");
   assert.equal(changed.observation.reason, "native-session-final-branch-mismatch");
 
-  f.manager.appendCustomEntry("large-diagnostic", { value: "x".repeat(1024 * 1024) });
+  f.manager.appendCustomEntry("large-diagnostic", { value: "x".repeat(MAX_NATIVE_SESSION_BYTES) });
   const bounded = await readNativeSession({ ...input, allowedRoot: f.root });
-  assert.equal(bounded.bytes?.length, 1024 * 1024);
+  assert.equal(bounded.bytes?.length, MAX_NATIVE_SESSION_BYTES);
   assert.equal(bounded.observation.status, "truncated");
   assert.equal(bounded.observation.branchState, "unknown");
 

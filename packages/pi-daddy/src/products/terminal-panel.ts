@@ -29,6 +29,9 @@ const WORK_MODE_CYCLE: Array<{ mode: "standard" | "ambitious"; emphases: string[
   { mode: "ambitious", emphases: [] },
 ];
 const THINKING_CYCLE = ["off", "low", "medium", "high"] as const;
+const ON_DEMAND = "loaded when needed";
+const optionalTool = (state: WebDashboardState, name: string) =>
+  state.activeTools.includes(name) ? "on" : state.toolsOnDemand?.includes(name) ? ON_DEMAND : "off";
 
 type ClassifierRequest = (input: Record<string, unknown>) => Promise<unknown>;
 
@@ -252,7 +255,10 @@ export function renderTerminalPanel(
       "",
       heading("Optional tools"),
       "[o] Choose a tool to toggle",
-      ...state.optionalTools.map((name) => `  ${state.activeTools.includes(name) ? "[x]" : "[ ]"} ${name}`),
+      ...state.optionalTools.map((name) => {
+        const is = optionalTool(state, name);
+        return `  ${is === "off" ? "[ ]" : "[x]"} ${name}${is === ON_DEMAND ? `  ${ON_DEMAND}` : ""}`;
+      }),
       "",
       heading("Quality features"),
       state.features?.source === "environment"
@@ -510,9 +516,8 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
         } else if (key === "o" && state && state.optionalTools.length > 0) {
           const options = [...state.optionalTools];
           void askLine(
-            options
-              .map((name, i) => `${i + 1}. ${name} (${state!.activeTools.includes(name) ? "on" : "off"})`)
-              .join("\n") + "\nChoose a tool number; Enter cancels",
+            options.map((name, i) => `${i + 1}. ${name} (${optionalTool(state!, name)})`).join("\n") +
+              "\nChoose a tool number; Enter cancels",
           ).then(async (answer) => {
             const name = options[Number(answer) - 1];
             if (!/^\d+$/.test(answer) || !name || !state) {
@@ -520,7 +525,7 @@ export async function runTerminalPanel(urlInput?: string, cwd = process.cwd()): 
               draw();
               return;
             }
-            await post("/api/config", { toggleTool: { name, enabled: !state.activeTools.includes(name) } });
+            await post("/api/config", { toggleTool: { name, enabled: optionalTool(state, name) === "off" } });
           });
         } else if (key === "u" && state?.features?.items.length) {
           const options = [...state.features.items];

@@ -14,7 +14,11 @@ import { runWorktreeTournament } from "../src/executors/worktree-tournament.ts";
 import { collectReviewDiff, resolveReviewScope, syncModeFanout } from "../extensions/work-mode.ts";
 import { recoverUnavailableRoleModel } from "../extensions/model-recovery.ts";
 import { parseConfiguredModel } from "../extensions/definition-runtime.ts";
-import { extractAttachedBriefSha256, resolveChildExtensionsFor } from "../extensions/specialist-helpers.ts";
+import {
+  extractAttachedBriefSha256,
+  principalLite,
+  resolveChildExtensionsFor,
+} from "../extensions/specialist-helpers.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -280,4 +284,51 @@ test("parseConfiguredModel accepts both provider/model and provider:model; speci
   assert.ok(plan.effective.includes("tool:edit-diff"));
   // Untrusted workspace returns no child extensions
   assert.deepEqual(resolveChildExtensionsFor({ projectTrusted: false, cwd: "/tmp" } as never, undefined), []);
+});
+
+// Breaks if a sub-agent starts without the extension that stops risky commands: nobody is asked there. It goes to every
+// child, with or without a definition and in an untrusted project, but only when the main session really loaded it.
+test("principal-lite goes from the main session to every sub-agent", async () => {
+  const dir = await tempDir("principal-lite-");
+  const file = join(dir, "extensions", "principal-lite", "index.js");
+  mkdirSync(join(dir, "extensions", "principal-lite"), { recursive: true });
+  writeFileSync(file, "export default () => {};\n");
+  const command = (path: string, source = "extension") => ({ name: "last", source, sourceInfo: { path } });
+  const session = (...commands: object[]) => ({ projectTrusted: false, cwd: dir, commands: () => commands }) as never;
+  assert.equal(principalLite(session(command("<inline>"), command(file))), file);
+  assert.deepEqual(resolveChildExtensionsFor(session(command(file)), undefined), [file]);
+  const definition = { name: "build", description: "", body: "", source: "" };
+  assert.deepEqual(resolveChildExtensionsFor(session(command(file)), definition), [file]);
+  for (const absent of [
+    command(join(dir, "extensions", "principal-lite", "gone.js")),
+    command(join(dir, "extensions", "other", "index.js")),
+    command(file, "skill"),
+  ])
+    assert.deepEqual(resolveChildExtensionsFor(session(absent), undefined), [], JSON.stringify(absent));
+  assert.deepEqual(resolveChildExtensionsFor({ projectTrusted: false, cwd: dir } as never, undefined), []);
+});
+
+// Breaks if a helper gets two checks before it settles (principal-lite brings its own), or none without principal-lite.
+test("Principal's verify-before-settle goes to a helper only without principal-lite", async () => {
+  const dir = await tempDir("principal-verify-");
+  const lite = join(dir, "extensions", "principal-lite", "index.js");
+  const verify = join(dir, "extensions", "verify-before-settle.ts");
+  mkdirSync(join(dir, "extensions", "principal-lite"), { recursive: true });
+  for (const file of [lite, verify]) writeFileSync(file, "export default () => {};\n");
+  const session = (...files: string[]) =>
+    ({
+      projectTrusted: true,
+      cwd: dir,
+      commands: () => files.map((path) => ({ name: "last", source: "extension", sourceInfo: { path } })),
+    }) as never;
+  const definition = {
+    name: "build",
+    description: "",
+    body: "",
+    source: "",
+    metadata: { "principal-verify": "true" },
+    selectedResources: { package: { name: "principal-pi-skills", root: dir } },
+  } as never;
+  assert.deepEqual(resolveChildExtensionsFor(session(), definition), [verify]);
+  assert.deepEqual(resolveChildExtensionsFor(session(lite), definition), [lite]);
 });

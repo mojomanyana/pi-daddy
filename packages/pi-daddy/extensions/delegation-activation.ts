@@ -21,6 +21,8 @@ const ALL_DELEGATION_TOOL_NAMES = [
  * activates. (`delegate_chain` was removed in 2.0.0.)
  */
 const ON_REQUEST = new Set(["delegate_describe", "delegate_tournament"]);
+/** Left to Pi's tool_search in the owning parent when it is on; a search that found one keeps it active. */
+const ON_DEMAND = new Set(["delegate", "delegate_all", "quick_review"]);
 
 /** Whether the operator named the tool: in PI_DADDY_OFFER_TOOLS, or in the `--tools`/`-t` list Pi was started with. */
 export function askedForTool(name: string, env = process.env, argv = process.argv): boolean {
@@ -36,12 +38,14 @@ function offeredOnRequest(name: string, root: boolean): boolean {
   return !askedForTool(name);
 }
 
-function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): void {
-  const surface = pi as ExtensionAPI & {
-    getActiveTools?: () => string[];
-    setActiveTools?: (names: string[]) => void;
-    getAllTools?: () => Array<{ name: string }>;
-  };
+type ToolSurface = ExtensionAPI & {
+  getActiveTools?: () => string[];
+  setActiveTools?: (names: string[]) => void;
+  getAllTools?: () => Array<{ name: string }>;
+};
+
+function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false, off?: ReadonlySet<string>): void {
+  const surface = pi as ToolSurface;
   if (!surface.getActiveTools || !surface.setActiveTools) return;
   const active = new Set(surface.getActiveTools());
   const registered = surface.getAllTools
@@ -55,8 +59,10 @@ function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): 
       ? ["delegate"]
       : ALL_DELEGATION_TOOL_NAMES.filter((name) => registered.has(name) && !offeredOnRequest(name, root))
     : [];
+  const onDemand = root && enabled && active.has("tool_search");
   for (const name of ALL_DELEGATION_TOOL_NAMES) {
-    if (target.includes(name)) active.add(name);
+    if (onDemand && ON_DEMAND.has(name) && !askedForTool(name)) continue;
+    if (target.includes(name) && !off?.has(name)) active.add(name);
     else active.delete(name);
   }
   surface.setActiveTools([...active]);
@@ -64,5 +70,19 @@ function setDelegationActive(pi: ExtensionAPI, enabled: boolean, root = false): 
 
 /** Activate only the delegation tools authorised by the owner-bound session state. */
 export function reconcileActiveDelegationTools(pi: ExtensionAPI, session: GrantsSession): void {
-  setDelegationActive(pi, session.mayDelegate, session.depth === 0 && !session.ownExecutionId);
+  const root = session.depth === 0 && !session.ownExecutionId;
+  setDelegationActive(pi, session.mayDelegate, root, session.reloadLifecycle?.toolsOff);
+}
+
+/**
+ * The final review is asked for as a `delegate` call, so a request that may owe one starts with that tool, also when
+ * tool_search would have loaded it later.
+ */
+export function offerDelegateForReview(pi: ExtensionAPI, session: GrantsSession): void {
+  const surface = pi as ToolSurface;
+  if (!session.mayDelegate || session.depth !== 0 || session.ownExecutionId) return;
+  const active = surface.getActiveTools?.() ?? [];
+  if (!active.includes("tool_search") || active.includes("delegate")) return;
+  if (surface.getAllTools?.().some((tool) => tool.name === "delegate"))
+    surface.setActiveTools?.([...active, "delegate"]);
 }

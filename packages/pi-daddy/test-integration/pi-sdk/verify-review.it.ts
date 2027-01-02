@@ -13,9 +13,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test, { after } from "node:test";
+import { createWriteToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { GrantsSession } from "../../extensions/session.ts";
 import { closeSessionAutoMode, initializeSessionAutoMode } from "../../extensions/session-auto-mode.ts";
@@ -24,11 +25,12 @@ import {
   finalReviewAssignment,
   finalReviewTask,
   noteReviewRequest,
+  readRequestStart,
   startIndependentReview,
 } from "../../extensions/final-review.ts";
 import { initializeWorkMode, registerWorkMode } from "../../extensions/work-mode.ts";
 import { nativeOutcome } from "../../test/final-review-harness.ts";
-import { cleanupTempDirs } from "../../test/tmp.ts";
+import { cleanupTempDirs, tempDir } from "../../test/tmp.ts";
 import { createFixture } from "./fixture-harness.ts";
 import { textStep, toolStep, type Step } from "./scripted-provider.ts";
 
@@ -52,11 +54,13 @@ const VERIFY = `${SHIPPED},verify`;
 
 /**
  * A Standard session of the owning parent in a Git checkout, able to be asked for a verify review, with `features`
- * as PI_DADDY_FEATURES (Standard as it ships when not given).
+ * as PI_DADDY_FEATURES (Standard as it ships when not given). `write` changes a file behind Pi's back, so the start of
+ * the request is read for it here. With `piWrite` the script calls Pi's own write tool, and Daddy's hook reads it.
  */
 async function standard(
   script: (index: number, write: (file: string, body: string) => void) => Step,
   features = SHIPPED,
+  piWrite = false,
 ) {
   const before = process.env.PI_DADDY_FEATURES;
   process.env.PI_DADDY_FEATURES = features;
@@ -96,7 +100,9 @@ async function standard(
       });
       pi.on("before_agent_start", () => {
         starts++;
+        if (!piWrite) return readRequestStart(owner) as Promise<never>;
       });
+      if (piWrite) pi.registerTool(createWriteToolDefinition(cwd));
       // Stand-ins for the governed tools, doing what delegation.ts and run-delegation.ts do around a review child:
       // note the review, attach a pending sign-off assignment, and bind the child's verdict to the checkout. The
       // child itself is a captured native session that read every assigned file in full.
@@ -211,6 +217,38 @@ test("Standard with verify on, medium, two files: one hold, one verify review gi
     assert.equal(s.last(), "pi-daddy-final-review-passed", "the request settles accepted");
     assert.equal(s.count("pi-daddy-final-review-blocked"), 0);
     assert.equal(s.f.requests.length, 3, "three model calls: build, review delegate, final reply");
+    assert.equal(s.f.errors.length, 0, text(s.f.errors));
+  } finally {
+    await s.close();
+  }
+});
+
+// Breaks if a request that only answers runs Git commands (each message did, 2026-12-29), or if Pi runs the calls of
+// one message before the start of their request was read (the first `tool_call` hook in extensions/work-mode.ts).
+test("a question runs no Git command; two writes of one message are measured against the copy they found", async (t) => {
+  const written = (path: string, content: string) => toolStep("write", { path, content }, path).content![0];
+  const s = await standard(
+    (index) => {
+      if (index === 0) return textStep("You are welcome.");
+      if (index === 1)
+        return { content: [written("area.ts", AREA), written("rooms.ts", ROOMS)], stopReason: "toolUse" };
+      if (index === 2) return textStep("Built floor area across two files.");
+      if (index === 3) return toolStep("delegate", review, "signoff-1");
+      return textStep("The verify review passed. Done.");
+    },
+    VERIFY,
+    true,
+  );
+  const trace = await tempDir("verify-review-trace-");
+  process.env.GIT_TRACE2_EVENT = trace;
+  t.after(() => delete process.env.GIT_TRACE2_EVENT);
+  try {
+    await s.f.session.prompt("Thanks!");
+    assert.deepEqual(readdirSync(trace), [], "one file for each Git command");
+    await s.f.session.prompt(PROMPT);
+    assert.notDeepEqual(readdirSync(trace), []);
+    assert.match(s.hold(), /this request changed 2 files \(4 lines added or removed\)/);
+    assert.equal(s.last(), "pi-daddy-final-review-passed");
     assert.equal(s.f.errors.length, 0, text(s.f.errors));
   } finally {
     await s.close();

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { registerActivityTimeline } from "../extensions/activity-timeline.ts";
@@ -18,6 +20,8 @@ import {
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
+// These tests read the words back, and words are kept only when asked for.
+process.env.PI_DADDY_ACTIVITY_CONTENT = "on";
 
 function fixture() {
   const hooks = new Map<string, Function>(),
@@ -50,6 +54,75 @@ test("activity recording follows the owner-reconciled episode after hook registr
     .split("\n")
     .map((line) => JSON.parse(line).body);
   assert.ok(records.every((record) => record.episodeId === state.episodeId));
+});
+
+test("only a sub-agent makes one change per message, not the main window after /new or /reload", async (t) => {
+  const before = process.env.PI_DADDY_DEPTH;
+  t.after(() => {
+    if (before === undefined) delete process.env.PI_DADDY_DEPTH;
+    else process.env.PI_DADDY_DEPTH = before;
+  });
+  // What the main window has written for its sub-agents is still there when Pi loads the extension again.
+  process.env.PI_DADDY_DEPTH = "1";
+  const second = async (session?: { depth: number }, settle?: () => void) => {
+    const app = fixture();
+    registerActivityTimeline(app.api as never, session);
+    settle?.();
+    await app.hooks.get("turn_start")?.({});
+    await app.hooks.get("tool_call")?.({ toolName: "edit", toolCallId: "one" });
+    return app.hooks.get("tool_call")?.({ toolName: "bash", toolCallId: "two" });
+  };
+  const main = { depth: 1 };
+  assert.equal(await second(main, () => (main.depth = 0)), undefined, "session_start knows that it is the main window");
+  assert.equal((await second({ depth: 1 }))?.block, true, "a sub-agent that may start sub-agents itself");
+  assert.equal((await second())?.block, true, "a sub-agent that only observes");
+});
+
+test("the skills of a turn are recorded in one write, also when one of their files cannot be read", async (t) => {
+  const cwd = await tempDir("activity-skills-");
+  const skills: { name: string; filePath: string }[] = [];
+  for (const name of ["one", "two", "three", "four"]) {
+    const filePath = join(cwd, `${name}.md`);
+    await writeFile(filePath, `${name}\n`);
+    skills.push({ name, filePath });
+  }
+  const app = fixture(),
+    notices: string[] = [],
+    path = defaultActivityTimelinePath(cwd);
+  const here = { ...ctx(cwd), ui: { notify: (text: string) => notices.push(text) } };
+  registerActivityTimeline(app.api as never);
+  await app.hooks.get("session_start")!({}, here);
+  notices.length = 0; // the start says once that it observes
+  const { appendFile } = fs.promises;
+  let writes = 0;
+  fs.promises.appendFile = ((...args: Parameters<typeof appendFile>) => {
+    if (args[0] === path) writes++;
+    return appendFile(...args);
+  }) as typeof appendFile;
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.promises.appendFile = appendFile;
+    syncBuiltinESMExports();
+  });
+  const turn = async (list: typeof skills) => {
+    writes = 0;
+    await app.hooks.get("before_agent_start")!({ prompt: "turn", systemPromptOptions: { skills: list } }, here);
+    await app.hooks.get("context")!({}, here);
+    const { tasks, refusals } = parseActivityTimeline(await readFile(path, "utf8"));
+    assert.deepEqual(refusals, []);
+    return tasks
+      .at(-1)!
+      .skills.filter((skill) => skill.available)
+      .map((skill) => skill.name);
+  };
+  assert.deepEqual(await turn(skills), ["one", "two", "three", "four"]);
+  assert.equal(writes, 2, "one for the start of the turn, one for its skills");
+  assert.deepEqual(await turn([]), []);
+  assert.equal(writes, 1);
+  assert.deepEqual(notices, []);
+  const missing = { name: "gone", filePath: join(cwd, "gone.md") };
+  assert.deepEqual(await turn([skills[0]!, missing]), ["one"]);
+  assert.match(notices.join(), /observation unavailable.*gone\.md/);
 });
 
 test("actual extension hooks record root turns, skill availability/read/declaration, and an injected leaf in one root", async () => {

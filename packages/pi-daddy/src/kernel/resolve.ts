@@ -24,6 +24,7 @@ export type Capability = string;
  */
 export const UNIVERSAL_CAPABILITIES: readonly Capability[] = ["ext:pi-fabric/fabric_exec", "tool:fabric_exec"];
 
+const SHELL_CONFERS = ["tool:grep", "tool:find", "tool:ls", "tool:read", "tool:write", "tool:edit", "tool:edit-diff"];
 /**
  * Capabilities that functionally contain others.
  *
@@ -38,7 +39,10 @@ export const UNIVERSAL_CAPABILITIES: readonly Capability[] = ["ext:pi-fabric/fab
  *     narrow grant.** `subsumedBy` in the result says so, so a reviewer can see what the grant really means.
  */
 export const SUBSUMPTION: Readonly<Record<Capability, readonly Capability[]>> = {
-  "tool:bash": ["tool:grep", "tool:find", "tool:ls", "tool:read", "tool:write", "tool:edit", "tool:edit-diff"],
+  // Pi has two shells since 1.6; on Windows either can start the other, so each confers it and a gate on one holds for
+  // both (2026-12-29).
+  "tool:bash": ["tool:powershell", ...SHELL_CONFERS],
+  "tool:powershell": ["tool:bash", ...SHELL_CONFERS],
   // ADR-0078: the handoff modes are ordered, so a parent holding `context:fork` may hand a child `context:files`
   // without holding that id separately — exactly the relation `tool:bash` has to `tool:read`.
   ...CONTEXT_SUBSUMPTION,

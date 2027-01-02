@@ -104,12 +104,6 @@ export interface GrantsCommandContext {
   openDashboard: () => Promise<string>;
 }
 
-/**
- * How many definitions `/grants` previews. Each one runs the real planner, so this bounds work, not truth —
- * and whatever it drops is now stated rather than silently omitted (R-48).
- */
-const PREVIEW_LIMIT = 12;
-
 /** The verbs `/grants` answers to. Anything else is refused rather than silently treated as no verb. */
 const KNOWN_SUBCOMMANDS: readonly string[] = [
   "init",
@@ -531,9 +525,8 @@ export const grantsCommand = {
     lines.push(
       `  grant source ${ctx.grants.grantSource ?? "unobserved"}; store directory ${ctx.grants.storeCwd ?? cwd}`,
     );
-    const shown = [...definitions].slice(0, PREVIEW_LIMIT);
     let replayShown = false;
-    for (const [name] of shown) {
+    for (const name of definitions.keys()) {
       const { plan, approval } = await previewDelegation(name);
       const runtime = runtimeFor(name);
       const runtimeText =
@@ -563,14 +556,6 @@ export const grantsCommand = {
         `    ${plan.ok ? "allow" : awaitingAuto ? "AUTO" : "BLOCK"}  ${name}  [${runtimeText}]` +
           (plan.ok ? `  ${plan.effective.join(", ")}${because}${replay}` : ` — ${reason}`),
       );
-    }
-    // R-48. The cap is fine; the SILENCE was not. An operator running `/grants` to answer "what can this
-    // session spawn without asking me?" — the exact question R-38 was fixed for — cannot tell a definition
-    // that was omitted from one that does not exist, and the `catalog … N agent-type` line above
-    // contradicts the short list with no explanation. Map order is discovery order, so the entries dropped
-    // are the GLOBAL ones (`~/.pi/agent/skills`), which is the least obvious thing to lose.
-    if (definitions.size > shown.length) {
-      lines.push(`    … and ${definitions.size - shown.length} more not shown (first ${PREVIEW_LIMIT} only)`);
     }
     // The same notice as the startup summary, from the same facts the retry decision reads.
     if (replayShown)

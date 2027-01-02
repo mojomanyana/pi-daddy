@@ -16,16 +16,28 @@ import { stringEnum } from "./schema-enum.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { runWorktreeTournament, type CandidateRunResult } from "../src/executors/worktree-tournament.ts";
-import { resolveTierModel, runInProcessReadOnly, type StreamRegistry } from "../src/executors/inprocess-readonly.ts";
+import {
+  resolveTierModel,
+  roomIn,
+  runInProcessReadOnly,
+  type StreamRegistry,
+} from "../src/executors/inprocess-readonly.ts";
 import {
   loadEcosystemConfig,
   resolveEcosystemModelCandidates,
   selectRegistryModel,
 } from "../src/kernel/ecosystem-config.ts";
+import { privateFolder } from "../src/kernel/private-session.ts";
+import { diffWithin, endOf } from "../src/kernel/shortened.ts";
+import { assertDelegationAuthority } from "./delegation-authority.ts";
 import type { GrantsSession } from "./session.ts";
 import { usageMeter, type UsageMeter } from "./model-usage.ts";
+import { principalLite } from "./specialist-helpers.ts";
 import { runPiCandidate } from "./tournament-candidate.ts";
 import { deadline, JUDGE_TIMEOUT_SEC, type Deadline } from "./review-deadline.ts";
+
+/** The judge reads all candidates in one request. Their changes share this room. */
+const JUDGE_ROOM = 240_000;
 
 export async function judgePassingCandidates(
   ctx: ExtensionContext,
@@ -41,11 +53,13 @@ export async function judgePassingCandidates(
     return { winnerIndex: passing[0].index, rationale: "Selected first passing candidate." };
   }
   const { model } = resolveTierModel(registry, "review", fallbackModel);
+  const room = Math.floor(roomIn(model, JUDGE_ROOM) / passing.length);
   const sections = passing.map(
     (c) =>
       `### CANDIDATE ${c.index + 1} (${c.approach})\nFiles: ${c.changedFiles.join(", ")}\n` +
       `Sibling cross-tests passed: ${c.crossTestsPassed ?? 0}\n` +
-      `Verify output:\n${c.verifyOutput.slice(0, 800)}\nDiff:\n${c.diff.slice(0, 8000)}`,
+      `Verify output:\n${endOf(c.verifyOutput, 4000)}\n` +
+      `Diff:\n${diffWithin(c.diff, room, "If the rest could decide, answer inconclusive.")}`,
   );
   const prompt = [
     "You are a cold senior judge picking the best passing implementation for the task below.",
@@ -54,11 +68,12 @@ export async function judgePassingCandidates(
     'Reply with JSON only: {"winner": <1-based candidate number or null>, "inconclusive": <boolean>, "rationale": "<concise reason>"}',
     "",
     "=== TASK ===",
-    task.slice(0, 3000),
+    task,
     "",
     ...sections,
   ].join("\n");
   let limit: Deadline | undefined;
+  let problem = "";
   try {
     // JUDGE_TIMEOUT_SEC (decision 2026-12-02); 15 s was too short for a reasoning model's review.
     limit = deadline(JUDGE_TIMEOUT_SEC, signal);
@@ -68,6 +83,7 @@ export async function judgePassingCandidates(
       { signal: limit.signal, reasoning: "low" },
     );
     const msg = await stream.result();
+    if (msg?.stopReason === "error") throw new Error(msg.errorMessage || "the request failed");
     const raw = (msg?.content ?? [])
       .filter((c) => c?.type === "text" && typeof c.text === "string")
       .map((c) => c.text!)
@@ -79,24 +95,25 @@ export async function judgePassingCandidates(
         return {
           winnerIndex: null,
           inconclusive: true,
-          rationale: String(parsed.rationale ?? "Inconclusive tradeoffs between passing candidates.").slice(0, 400),
+          rationale: String(parsed.rationale ?? "Inconclusive tradeoffs between passing candidates."),
         };
       }
       const chosen = passing.find((c) => c.index === (parsed.winner ?? 0) - 1);
       if (chosen) {
         return {
           winnerIndex: chosen.index,
-          rationale: String(parsed.rationale ?? "Selected by cold diff judge.").slice(0, 400),
+          rationale: String(parsed.rationale ?? "Selected by cold diff judge."),
         };
       }
     }
-  } catch {
-    /* Fall back cleanly to deterministic smallest passing diff. */
+  } catch (error) {
+    // Fall back to the smallest passing diff, and say so.
+    problem = ` The judge gave no usable answer: ${error instanceof Error ? error.message : String(error)}`;
   } finally {
     limit?.clear();
   }
   const smallest = [...passing].sort((a, b) => a.diff.length - b.diff.length)[0];
-  return { winnerIndex: smallest.index, rationale: "Selected smallest clean passing diff." };
+  return { winnerIndex: smallest.index, rationale: `Selected smallest clean passing diff.${problem}` };
 }
 
 /** A deleted protected directory can name hundreds of files. The model is shown the first few and the count. */
@@ -115,11 +132,10 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       "pick the cleanest passing diff via cold judge, apply when Auto is on (or ask when Auto is off), " +
       "and clean up all worktrees.",
     parameters: Type.Object({
-      task: Type.String({ minLength: 1, maxLength: 6000 }),
+      task: Type.String({ minLength: 1 }),
       verifyCommand: Type.Optional(
         Type.String({
           minLength: 1,
-          maxLength: 500,
           description:
             "Run the test command directly and return its exit status. Output is already shortened. POSIX pipelines use pipefail; native Windows verifiers require a direct command or a test script.",
         }),
@@ -127,7 +143,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
       // Required in `execute` rather than here, so a missing list gets a sentence naming the correction (2026-11-30).
       // Up to 6 only with `explore`. Without it more than 3 are refused in `execute`, as the schema did before.
       approaches: Type.Optional(
-        Type.Array(Type.String({ minLength: 1, maxLength: 400 }), {
+        Type.Array(Type.String({ minLength: 1 }), {
           minItems: 2,
           maxItems: 6,
           description: "Required: different methods, not code styles.",
@@ -167,6 +183,10 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
         if (!session.mayDelegate) {
           throw new Error("delegation refused: session does not hold tool:delegate");
         }
+        // A tournament starts where a sub-agent that changes files may. It takes no place in the task's budget.
+        const task = session.taskDispatch?.capture();
+        await task?.assertAvailable();
+        if (task?.onlyReading) throw new Error(task.onlyReading);
         // 2026-11-30: there are no default approaches. The built-in list was three code styles (state machine,
         // defensive boundaries, functional decomposition) handed to every task, a word counter included, so a
         // normal tournament now needs the caller's own methods, as explore already did. Refused before any worktree.
@@ -226,6 +246,7 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
               timeoutMs: timeoutSec * 1000,
               signal: candSignal,
               explore: params.explore,
+              guard: principalLite(session),
               meter: () => meter.start("tournament-candidate"),
             }),
           judgeWinner: (passing, judgeSignal) => judgePassingCandidates(ctx, params.task, passing, judgeSignal, meter),
@@ -240,20 +261,34 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
           ...(outcome.comparativeRequired ? { comparativeRequired: true } : {}),
           ...(outcome.retriedCandidates ? { retriedCandidates: outcome.retriedCandidates } : {}),
           ...(outcome.preservedPatchesDir ? { preservedPatchesDir: outcome.preservedPatchesDir } : {}),
+          ...(outcome.preservedPatchesDir && privateFolder()
+            ? { note: "This is a private window: the patches are deleted when it closes. Apply or copy them before." }
+            : {}),
           ...(outcome.score ? { score: outcome.score } : {}),
+          ...(outcome.notCopied
+            ? { tooLargeToCopy: outcome.notCopied, about: "No candidate saw these untracked files." }
+            : {}),
           candidates: outcome.candidates.map((c) => ({
             candidate: c.index + 1,
             approach: c.approach,
             ok: c.ok,
             // A person chooses from an explore result, so it carries what each candidate said it built.
-            ...(outcome.explore ? { summary: c.summary.slice(-800) } : {}),
+            ...(outcome.explore ? { summary: c.summary } : {}),
             verifyPassed: c.verifyPassed,
             changedFiles: c.changedFiles,
+            ...(c.leftOut
+              ? {
+                  notTaken: shownPaths(c.leftOut),
+                  why:
+                    "Not taken are new files that begin with a dot or end in .log, and any with the name of your own " +
+                    "file that was too large to copy.",
+                }
+              : {}),
             ...(c.patch ? { patch: c.patch } : {}),
             ...(c.patchProblem ? { patchProblem: c.patchProblem } : {}),
             ...(c.score === undefined ? {} : { score: c.score }),
             ...(c.eligible === undefined ? {} : { eligible: c.eligible }),
-            ...(c.ineligibleReason ? { ineligible: c.ineligibleReason.slice(0, 300) } : {}),
+            ...(c.ineligibleReason ? { ineligible: c.ineligibleReason } : {}),
             ...(c.protectedChanged?.length ? { protectedChanged: shownPaths(c.protectedChanged) } : {}),
             ...(c.error ? { error: c.error } : {}),
           })),
@@ -272,17 +307,18 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
   pi.registerTool({
     name: "quick_review",
     label: "Fast in-process read-only review/architect",
-    defaultActive: true,
+    exposure: "deferred" as const,
     description:
       "Run a fast (<2s), cross-platform, in-process read-only review, architecture critique, or " +
       "factual investigation over named workspace files without spawning a subprocess.",
     parameters: Type.Object({
       role: stringEnum(["review", "architect", "investigate"] as const),
-      question: Type.String({ minLength: 1, maxLength: 6000 }),
-      files: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 12 })),
-      extraContext: Type.Optional(Type.String({ maxLength: 16000 })),
+      question: Type.String({ minLength: 1 }),
+      files: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+      extraContext: Type.Optional(Type.String()),
     }),
     async execute(toolCallId, params, signal, _onUpdate, ctx) {
+      assertDelegationAuthority(session);
       const found = (ctx as unknown as { modelRegistry?: StreamRegistry }).modelRegistry;
       const defaultModel = (ctx as unknown as { model?: unknown }).model;
       if (!found) throw new Error("Pi modelRegistry is unavailable");
@@ -301,10 +337,10 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
             ctx,
             toolCallId,
             reply: (text: unknown) => {
-              if (typeof text === "string" && text.length <= 2000) proposals.push(text);
+              if (typeof text === "string") proposals.push(text);
             },
           });
-          if (proposals.length === 1 && params.question.length + proposals[0]!.length < 6000) focus = proposals[0]!;
+          if (proposals.length === 1) focus = proposals[0]!;
         }
         const res = await runInProcessReadOnly({
           role: params.role,
@@ -316,8 +352,12 @@ export function registerTournamentTools(pi: ExtensionAPI, session: GrantsSession
           registry,
           signal,
         });
+        // The model reads only the text, so what the reviewer did not see is said there.
+        const unseen = res.skippedFiles.length
+          ? `\n\nNot looked at: ${res.skippedFiles.join(", ")}. Look at them yourself or give them to a sub-agent.`
+          : "";
         return {
-          content: [{ type: "text" as const, text: res.text }],
+          content: [{ type: "text" as const, text: res.text + unseen }],
           details: {
             role: res.role,
             modelUsed: res.modelUsed,

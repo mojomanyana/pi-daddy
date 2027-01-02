@@ -27,7 +27,7 @@ import {
   signoffPassed,
   startIndependentReview,
 } from "../extensions/final-review.ts";
-import { SIGNOFF_BLOCKERS_SHOWN, signoffCallInstruction, signoffFixFirst } from "../extensions/review-records.ts";
+import { signoffCallInstruction, signoffFixFirst } from "../extensions/review-records.ts";
 import { beginReviewEvidence, noteToolEnd, noteToolStart } from "../extensions/review-evidence.ts";
 import type { GrantsSession } from "../extensions/session.ts";
 import type { DelegationOutcome } from "../extensions/execute-child.ts";
@@ -668,10 +668,10 @@ test("the hold spells out the sign-off call: agent review, a task, no other argu
       "A clean result starts with VERDICT: PASS. If the review answers VERDICT: FAIL, do not stop there and do not " +
       "call it again at once: fix each blocker it names, run what shows it fixed, and then reply. At most 2 sign-off " +
       "reviews run in this request; after the first, each checks only what changed or what is still unconfirmed. Do " +
-      "not start any other review. Blockers are to be fixed; notes are not: report the reviews' notes (at most 5, " +
-      "one line each) and any request conflict in your final reply. Keep changes that were already uncommitted " +
-      "before this request (the user's work in progress) unless the request asks to change them. If review is " +
-      "unavailable, report delivery blocked.",
+      "not start any other review. Blockers are to be fixed; notes are not: report the reviews' notes (one line " +
+      "each) and any request conflict in your final reply. Keep changes that were already uncommitted before this " +
+      "request (the user's work in progress) unless the request asks to change them. If review is unavailable, " +
+      "report delivery blocked.",
   );
   await first.call("c1", { paths: ["app", "lib"], verdict: "VERDICT: FAIL\n- [BLOCKER] app" });
   const fix = contentOf(settleReviewedRequest(first.session, boundary));
@@ -718,8 +718,8 @@ test("a FAIL is answered by a hold that says to fix the blockers first", async (
     assert.match(content, /Blockers are to be fixed; notes are not: report the reviews' notes/);
     assert.doesNotMatch(content, /instead of fixing the notes/);
   }
-  // A long review is cut, and the budget is unchanged: the hold only words what the worker does before the check.
-  assert.ok(signoffFixFirst("x".repeat(5000)).length < SIGNOFF_BLOCKERS_SHOWN + 400);
+  // A long review is shown whole, and the budget is unchanged: the hold only words what the worker does before the check.
+  assert.ok(signoffFixFirst("x".repeat(50_000)).startsWith(`The review said:\n${"x".repeat(50_000)}\nFix each`));
   assert.match(fix, /At most 2 sign-off reviews run in this request/);
 });
 

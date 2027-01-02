@@ -14,8 +14,10 @@
  * a session that finds the old location and not the new one reports the old path and asks for `/grants init`
  * or a fresh approval, rather than copying authority from one place to another.
  */
+import { spawnSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createHash } from "node:crypto";
 
 /** pi's own per-project directory. Ours is a subdirectory of it. */
@@ -77,6 +79,36 @@ export function agentDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
+ * For every Git command whose output names files, unless it takes `-z`. Git otherwise writes a name with other than
+ * English letters as "\321\201…". No file has that name, so such files were missing without a word until 2026-12-29.
+ */
+export const NAMES_AS_THEY_ARE: readonly string[] = ["-c", "core.quotePath=false"];
+
+/** Git answers 0 when a tracked file matches. */
+const tracksFilesIn = (cwd: string) =>
+  spawnSync("git", ["ls-files", "--error-unmatch", "--", "."], { cwd, stdio: "ignore", timeout: 2_000 }).status === 0;
+/**
+ * Whether the nearest repository around `cwd` is a home or dotfiles repository, not this folder's: it also holds Pi's
+ * profile and tracks no file here.
+ */
+export function inHomeRepository(cwd: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const real = (path: string) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  for (let dir = real(cwd); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) {
+      const profile = relative(dir, real(agentDir(env)));
+      return !profile.startsWith("..") && !isAbsolute(profile) && !tracksFilesIn(cwd);
+    }
+    if (dirname(dir) === dir) return false;
+  }
+}
+
+/**
  * Pi's own MCP configuration files, which Daddy reads and never writes (decision of 2026-11-30).
  *
  * The user-level file is the only source of a server a governed child may start. The project file is read for
@@ -98,6 +130,8 @@ export const USER_DIRS = Object.freeze({
   /** ADR-0042 follow-up: which registry ids this operator has accepted. Keyed by REGISTRY, not by project. */
   workspaces: "workspaces",
   activity: "activity",
+  /** When this version first ran with this profile, and where the person was asked about copies older ones kept. */
+  oldCopies: "old-copies",
 });
 
 /**
@@ -129,6 +163,9 @@ export const workspaceLeasesDir = (env?: NodeJS.ProcessEnv) => join(userStateDir
 /** Private producer results, separate from optional execution diagnostics. */
 export const operationArtifactsDir = (directory = agentDir()) =>
   join(directory, PROJECT_STATE_DIRNAME, "operation-results");
+
+/** The conversation of a window, copied for a sub-agent that starts from it and deleted when that ends. */
+export const contextForksDir = (directory = agentDir()) => join(directory, "context-forks");
 
 /** One-host cooperative initiative ownership, separate from repository writer leases. */
 export const initiativeStateDir = (directory = agentDir()) => join(directory, PROJECT_STATE_DIRNAME, "initiatives");

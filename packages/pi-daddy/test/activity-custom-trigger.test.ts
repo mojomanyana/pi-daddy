@@ -17,6 +17,8 @@ import { recordLinesOf } from "./record-fixtures.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
+// These tests read the words back, and words are kept only when asked for.
+process.env.PI_DADDY_ACTIVITY_CONTENT = "on";
 
 // Removing the custom-trigger branch makes the extension turn empty or assigns the queued user.
 test("custom starts retain their own text and origin between user turns, including early cancellation", async () => {

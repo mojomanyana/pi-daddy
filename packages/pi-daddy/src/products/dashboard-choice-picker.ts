@@ -1,5 +1,9 @@
 /** A Bookie question is inspected on Enter. The terminal never infers an option or writes during a redraw. */
-import type { DashboardChoiceDetail, DashboardChoiceTarget } from "../kernel/dashboard-choice.ts";
+import {
+  CHOICE_LINE_CHARS,
+  type DashboardChoiceDetail,
+  type DashboardChoiceTarget,
+} from "../kernel/dashboard-choice.ts";
 import type { DashboardScreenState } from "./dashboard-screen.ts";
 import type { createDashboardConnection } from "./dashboard-session-client.ts";
 
@@ -74,8 +78,10 @@ export function choiceKey(
     } else if (key === "backspace") {
       picker.draft = [...picker.draft].slice(0, -1).join("");
     } else if (text && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) {
-      if ((picker.draft + text).length > 240) {
-        picker.error = "Use up to 240 characters.";
+      if ((picker.draft + text).length > CHOICE_LINE_CHARS) {
+        picker.error =
+          `An answer can have up to ${CHOICE_LINE_CHARS.toLocaleString("en-US")} characters. ` +
+          "Save a longer text as a file and name it here.";
         return;
       }
       picker.draft += text;

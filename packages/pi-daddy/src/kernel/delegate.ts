@@ -11,6 +11,7 @@ import {
   OPTIONAL_RUNTIME_TOOLS,
   childToolDeliveryRefusal,
   isReadOnlyCapabilitySet,
+  mayChangeFiles,
   withGovernedTools,
 } from "./child-tools.ts";
 import { CROSS_MODEL_PROXIED_TOOLS, parentProxiedTools } from "./parent-tools.ts";
@@ -52,6 +53,7 @@ import {
 import { digestTask, normaliseCorrelation, type ApprovalBinding, type CorrelationMetadata } from "./correlation.ts";
 import { resolveDelegationApproval } from "./delegation-approval.ts";
 import type { Delegation, DelegationContext, DelegationRequest } from "./delegate-types.ts";
+import { directorOperation } from "./dispatch-operation.ts";
 import { assertCapabilitiesArePropagatable } from "./capabilities.ts";
 export type { Delegation, DelegationContext, DelegationRequest } from "./delegate-types.ts";
 import { ENV_CHILD_DEFINITION, ENV_CHILD_EPISODE, ENV_CHILD_EXECUTION, GOVERNANCE_ENV_KEYS } from "./env-names.ts";
@@ -118,6 +120,9 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
     );
   }
 
+  // A job of Director only reads, whatever its definition asks for: a skill of the user or of the project may have the
+  // name of the role (2026-12-30).
+  const readsOnly = directorOperation(request.operation_id);
   // ADR-0016. A named definition replaces the model's tool list with an operator-authored ceiling.
   let requested: Capability[];
   const REVIEW_FOCUS =
@@ -195,7 +200,10 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
     });
 
     const ceiling = ceilingForDefinition(definition);
-    if (ceiling.undeclared) {
+    // A pattern on a tool that a child which only reads does not get anyway is no reason to refuse it.
+    if (readsOnly)
+      ceiling.patterns = ceiling.patterns.filter((p) => !mayChangeFiles(`tool:${p.split("(")[0].toLowerCase()}`));
+    if (ceiling.undeclared && !readsOnly) {
       return denied(
         {
           ...empty,
@@ -257,6 +265,22 @@ export function planDelegation(request: DelegationRequest, ctx: DelegationContex
     systemPrompt = definition.body;
   } else {
     requested = (request.tools ?? []).map(normaliseCapability);
+  }
+
+  // Here and nowhere else: the gate, the child's tools and its grant, and with that the grants of its own children, all
+  // follow from `requested`. So nobody is asked for a tool that is taken away.
+  if (readsOnly) {
+    requested = requested.filter((capability) => !mayChangeFiles(capability));
+    if (!requested.some((capability) => capability.startsWith("tool:")))
+      return denied(
+        {
+          ...empty,
+          reason:
+            `${spawned?.source ?? "the call"} names no tool that only reads: ` +
+            "add read, grep, find and ls to its allowed-tools",
+        },
+        "UNDECLARED_TOOLS",
+      );
   }
 
   // Read-only specialists may receive native `tool:codemode`; mutating/shell children and legacy `principal_codemode` stay refused.

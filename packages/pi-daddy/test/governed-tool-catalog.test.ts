@@ -16,14 +16,19 @@
  * entrypoint, or if it replaces the grant, depth or delivery checks it sits in front of.
  */
 import assert from "node:assert/strict";
-import test from "node:test";
+import { symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import test, { after } from "node:test";
 import { planDelegation } from "../src/kernel/delegate.ts";
 import { definitionEntries, makeCatalog } from "../src/kernel/catalog.ts";
 import { parseSkillDefinition, type SkillDefinition } from "../src/kernel/definitions.ts";
 import { PI_BUILTIN_TOOLS, WILDCARD } from "../src/kernel/pi-tools.ts";
 import { deriveOwnGrant } from "../src/kernel/propagation.ts";
+import { cleanupTempDirs, tempDir } from "./tmp.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 import { fileURLToPath } from "node:url";
+
+after(cleanupTempDirs);
 
 const extensionPath = fileURLToPath(new URL("../extensions/grants.ts", import.meta.url));
 
@@ -73,6 +78,21 @@ test("an orchestrator naming Daddy's delegation tools is spawnable before any pr
     assert.ok(plan.effective.includes(`tool:${tool}`), `granted tool:${tool}`);
   // Delivered through Daddy's own entrypoint, which is what makes the tools exist in the child.
   assert.equal(plan.args[plan.args.indexOf("-e") + 1], extensionPath);
+});
+
+// Breaks if Daddy no longer knows its own tools when Pi reaches the package through a link (a dotfiles manager, a
+// profile kept on another drive): Pi then reports the path with the link, and the extension knows only the real file.
+test("Daddy's delegation tools are its own when the package is reached through a link", async () => {
+  const linked = join(await tempDir("linked-profile-"), "extensions");
+  symlinkSync(dirname(extensionPath), linked, "junction");
+  const childToolSources = toolSources().map((tool) =>
+    tool.sourceInfo.path === extensionPath
+      ? { ...tool, sourceInfo: { source: "local", path: join(linked, "grants.ts") } }
+      : tool,
+  );
+  const plan = planDelegation({ task: "(preview)", agent: "orchestrator" }, context(defs(), { childToolSources }));
+  assert.equal(plan.ok, true, plan.reason);
+  assert.ok(plan.effective.includes("tool:delegate_all"));
 });
 
 // Breaks if the removed `delegate_chain` makes an orchestrator of principal-pi-skills before 7.4.0 unspawnable

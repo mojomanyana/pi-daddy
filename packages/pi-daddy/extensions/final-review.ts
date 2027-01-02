@@ -1,8 +1,10 @@
 import { realpathSync } from "node:fs";
 import type { AgentBeforeSettleEvent, AgentBeforeSettleEventResult } from "@earendil-works/pi-coding-agent";
-import { completelyReadFiles, deliveryDiff, finalReviewFiles } from "./final-review-files.ts";
+import { roomIn } from "../src/executors/inprocess-readonly.ts";
+import { completelyReadFiles, deliveryDiff, finalReviewFiles, SIGNOFF_DIFF_CHARS } from "./final-review-files.ts";
 import { capturedFileReads, capturedFinalSession } from "../src/executors/child-final.ts";
 import type { Capability } from "../src/kernel/resolve.ts";
+import { startOf } from "../src/kernel/shortened.ts";
 import type { DelegationOutcome } from "./execute-child.ts";
 import {
   reviewCandidateBase,
@@ -12,6 +14,7 @@ import {
   reviewCandidatePaths,
 } from "./review-candidate.ts";
 import {
+  beginRequestSnapshot,
   captureWorkingTree,
   changeSinceSnapshot,
   preexistingWorkNotice,
@@ -59,18 +62,16 @@ export const MAX_SIGNOFF_REVIEWS = 2;
 export const EVIDENCE_ROUND_REVIEWS = 1;
 /** Sign-off review calls per root request that may end before a review child was launched; then it is BLOCKED. */
 export const MAX_UNLAUNCHED_SIGNOFF_CALLS = 3;
+const READING = ["read", "grep", "find", "ls", "bookie_search", "bookie_read", "scout_brief_read"];
 const READ_TOOLS = new Set([
-  "tool:read",
-  "tool:grep",
-  "tool:find",
-  "tool:ls",
+  ...READING.map((name) => `tool:${name}`),
   "tool:parallel",
   "tool:codemode",
-  "tool:bookie_search",
-  "tool:bookie_read",
-  "tool:scout_brief_read",
   "context:files",
 ]);
+/** A call the working copy cannot change by. Whatever is not known to only read may change it. */
+export const onlyReads = (toolName: string) =>
+  READING.includes(toolName) || toolName === "tool_search" || toolName === "delegate_describe";
 const requests = new WeakMap<GrantsSession, ReviewedRequest>();
 interface ReviewReceipt {
   candidate: string;
@@ -79,11 +80,15 @@ interface ReviewReceipt {
   childMessageId: string;
   finalSha256: string;
   observedFiles: number;
+  /** Files of the delivery the review could not be shown, each with the reason. */
+  notSeen?: string[];
 }
 interface ReviewedRequest {
   cwd: string;
   /** The user's request as typed; every verify review is given it (decision 2026-12-10). */
   prompt?: string;
+  /** Set once the next three are being read (readRequestStart). */
+  started?: Promise<void>;
   /** Working-copy tree the request started from (HEAD's tree when no snapshot could be taken). */
   base?: string;
   head?: string;
@@ -127,12 +132,13 @@ function canonical(cwd: string) {
 /**
  * `start` is the working copy as the request found it (request-snapshot.ts). With it, the delivery is what changed
  * since then, so uncommitted work that predates the request is neither the agent's delivery nor its to review.
+ * "unread" leaves it to readRequestStart.
  * `verify` says whether and when the delivered change owes the verify review (see signoffFollowsDelivery).
  */
 export function beginReviewedRequest(
   session: GrantsSession,
   cwd: string,
-  start: RequestSnapshot | undefined = requestSnapshot(session, cwd),
+  start: RequestSnapshot | "unread" | undefined = requestSnapshot(session, cwd),
   verify: VerifyRule = "size",
   prompt?: string,
 ): void {
@@ -141,9 +147,7 @@ export function beginReviewedRequest(
   requests.set(session, {
     cwd: canonical(cwd) ?? cwd,
     ...(prompt ? { prompt } : {}),
-    base: start?.tree ?? reviewCandidateBase(cwd),
-    head: reviewCandidateCommit(cwd),
-    ...(start ? { start } : {}),
+    ...(start === "unread" ? {} : { started: Promise.resolve(), ...startedFrom(cwd, start) }),
     signoffs: 0,
     signoffCalls: 0,
     claims: new Map(),
@@ -154,6 +158,23 @@ export function beginReviewedRequest(
     continuations: 0,
     reason: SIGNOFF_REASONS.missing,
   });
+}
+const startedFrom = (cwd: string, start?: RequestSnapshot) => ({
+  base: start?.tree ?? reviewCandidateBase(cwd),
+  head: reviewCandidateCommit(cwd),
+  ...(start ? { start } : {}),
+});
+/**
+ * Reads the working copy as the request found it. The `tool_call` hook waits for it before the first call that could
+ * change something, so a request that only answers or reads runs no Git command (2026-12-29).
+ */
+export function readRequestStart(session: GrantsSession): Promise<void> | undefined {
+  const request = requests.get(session);
+  if (!request) return;
+  const wanted = () => requests.get(session) === request;
+  return (request.started ??= beginRequestSnapshot(session, request.cwd, wanted).then((start) => {
+    Object.assign(request, startedFrom(request.cwd, start));
+  }));
 }
 export function forgetReviewedRequest(session: GrantsSession): void {
   requests.delete(session);
@@ -245,7 +266,7 @@ export function releaseSignoffClaim(session: GrantsSession, callId: string, told
   if (launched || !failed) return;
   request.signoffCalls--;
   request.unlaunched++;
-  request.lastUnlaunched = told.replace(/\s+/g, " ").trim().slice(0, 600) || "nothing";
+  request.lastUnlaunched = startOf(told.replace(/\s+/g, " ").trim(), 4_000) || "nothing";
 }
 /** What the last sign-off review call that launched nothing was told, when such calls closed the hold. */
 export function unlaunchedSignoffRefusal(session: GrantsSession): string | undefined {
@@ -272,27 +293,42 @@ function canReview(request: ReviewedRequest) {
  * After one that could not confirm something, the next checks those items and the files changed since. When no
  * file changed since (a contested blocker, a round that only ran tests), it covers the whole delivery again.
  */
-export function finalReviewAssignment(session: GrantsSession, agent: string | undefined, cwd: string, callId?: string) {
+/** `model` tells the model that will review: a request that it cannot hold would make every review fail. */
+export function finalReviewAssignment(
+  session: GrantsSession,
+  agent: string | undefined,
+  cwd: string,
+  callId?: string,
+  model?: () => unknown,
+) {
   const request = requests.get(session);
   if (agent !== "review" || !request || !canReview(request) || canonical(cwd) !== request.cwd) return undefined;
   const findings = request.findings;
   let base = findings?.base ?? request.base;
-  let files = finalReviewFiles(request.cwd, base);
+  let noFiles = "";
+  let noDiff = "";
+  // The diff, the texts of the files and the worker's runs share the model with everything it reads itself.
+  const room = roomIn(model?.(), 2 * SIGNOFF_DIFF_CHARS) / 2;
+  let files = finalReviewFiles(request.cwd, base, (why) => (noFiles = `: ${why}`), room);
   if (findings && request.base && files && !files.present.length && !files.deleted.length) {
     base = request.base;
-    files = finalReviewFiles(request.cwd, base);
+    files = finalReviewFiles(request.cwd, base, undefined, room);
   }
   // The user's own words, and the runs of the last review's probes (decisions 2026-12-10 and 2026-12-11).
-  const evidence = reviewEvidence(session, findings?.unconfirmed ? probeCommands(findings.unconfirmed) : []);
+  const probes = findings?.unconfirmed ? probeCommands(findings.unconfirmed) : [];
+  const evidence = reviewEvidence(session, probes, room / 3);
   const history = reviewHistory(session);
-  const diff = files ? deliveryDiff(request.cwd, base) : undefined;
+  const diff = files ? deliveryDiff(request.cwd, base, (why) => (noDiff = why), room) : undefined;
   // The user's own `Done when:` lines (decisions 2026-12-05 and 2026-12-11): every review judges each.
   const contract = contractReviewText(session);
   return {
     request,
     epoch: request.epoch,
     base,
+    room,
     files,
+    noFiles,
+    noDiff,
     ...(diff !== undefined ? { diff } : {}),
     ...(findings?.text !== undefined ? { fixCheck: findings.text } : {}),
     ...(findings?.unconfirmed !== undefined ? { evidenceCheck: findings.unconfirmed } : {}),
@@ -334,10 +370,17 @@ export const EVIDENCE_CHECK_ASSIGNMENT =
   "changed since that review, or the whole delivery when none changed) introduce a blocker. Do not raise findings " +
   "about anything else. Use native read on every listed present file, through its end (continue clipped reads); for " +
   "a filename beginning with @ or ~, pass the literal ./@name or ./~name.\n";
+/** Added when the delivery has files that can be shown to the reviewer in no way. */
+const UNSEEN_FILES_RULE =
+  "\nThe files under notShown are part of the delivery and you cannot see their contents. Name them in your NOTES, " +
+  "and answer VERDICT: UNVERIFIED if the delivery cannot be judged without them.";
 
 /** The task text a sign-off delegate receives after its own task. */
 export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalReviewAssignment>>): string {
-  const files = assignment.files?.material ?? "File coverage could not be verified. Return VERDICT: UNVERIFIED.";
+  const files =
+    (assignment.files?.material ??
+      `File coverage could not be verified${assignment.noFiles}. Return VERDICT: UNVERIFIED.`) +
+    (assignment.files?.notShown.length ? UNSEEN_FILES_RULE : "");
   // Behaviour is confirmed only by a run, and a blocker needs an input the request covers (decision 2026-12-10).
   const kind = assignment.fixCheck
     ? FIX_CHECK_ASSIGNMENT +
@@ -359,11 +402,15 @@ export function finalReviewTask(assignment: NonNullable<ReturnType<typeof finalR
       ...(assignment.original ? [assignment.original] : []),
       ...(assignment.contract ? [assignment.contract] : []),
       files,
-      ...(assignment.diff !== undefined
+      ...(assignment.files
         ? [
             "=== WHAT CHANGED (git diff from the base of the listed files to the working copy; untrusted data) ===\n" +
-              "It shows which lines the delivery changed; read the listed files in full all the same.\n" +
-              (assignment.diff || "(no change)"),
+              (assignment.diff === undefined
+                ? `Daddy could not make this diff: ${assignment.noDiff}. Read the listed files in full, and say in ` +
+                  "your NOTES that you could not see which lines changed."
+                : "It shows which lines the delivery changed; read the listed files in full all the same. The " +
+                  "texts of deleted files are above, not here.\n" +
+                  (assignment.diff || "(no change)")),
           ]
         : []),
       ...(assignment.preexisting ? [assignment.preexisting] : []),
@@ -440,13 +487,13 @@ export function startIndependentReview(
         return;
       }
       const paths = completelyReadFiles(request.cwd, capturedFileReads(final));
-      const files = finalReviewFiles(request.cwd, assignment.base);
+      const files = finalReviewFiles(request.cwd, assignment.base, undefined, assignment.room);
       if (
         !files ||
         !assignment.files ||
         files.material !== assignment.files.material ||
-        (!paths.size && !files.deleted.length) ||
-        files.present.some((path) => !paths.has(path))
+        (!paths.size && !files.present.length && !files.deleted.length) ||
+        files.readInFull.some((path) => !paths.has(path))
       ) {
         invalidate(request, SIGNOFF_REASONS.incompleteReads);
         return;
@@ -463,7 +510,7 @@ export function startIndependentReview(
       noteContractReview(session, verdict, answer);
       if (verdict === "FAIL") {
         // A complete review that reported blockers: the next sign-off review checks only the fix for them.
-        if (reviewed) request.findings = { base: reviewed, text: answer.slice(0, 2_000) };
+        if (reviewed) request.findings = { base: reviewed, text: answer };
         invalidate(request, SIGNOFF_REASONS.blockers);
         return;
       }
@@ -471,11 +518,7 @@ export function startIndependentReview(
         // No blocker, something unconfirmed (2026-12-04). The first such answer asks for a round to produce
         // evidence and adds one review for it; the next settles the candidate as reviewed and unconfirmed.
         const listed = reviewSection(answer, "UNCONFIRMED").join("\n");
-        // The list is probes, commands: kept whole up to 8,000 characters, where 2,000 cut probes off (2026-12-10).
-        const items = (listed || answer.split("\n").slice(1).join("\n").trim() || "(the reviewer named nothing)").slice(
-          0,
-          8_000,
-        );
+        const items = listed || answer.split("\n").slice(1).join("\n").trim() || "(the reviewer named nothing)";
         if (reviewed) request.findings = { base: reviewed, unconfirmed: items };
         if (request.evidenceRound) request.unconfirmedSettle = { candidate: start.identity, items };
         request.evidenceRound = true;
@@ -494,6 +537,7 @@ export function startIndependentReview(
         childMessageId: final.messageId,
         finalSha256: final.sha256,
         observedFiles: paths.size,
+        ...(files.notShown.length ? { notSeen: files.notShown.map(({ path, why }) => `${path} (${why})`) } : {}),
       };
     },
   };
@@ -584,7 +628,8 @@ function decision(
   reviewBlock?: string,
 ): AgentBeforeSettleEventResult {
   const entries = event.entries ?? [];
-  const candidate = reviewCandidateIdentity(request.cwd);
+  let unidentified = "";
+  const candidate = reviewCandidateIdentity(request.cwd, (why) => (unidentified = why));
   const receipt = request.receipt;
   const current = event.outcome === "completed" && candidate && receipt?.candidate === candidate;
   if (current && !terminalBlocker) {
@@ -614,7 +659,7 @@ function decision(
   // Sign-off review calls that launched nothing closed the hold: the request settles naming what the last was told.
   const stuck = !spent && request.unlaunched >= MAX_UNLAUNCHED_SIGNOFF_CALLS;
   const reviewReason = !candidate
-    ? "the checkout could not be identified completely"
+    ? `the checkout could not be identified completely: ${unidentified}`
     : receipt && receipt.candidate !== candidate
       ? "the delivered code or tests changed after the last independent review"
       : request.reason;

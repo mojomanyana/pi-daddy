@@ -144,6 +144,9 @@ export function callParentTool(
   call: ParentToolCall,
   signal?: AbortSignal,
 ): Promise<ParentToolReply> {
+  // The parent checks this too, but it hangs up on a line that is far too long, and the caller would not hear why.
+  const checked = parseParentToolCall(call);
+  if ("refusal" in checked) return Promise.resolve(refused(checked.refusal));
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error("parent-run tool call aborted"));
     const socket = createConnection(reference.socketPath);

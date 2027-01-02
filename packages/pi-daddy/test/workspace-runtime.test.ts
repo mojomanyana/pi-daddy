@@ -58,6 +58,18 @@ test("a non-tool capability does not force an exclusive writer lease", () => {
   }
 });
 
+// Breaks if a search or note tool of `investigate`, `plan` or `architect` counts as changing files again, or if a tool
+// that can change files stays unseen among them.
+test("the search and note tools of the roles that only look count as reading", () => {
+  const looking = [
+    ...["read", "grep", "find", "ls", "codemode", "parallel"],
+    ...["scout_research", "scout_brief_read", "bookie_search", "bookie_read", "bookie_propose_memory"],
+  ].map((name) => `tool:${name}`);
+  assert.equal(governedWorkspaceAccess("read", [...looking, "context:files"]), "read");
+  for (const changing of ["tool:bash", "tool:edit", "tool:write", "tool:delegate", "ext:custom", "mcp:notes/add"])
+    assert.equal(governedWorkspaceAccess("read", [...looking, changing]), "write", changing);
+});
+
 test("a ledger failure after lease acquisition releases the writer lock", async () => {
   const root = await tempDir("workspace-runtime-root-");
   execFileSync("git", ["init", "-q"], { cwd: root });

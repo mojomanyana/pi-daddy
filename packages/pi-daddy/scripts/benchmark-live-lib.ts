@@ -61,7 +61,7 @@ export function isValidBriefReference(obj: unknown): obj is BriefReference {
     SHA256_RE.test(o.sha256) &&
     Number.isInteger(o.bytes) &&
     (o.bytes as number) >= 1 &&
-    (o.bytes as number) <= 96001,
+    (o.bytes as number) <= 1_048_576,
   );
 }
 

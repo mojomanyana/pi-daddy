@@ -1,3 +1,5 @@
+import { privateFolder } from "../kernel/private-session.ts";
+
 const privateMarkers = [
   /https?:\/\/|(?:^|[\s("'=])(?:\/|~\/|[A-Z]:[\\/])/i,
   /[a-z\d._%+-]+@[a-z\d.-]+\.[a-z]{2,}/i,
@@ -5,18 +7,31 @@ const privateMarkers = [
   /\b(?:Bearer\s+\S|(?:password|token|api[_ -]?key|secret)\s*[:=]|(?:sk-|ghp_|github_pat_|AKIA)[\w-]{8,})/i,
 ];
 
+/** One line of a dashboard. The task itself says the rest. Stored captions stay as short as earlier versions expect. */
+const CAPTION_CHARS = 160;
+
 /** Public display text is a separate field from the task, prompt and reasoning. */
 export function safeDashboardSummary(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length > 160 || /[\p{Cc}\p{Cf}]/u.test(value)) return;
+  if (typeof value !== "string" || /[\p{Cc}\p{Cf}]/u.test(value)) return;
   const line = value.trim().replace(/\s+/g, " ");
   if (!line || privateMarkers.some((pattern) => pattern.test(line))) return;
-  return line;
+  if (line.length <= CAPTION_CHARS) return line;
+  return `${line
+    .slice(0, CAPTION_CHARS - 1)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .trimEnd()}…`;
 }
 
 export const dashboardSummaryDescription =
   "Give this child a short purpose for the user's dashboard, e.g. 'Check that stale cache entries refresh'. " +
   "Use public task terms only. Omit secrets, paths, IDs, links and private material. Display only.";
 
+/** Whether words may be stored: only when the person asks for it, and never in a private window. */
+export function contentAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PI_DADDY_ACTIVITY_CONTENT?.trim() === "on" && !privateFolder(env);
+}
+
+/** Whether the dashboard may show the public summary of a job while the window is open. Storing it is another matter. */
 export function dashboardContentEnabled(env: NodeJS.ProcessEnv): boolean {
   return (
     !["off", "0"].includes(env.PI_DADDY_ACTIVITY_TIMELINE?.trim() ?? "") &&

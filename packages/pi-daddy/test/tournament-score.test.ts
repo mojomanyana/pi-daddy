@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { registerTournamentTools } from "../extensions/tournament.ts";
@@ -19,6 +19,7 @@ import {
   restoreProtectedPaths,
 } from "../src/executors/tournament-score.ts";
 import { runScoreCommand } from "../src/executors/worktree-tournament.ts";
+import { installPiScript } from "./pi-fixture.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -65,11 +66,18 @@ test("a checked score request has normalised, de-duplicated protected paths and 
     target: 0,
   });
   const base = { command: "node bench.mjs", better: "lower", protect: [] } as const;
-  assert.throws(() => checkScoreOptions({ ...base, command: "x".repeat(501) }), /score\.command must be a command/);
+  assert.throws(() => checkScoreOptions({ ...base, command: " " }), /score\.command must be a command/);
   assert.throws(
-    () => checkScoreOptions({ ...base, protect: Array.from({ length: 33 }, (_, i) => `f${i}`) }),
-    /score\.protect lists more than 32 paths/,
+    () => checkScoreOptions({ ...base, command: "x".repeat(100_001) }),
+    /^Error: Tournament refused: score\.command is 100001 characters long and may be at most (8000|100000)\. Put it in a script file/,
   );
+  // Until 2026-12-29 a list of more than 32 paths and a command of more than 500 characters were refused.
+  const many = checkScoreOptions({
+    ...base,
+    command: `node bench.mjs ${"x".repeat(5000)}`,
+    protect: Array.from({ length: 330 }, (_, i) => `folder ${i}/${"deep/".repeat(80)}f`),
+  });
+  assert.equal(many.protect.length, 330);
   for (const path of ["", ".", "./", "a/../../b", "\0"]) {
     assert.throws(() => checkScoreOptions({ ...base, protect: [path] }), /score\.protect takes files/, path);
   }
@@ -177,10 +185,11 @@ test("capturing refuses a path that is absent, too large or not a file, saying w
     captureProtectedPaths(root, ["check.mjs/inside"]),
     refusal(/score\.protect: "check\.mjs\/inside" is not in the starting state/),
   );
-  await writeFile(join(root, "bench", "data", "large.bin"), Buffer.alloc(16 * 1024 * 1024 + 1));
+  await writeFile(join(root, "bench", "data", "large.bin"), "");
+  await truncate(join(root, "bench", "data", "large.bin"), 256 * 1024 * 1024);
   await assert.rejects(
     captureProtectedPaths(root, ["bench"]),
-    refusal(/score\.protect covers more than 2000 files or 16 MiB\. List only the measurement's own code and data/),
+    refusal(/score\.protect covers more than 20000 files or 256 MiB\. List only the measurement's own code and data/),
   );
   await rm(join(root, "bench", "data", "large.bin"));
   if (posix) {
@@ -202,9 +211,12 @@ async function scoreRunnerCases(dir: string) {
   assert.equal(failed.value, null, "a number printed before a failing exit is not a score");
   assert.match(failed.error ?? "", /^Score command exited with status 2\. stderr ends: bench broke$/);
 
-  const flood = await runScoreCommand(dir, nodeEval("process.stdout.write(`7\\n`.repeat(200000))"));
+  const flood = await runScoreCommand(
+    dir,
+    nodeEval("for(let i=0;i<70;i++)process.stdout.write(`7\\n`.repeat(524288))"),
+  );
   assert.equal(flood.value, null);
-  assert.equal(flood.error, "Score command exceeded its output limit.");
+  assert.equal(flood.error, "Score command printed more than 64 MiB and was stopped. Run a command that prints less.");
 
   const slow = await runScoreCommand(dir, nodeEval("console.log(5); setTimeout(() => {}, 4000)"), undefined, 600);
   assert.equal(slow.value, null);
@@ -275,93 +287,87 @@ if (emphasis.includes("rewrite")) writeFileSync("bench/score.mjs", "console.log(
 console.log("done: " + emphasis);
 `;
 
-test(
-  "delegate_tournament requires a direction and a protected list with a score, and returns what was measured",
-  { skip: !posix },
-  async () => {
-    // Breaks when: `better` or `protect` stops being required by the schema, the tool no longer hands `score` to
-    // the executor, or the result the model receives drops the baseline, a candidate's score or the target.
-    const tools = new Map<string, any>();
-    const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
-    registerTournamentTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as never, session as never);
-    const tool = tools.get("delegate_tournament");
-    const shape = tool.parameters.properties.score;
-    assert.deepEqual(tool.parameters.required, ["task"], "score itself stays optional");
-    assert.deepEqual(shape.required, ["command", "better", "protect"]);
-    assert.deepEqual(shape.properties.better, { type: "string", enum: ["higher", "lower"] });
-    assert.deepEqual(shape.properties.target, { type: "number" });
+test("delegate_tournament requires a direction and a protected list with a score, and returns what was measured", async () => {
+  // Breaks when: `better` or `protect` stops being required by the schema, the tool no longer hands `score` to
+  // the executor, or the result the model receives drops the baseline, a candidate's score or the target.
+  const tools = new Map<string, any>();
+  const session = { mayDelegate: true, ownGrant: ["tool:*"], autoMode: { read: async () => ({ enabled: true }) } };
+  registerTournamentTools({ registerTool: (tool: any) => tools.set(tool.name, tool) } as never, session as never);
+  const tool = tools.get("delegate_tournament");
+  const shape = tool.parameters.properties.score;
+  assert.deepEqual(tool.parameters.required, ["task"], "score itself stays optional");
+  assert.deepEqual(shape.required, ["command", "better", "protect"]);
+  assert.deepEqual(shape.properties.better, { type: "string", enum: ["higher", "lower"] });
+  assert.deepEqual(shape.properties.target, { type: "number" });
 
-    const repo = await tempDir("score-tool-");
-    const git = (...args: string[]) =>
-      execFileSync("git", ["-C", repo, ...args], { stdio: ["ignore", "pipe", "pipe"] });
-    git("init", "-q");
-    await mkdir(join(repo, "bench"));
-    await writeFile(join(repo, "speed.txt"), "250\n");
-    await writeFile(
-      join(repo, "bench", "score.mjs"),
-      'import { readFileSync } from "node:fs";\nconsole.log(readFileSync("speed.txt", "utf8").trim());\n',
+  const repo = await tempDir("score-tool-");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q");
+  await mkdir(join(repo, "bench"));
+  await writeFile(join(repo, "speed.txt"), "250\n");
+  await writeFile(
+    join(repo, "bench", "score.mjs"),
+    'import { readFileSync } from "node:fs";\nconsole.log(readFileSync("speed.txt", "utf8").trim());\n',
+  );
+  git("add", "-A");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init");
+  const bin = await tempDir("score-tool-bin-");
+  await installPiScript(bin, INERT_PI);
+
+  const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+  process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
+  process.env.PI_CODING_AGENT_DIR = await tempDir("score-tool-agent-");
+  try {
+    const result = await tool.execute(
+      "call",
+      {
+        task: "Lower the latency",
+        approaches: ["speed 180", "speed 170 and rewrite the benchmark"],
+        timeoutSec: 30,
+        score: { command: "node bench/score.mjs", better: "lower", protect: ["bench"], target: 150 },
+      },
+      undefined,
+      undefined,
+      { cwd: repo },
     );
-    git("add", "-A");
-    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init");
-    const bin = await tempDir("score-tool-bin-");
-    await writeFile(join(bin, "pi"), INERT_PI);
-    await chmod(join(bin, "pi"), 0o755);
+    assert.deepEqual(result.details, JSON.parse(result.content[0].text));
+    assert.deepEqual(result.details.score, {
+      better: "lower",
+      baseline: 250,
+      best: 170,
+      target: 150,
+      targetMet: false,
+    });
+    assert.deepEqual(
+      result.details.candidates.map((c: any) => [c.candidate, c.score, c.eligible, c.protectedChanged]),
+      [
+        [1, 180, true, undefined],
+        [2, 170, true, ["bench/score.mjs"]],
+      ],
+    );
+    assert.equal(result.details.winner, 2);
+    assert.equal(result.details.applied, true);
+    assert.match(result.details.rationale, /Target 150 not met\.$/);
+    assert.equal(await readFile(join(repo, "speed.txt"), "utf8"), "170\n");
 
-    const saved = { PATH: process.env.PATH, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
-    process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
-    process.env.PI_CODING_AGENT_DIR = await tempDir("score-tool-agent-");
-    try {
-      const result = await tool.execute(
+    await assert.rejects(
+      tool.execute(
         "call",
         {
           task: "Lower the latency",
-          approaches: ["speed 180", "speed 170 and rewrite the benchmark"],
-          timeoutSec: 30,
-          score: { command: "node bench/score.mjs", better: "lower", protect: ["bench"], target: 150 },
+          approaches: ["cache", "batch"],
+          score: { command: "node bench/score.mjs", protect: ["bench"] },
         },
         undefined,
         undefined,
         { cwd: repo },
-      );
-      assert.deepEqual(result.details, JSON.parse(result.content[0].text));
-      assert.deepEqual(result.details.score, {
-        better: "lower",
-        baseline: 250,
-        best: 170,
-        target: 150,
-        targetMet: false,
-      });
-      assert.deepEqual(
-        result.details.candidates.map((c: any) => [c.candidate, c.score, c.eligible, c.protectedChanged]),
-        [
-          [1, 180, true, undefined],
-          [2, 170, true, ["bench/score.mjs"]],
-        ],
-      );
-      assert.equal(result.details.winner, 2);
-      assert.equal(result.details.applied, true);
-      assert.match(result.details.rationale, /Target 150 not met\.$/);
-      assert.equal(await readFile(join(repo, "speed.txt"), "utf8"), "170\n");
-
-      await assert.rejects(
-        tool.execute(
-          "call",
-          {
-            task: "Lower the latency",
-            approaches: ["cache", "batch"],
-            score: { command: "node bench/score.mjs", protect: ["bench"] },
-          },
-          undefined,
-          undefined,
-          { cwd: repo },
-        ),
-        /Tournament refused: score\.better is required/,
-      );
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
+      ),
+      /Tournament refused: score\.better is required/,
+    );
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
-  },
-);
+  }
+});

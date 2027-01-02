@@ -55,7 +55,8 @@ export function modelReceipts() {
       typeof purpose !== "string" ||
       !purpose ||
       purpose.length > 64 ||
-      (tool !== undefined && (typeof tool !== "string" || !tool || tool.length > 256))
+      // The model's provider makes this id. Pi names one whose ids have more than 450 characters.
+      (tool !== undefined && (typeof tool !== "string" || !tool || tool.length > 4096))
     )
       return "invalid";
     const start = seen.get(call);
@@ -182,7 +183,7 @@ export function addUsage(left: ChildUsageTotals | undefined, right: ChildUsageTo
 /**
  * Adds one child to a running total. A child whose usage would take the sum past a ceiling (or make it non-finite)
  * adds all its executions as unmeasured and no usage; the total so far keeps its measured children. Counts stay safe
- * integers: each record is at most `USAGE_CEILINGS.executions` and one session file holds at most 64 MiB of them.
+ * integers: each record is at most `USAGE_CEILINGS.executions` and one session file holds at most 256 MiB of them.
  */
 function addObserved(total: ObservedChildUsage, child: ObservedChildUsage): ObservedChildUsage {
   const usage = child.usage ? addUsage(total.usage, child.usage) : total.usage;

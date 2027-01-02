@@ -14,6 +14,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { MessageRenderer } from "@earendil-works/pi-coding-agent";
 import grantsExtension from "../extensions/grants.ts";
 import { ENV_ACTIVITY_TIMELINE } from "../src/products/activity-timeline.ts";
 import {
@@ -97,6 +98,7 @@ export async function harness(env: Record<string, string>, existingDir?: string,
   Object.assign(process.env, { ...env });
 
   const tools = new Map<string, ToolSpec>(),
+    renderers = new Map<string, MessageRenderer>(),
     activeTools = new Set(["read", "grep", "write", "bash"]);
   const hooks = new Map<string, (e: unknown, c: unknown) => unknown>();
   const selects: string[] = [];
@@ -129,6 +131,7 @@ export async function harness(env: Record<string, string>, existingDir?: string,
     on: (name: string, handler: (e: unknown, c: unknown) => unknown) => void hooks.set(name, handler),
     registerTool: (spec: ToolSpec) => void tools.set(spec.name, spec),
     registerCommand: () => {},
+    registerMessageRenderer: (type: string, renderer: MessageRenderer) => void renderers.set(type, renderer),
     getAllTools: () => toolSources(),
     getActiveTools: () => [...activeTools],
     setActiveTools: (names: string[]) => {
@@ -138,5 +141,5 @@ export async function harness(env: Record<string, string>, existingDir?: string,
   } as never);
 
   await hooks.get("session_start")!({}, ctx);
-  return { dir, tools, activeTools, ctx, selects, offered };
+  return { dir, tools, renderers, activeTools, ctx, selects, offered };
 }

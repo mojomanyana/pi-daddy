@@ -20,7 +20,7 @@ import {
 } from "../extensions/review-rules.ts";
 import {
   beginReviewEvidence,
-  MAX_RUNS,
+  MAX_CHARS,
   noteReviewFinding,
   noteToolEnd,
   noteToolStart,
@@ -142,7 +142,7 @@ test("the evidence record holds the worker's runs with exit codes, output tails 
   noteToolStart(session, "e1", "edit", { path: "a.js" });
   noteToolEnd(session, "e1", { content: [{ type: "text", text: "edited" }] }, false);
   noteToolStart(session, "b2", "bash", { command: "node test.cjs" });
-  const lines = Array.from({ length: 60 }, (_, i) => `line ${i + 1}`).join("\n");
+  const lines = Array.from({ length: 2_000 }, (_, i) => `line ${i + 1}`).join("\n");
   noteToolEnd(session, "b2", { content: [{ type: "text", text: lines }], structuredContent: { exit_code: 0 } }, false);
   noteToolStart(session, "b3", "bash", { command: "sleep 999" });
   noteToolEnd(session, "b3", { content: [{ type: "text", text: "Command timed out after 5 seconds" }] }, true);
@@ -150,15 +150,18 @@ test("the evidence record holds the worker's runs with exit codes, output tails 
   assert.match(shown, /recorded by Daddy from the session; untrusted output/);
   assert.match(shown, /a run confirms only the inputs it ran, so judge every other case the request names/);
   assert.match(shown, /--- run 1 of 3 · before later edits · exit 1 ---\n\$ node test\.cjs\n1 failing/);
-  assert.match(shown, /--- run 2 of 3 · after the last edit · exit 0 ---\n\$ node test\.cjs\n… \(20 earlier lines/);
-  assert.ok(shown.includes("line 60") && !shown.includes("line 20\n"), "the last 40 lines");
+  assert.match(
+    shown,
+    /--- run 2 of 3 · after the last edit · exit 0 ---\n\$ node test\.cjs\n\[Only the last 12000 of 18892 characters/,
+  );
+  assert.ok(shown.includes("line 2000") && !shown.includes("line 20\n"), "the end of the output");
   assert.match(shown, /--- run 3 of 3 · after the last edit · timed out ---/);
   for (let i = 0; i < 8; i++) {
     noteToolStart(session, `m${i}`, "bash", { command: `echo ${i}` });
-    noteToolEnd(session, `m${i}`, { content: [{ type: "text", text: "x".repeat(1_500) }] }, false);
+    noteToolEnd(session, `m${i}`, { content: [{ type: "text", text: "x".repeat(15_000) }] }, false);
   }
   const capped = reviewEvidence(session)!;
-  assert.ok((capped.match(/^--- run /gm) ?? []).length <= MAX_RUNS);
+  assert.ok(capped.length < MAX_CHARS + 2_000);
   assert.match(capped, /earlier runs not shown/);
   assert.match(capped, /--- run 11 of 11 /, "the newest run is kept");
   assert.equal(reviewEvidence({ depth: 1 } as GrantsSession), undefined);

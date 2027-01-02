@@ -1,14 +1,14 @@
 /** Production regressions: single and all must share reservations before gates and retain them across reloads. */
 import assert from "node:assert/strict";
-import { chmod, mkdir, readFile, writeFile, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import test, { after } from "node:test";
 import grants from "../extensions/grants.ts";
 import { bindReloadLifecycle } from "../extensions/reload-environment.ts";
 import { runOwnedChild } from "../src/executors/owned-worker.ts";
 import { reconcileDelegationCapacity } from "../extensions/session-capacity.ts";
-import { piFixtureScript } from "./pi-fixture.ts";
+import { installPiFixture } from "./pi-fixture.ts";
 import { toolSources } from "./tool-sources-fixture.ts";
 import { tempDir, cleanupTempDirs } from "./tmp.ts";
 after(cleanupTempDirs);
@@ -32,22 +32,21 @@ async function harness(t: import("node:test").TestContext, capacity: string, mod
     PI_DADDY_GATED: "",
     PI_DADDY_MAX_DEPTH: "5",
     PI_CODING_AGENT_DIR: join(root, "agent"),
-    PATH: `${bin}:${process.env.PATH}`,
+    PATH: `${bin}${delimiter}${process.env.PATH}`,
     CAPACITY_TEST_LOG: log,
     CAPACITY_TEST_GATE: gate,
     CAPACITY_TEST_MODE: mode,
   });
-  await writeFile(
-    join(bin, "pi"),
-    piFixtureScript(`
+  await installPiFixture(
+    bin,
+    `
 const fs=require('node:fs');
 fs.appendFileSync(process.env.CAPACITY_TEST_LOG,JSON.stringify({pid:process.pid,allowance:process.env.PI_DADDY_FANOUT,task:process.argv.at(-1)})+'\\n');
 if(process.env.CAPACITY_TEST_MODE==='unknown') {process.kill(process.ppid,'SIGKILL');setTimeout(()=>process.exit(0),250);}
 else if(process.env.CAPACITY_TEST_MODE==='instant') process.stdout.write('complete '+process.env.PI_DADDY_FANOUT);
 else {const timer=setInterval(()=>{if(fs.existsSync(process.env.CAPACITY_TEST_GATE)){clearInterval(timer);process.stdout.write('complete '+process.env.PI_DADDY_FANOUT);}},10);}
-`),
+`,
   );
-  await chmod(join(bin, "pi"), 0o700);
   const owner = {};
   const notices: string[] = [];
   const context = {
@@ -143,7 +142,7 @@ test("parallel calls reserve disjoint shares and sequential calls count one actu
   }
   assert.deepEqual(
     (await h.readStarts()).slice(3).map((x) => x.allowance),
-    ["2", "2", "2", "2"],
+    ["0", "0", "0", "0"],
   );
 });
 

@@ -1,12 +1,25 @@
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
+import type { TestContext } from "node:test";
 
-// The same inert child under the platform's real launcher. Refuse a shell fallback.
-export async function installPiFixture(dir: string, source: string) {
+/**
+ * Makes `script` stand in for `pi` in a folder that comes first on PATH. Tests place it only through here: Windows
+ * passes over a file named just "pi" and starts the installed Pi, with the developer's own sign-in.
+ */
+export async function installPiScript(dir: string, script: string) {
   const win = process.platform === "win32";
-  await writeFile(join(dir, win ? "pi.cjs" : "pi"), piFixtureScript(source), { mode: 0o755, flag: "wx" });
-  if (win) await writeFile(join(dir, "pi.cmd"), '@rem "%dp0%\\pi.cjs"\r\n@exit /b 1\r\n', { flag: "wx" });
+  await writeFile(join(dir, win ? "pi.js" : "pi"), script, { mode: 0o755, flag: "wx" });
+  // The script is started from the name in this launcher. Refuse a shell fallback.
+  if (win) await writeFile(join(dir, "pi.cmd"), '@rem "%dp0%\\pi.js"\r\n@exit /b 1\r\n', { flag: "wx" });
 }
+/** Makes `code`, placed in the empty folder `bin`, the `pi` that is started until the end of a test. */
+export async function standInForPi(t: TestContext, bin: string, code: string) {
+  await installPiScript(bin, `#!/usr/bin/env node\n${code}`);
+  const path = process.env.PATH;
+  t.after(() => (process.env.PATH = path));
+  process.env.PATH = `${bin}${delimiter}${path}`;
+}
+export const installPiFixture = (dir: string, source: string) => installPiScript(dir, piFixtureScript(source));
 
 /** Inert Node child scripts emitting Pi 1.0.4 protocol and matching persisted session.
  * Real CLI/SDK qualification lives in test-integration/pi-sdk; this fixture tests runtime wiring only.

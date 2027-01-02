@@ -298,6 +298,8 @@ test("only current permission and review requests ask for a decision alongside p
     assert.match(frame, /Waiting for sources · Waiting on dependency/);
     assert.doesNotMatch(frame, /Needs attention|No pending dashboard requests/);
   }
+  o.session!.pendingApprovals = [{ id: "permit", subject: "research", capability: "tool:powershell" }];
+  assert.match(renderDashboardScreen(o), /Needs your permission[^\n]*\n[> ]+research needs PowerShell access/);
   o.session!.pendingApprovals = [];
   o.session!.observation!.sources[0]!.availability = "closed";
   for (const destination of ["now", "work"] as const) {

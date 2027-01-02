@@ -12,6 +12,8 @@ import {
 import { DASHBOARD_SOURCE_EVENT, type DashboardSourceRegistrationReply } from "../src/kernel/dashboard-observation.ts";
 import { newEpisodeId } from "../src/kernel/episode-id.ts";
 import { createDashboardConnection, dashboardSessionRequest } from "../src/products/dashboard-session-client.ts";
+import { choiceKey } from "../src/products/dashboard-choice-picker.ts";
+import type { DashboardScreenState } from "../src/products/dashboard-screen.ts";
 
 const revision = "sha256:" + "a".repeat(64);
 const id = "open-choice-abcd";
@@ -197,6 +199,84 @@ test("choice reclassification socket confirms correction separately and keeps pr
     assert.equal(incomplete.state.acknowledgment?.state, "unconfirmed");
     assert.equal(incomplete.state.snapshot, undefined);
     assert.equal(missingAcknowledgments, 1, "no implicit retry follows a missing acknowledgment");
+  } finally {
+    await endpoint.close();
+    await closeSessionAutoMode(session);
+    f.display.close();
+  }
+});
+
+// Breaks if a question of Bookie with a long text, long options or long reasons cannot be opened in the dashboard
+// again, or if an answer of more than 240 characters is refused while it is typed or on its way to Bookie.
+test("a long question arrives whole in the dashboard, and so does a long answer", async () => {
+  const f = fixture(),
+    source = f.publisher();
+  const session = {
+    episodeId: newEpisodeId(),
+    ownerBound: true,
+    reloadLifecycle: { root: {} },
+    definitions: new Map(),
+    definitionRuntimeSettings: { definitions: new Map(), defaults: {} },
+    definitionRuntimeOverrides: new Map(),
+    dashboardObservations: f.display.snapshot,
+    dashboardChoices: f.display.choices,
+  } as unknown as GrantsSession;
+  await initializeSessionAutoMode(session, {}, "long-choice-test");
+  const endpoint = await ensureDashboardSessionServer(session);
+  try {
+    const words = (count: number) => "слово 東京 ".repeat(count).trim();
+    const long: DashboardChoiceDetail = {
+      id,
+      label: words(400),
+      title: words(200),
+      revision,
+      options: Array.from({ length: 30 }, (_, i) => `${i} ${words(50)}`),
+      recommendation: { option: `7 ${words(50)}`, reason: words(400), evidence: words(400) },
+    };
+    // A row of the dashboard has room for 240 characters, so Bookie sends the start of the question for it.
+    source.publish({ sequence: 1, items: [{ ...row, label: long.label.slice(0, 239).trimEnd() + "…" }] });
+    const got: unknown[] = [];
+    f.bind(source.generation, {
+      inspect: async () => long,
+      answer: async (_id, _revision, answer) => {
+        got.push(answer);
+        return "saved";
+      },
+    });
+    const connection = createDashboardConnection((q) =>
+      dashboardSessionRequest(endpoint.socketPath, endpoint.token, q),
+    );
+    await connection.refresh();
+    const { sessionId, cwd, generation } = connection.state.snapshot!.observation!;
+    const target = {
+      choiceId: id,
+      sourceGeneration: source.generation,
+      expectedOwner: { sessionId, cwd, generation },
+    };
+    assert.deepEqual(await connection.inspectChoice(target), long);
+    const screen = {
+      items: [{ key: "row", choice: target }],
+      selectedKey: "row",
+      picker: { target, phase: "custom", index: 30, draft: "", detail: long },
+    } as unknown as DashboardScreenState;
+    const answer = `"${words(395)}"`;
+    for (const character of answer) choiceKey(screen, "", character);
+    assert.equal(screen.picker?.draft, answer);
+    assert.equal(screen.picker?.error, undefined);
+    choiceKey(screen, "", "x".repeat(4_000));
+    assert.equal(
+      screen.picker?.error,
+      "An answer can have up to 4,000 characters. Save a longer text as a file and name it here.",
+    );
+    assert.equal(screen.picker?.draft, answer);
+    assert.equal(
+      await connection.change({ action: "answer-choice", ...target, revision, answer: { custom: answer } }),
+      true,
+    );
+    assert.deepEqual(got, [{ custom: answer }]);
+    // A question that does not begin like the row is another one.
+    long.label = "Другой вопрос";
+    await assert.rejects(connection.inspectChoice(target), /no longer available/);
   } finally {
     await endpoint.close();
     await closeSessionAutoMode(session);

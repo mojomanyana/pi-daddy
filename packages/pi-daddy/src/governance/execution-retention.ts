@@ -28,7 +28,10 @@ import { isUnderPiProjectDir } from "../kernel/project-paths.ts";
 
 /** Operator-owned archive boundary; never a model-facing parameter or an authority source. */
 export const RETENTION_VERSION = "2.1";
+/** For both output streams together. They repeat what the session holds, and each piece is copied as it comes. */
 const LIMIT = 1024 * 1024;
+/** An answer or a receipt is kept whole or not at all; no answer of a model is longer. */
+const WHOLE_LIMIT = 4 * 1024 * 1024;
 const MAX_ACTIVE = 32;
 let active = 0;
 const digest = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -340,7 +343,7 @@ export function beginExecutionRetention(identity: RetentionIdentity, directory =
       const indivisible = kind === "checkReceipt" || kind === "result";
       if (indivisible) replace = true;
       const old = buffers.get(kind) ?? Buffer.alloc(0);
-      const available = indivisible ? LIMIT : LIMIT - total + (replace ? old.length : 0);
+      const available = indivisible ? WHOLE_LIMIT : LIMIT - total + (replace ? old.length : 0);
       // Receipts and assembled results each have reserved capacity and are never partially published.
       if (indivisible && bytes.length > available) {
         loss(`${kind === "checkReceipt" ? "check-receipt" : kind}-not-retained-capacity`);

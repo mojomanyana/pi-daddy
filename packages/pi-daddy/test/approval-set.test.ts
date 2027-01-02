@@ -5,6 +5,7 @@ import { createGrantsSession } from "../extensions/session.ts";
 import { obtainApprovals, snapshotOf, storedApprovals } from "../extensions/approvals.ts";
 import { approvalsPath, saveApproval } from "../src/governance/approval-store.ts";
 import { createApprovalGate, SCOPE_LABELS } from "../src/governance/approval-prompt.ts";
+import { connectAutoMode, createAutoModeAuthority } from "../src/governance/auto-mode-policy.ts";
 import { cleanupTempDirs, tempDir } from "./tmp.ts";
 
 after(cleanupTempDirs);
@@ -192,4 +193,39 @@ test("canceling a pending exact set cannot bank any member", async () => {
   assert.deepEqual(result.approved, []);
   assert.deepEqual(result.banked, []);
   assert.equal(session.sessionApprovals.size, 0);
+});
+
+test("the question about forty permissions of an MCP server is asked, and the dashboard says how many wait", async () => {
+  // Breaks when: the names of all permissions together must fit into the 256 characters of the dashboard's row. With
+  // more than about eight MCP tools the sub-agent was then refused, and the person was never asked.
+  const owner = await createAutoModeAuthority({ enabled: false, source: "default" });
+  const window = connectAutoMode(owner.reference);
+  try {
+    const many = Array.from({ length: 40 }, (_, i) => `mcp:github/create_pull_request_comment_${i}`);
+    const subject = "\u{1F600}".repeat(200);
+    let title = "";
+    let waiting: Awaited<ReturnType<typeof window.read>>["pendingApprovals"] = [];
+    const gate = createApprovalGate({
+      hasUI: true,
+      mode: "tui",
+      autoMode: owner,
+      ui: {
+        notify() {},
+        async select(text) {
+          title = text;
+          waiting = (await window.read()).pendingApprovals;
+          return SCOPE_LABELS.once;
+        },
+      },
+    });
+    const outcome = await gate.request({ path: "definition", subject, capability: many[0]!, capabilities: many });
+    assert.deepEqual(outcome, { scope: "once", kind: "granted" });
+    assert.match(title, /these 40 permissions\?/);
+    assert.ok(many.every((name) => title.includes(name)));
+    assert.match(waiting[0]!.capability, /^40 permissions: mcp:github\/create_pull_request_comment_0, .*…$/);
+    assert.equal(waiting[0]!.subject, "\u{1F600}".repeat(127) + "…");
+  } finally {
+    await window.close();
+    await owner.close();
+  }
 });
